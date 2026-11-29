@@ -1,6 +1,6 @@
 {
   "name": "ambleloft",
-  "version": "0.9.18",
+  "version": "0.9.23",
   "private": true,
   "description": "Open-source, extensible desktop Agent workspace",
   "main": "electron/main.cjs",
@@ -105,7 +105,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@openai/codex": "0.166.0",
+    "@openai/codex": "0.172.0",
     "@playwright/test": "^1.51.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/pako": "^2.0.4",

@@ -37,6 +37,8 @@ jobs:
           node --test tests/live-switch-subagents.test.cjs
       - name: Agent admission and storage backpressure regressions
         run: node --test tests/agent-scheduling.test.cjs tests/conversation-agent.test.cjs
+      - name: Native engine concurrent cold start and restart
+        run: node scripts/test-engine-cold-start.cjs 2 4
       - name: Windows Agent latency benchmark smoke
         if: runner.os == 'Windows'
         run: node scripts/benchmark-agent-latency.cjs 2

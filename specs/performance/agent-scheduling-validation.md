@@ -27,7 +27,7 @@ try {
 }
 ```
 
-The script uses the official DeepSeek Flash endpoint and the actual Agent runtime, provider capability store, database and engine. Default mode `all` runs the smoke check, eight-task burst, native delegation and active follow-up. `burst` runs the first three scenarios, and `followup` runs only the active follow-up. The optional task count is 4–24; start with 8 to limit provider usage. Logs are JSON lines. A nonzero exit indicates that at least one scenario failed.
+The script uses the official DeepSeek Flash endpoint and the actual Agent runtime, provider capability store, database and engine. Default mode `all` runs the smoke check, eight-task burst, native delegation and active follow-up. `cold` runs the same concurrency, delegation and follow-up without a warm-up run; `burst` runs the first three scenarios, and `followup` runs only the active follow-up. The optional task count is 4–24; start with 8 to limit provider usage. Logs are JSON lines. A nonzero exit indicates that at least one scenario failed.
 
 Pass conditions:
 
@@ -46,9 +46,12 @@ The report includes the observed worker and queue peaks, approval count, request
 node --test tests/agent-scheduling.test.cjs tests/conversation-agent.test.cjs
 node --test tests/live-switch-subagents.test.cjs
 node scripts/benchmark-agent-latency.cjs 10
+node scripts/test-engine-cold-start.cjs 12 8
 node scripts/probes/completion-timing.cjs 8 .cache/agent-storage-regression
 ```
 
 The scheduling unit tests verify limits, project exclusion, queued cancellation and storage-pressure admission. The loopback latency benchmark runs the real bundled engine and a fixed `pwd` tool response without external model inference. It uses full permission only for this controlled local fixture so platform-specific interactive approvals do not skew the timing. The live test above retains default permissions and measures its real approvals. PR CI runs the scheduling tests on all three platforms and a two-sample benchmark smoke on Windows.
 
 The completion benchmark uses 12 synthetic text fields of 8 MiB each, saves four tasks, commits their terminal states, reopens the database and verifies every text hash. Use a fresh output directory for each run. It measures initial save, terminal commit and main event-loop delays separately from provider latency.
+
+The native cold-start test alternates independent simultaneous app-server starts and Ambleloft's serialized handshake path in fresh engine homes, performs a fixture model turn on each thread, then closes and immediately reopens the shared SQLite state. An optional third argument accepts the previous official engine executable; it seeds actual threads with that version, then resumes the same threads concurrently with the new version and checks their history and migration ledger. Use a previous engine binary with its original adjacent runtime resources. No real user data or external model requests are used.
