@@ -122,7 +122,9 @@ async function main(samples) {
       for (const kind of ['short','seed','continuation']) {
         sample={kind,start:performance.now()};
         const prompt=kind==='seed'?'Check the working directory. '+'Long reference text for the next step. '.repeat(190):'Verify the working directory.';
-        await rt.start({runId,prompt},{userAuthored:true});
+        // The loopback fixture emits only the fixed read-only pwd command. Exclude
+        // interactive approval latency, which differs across operating systems.
+        await rt.start({runId,prompt,permission:'full'},{userAuthored:true});
         const ctx=rt.active;runId=ctx.run.id;
         if (kind==='seed') {
           await waitFor(()=>sample.heldResponse);
