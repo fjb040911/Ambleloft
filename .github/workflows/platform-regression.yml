@@ -35,6 +35,11 @@ jobs:
           node scripts/prepare-windows-process.cjs
           npm run engine:prepare
           node --test tests/live-switch-subagents.test.cjs
+      - name: Agent admission and storage backpressure regressions
+        run: node --test tests/agent-scheduling.test.cjs tests/conversation-agent.test.cjs
+      - name: Windows Agent latency benchmark smoke
+        if: runner.os == 'Windows'
+        run: node scripts/benchmark-agent-latency.cjs 2
       - name: Storage retention, Windows junctions and save-only recovery
         run: node --test tests/storage-management.test.cjs tests/save-recovery.test.cjs tests/automation.test.cjs tests/database.test.cjs tests/updates.test.cjs tests/run-patches.test.cjs tests/runtime-text-cache.test.cjs
       - name: Hidden conversation interaction regression
