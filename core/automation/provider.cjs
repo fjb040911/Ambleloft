@@ -1,3 +1,4 @@
+const {setTimeout:delay}=require('node:timers/promises');
 const {usesChat}=require('../../electron/chat-bridge.cjs');
 const {parseStructuredOutput,outputError}=require('./structured-output.cjs');
 const capabilities=require('./output-capabilities.cjs');
@@ -22,6 +23,7 @@ async function generateWithinDeadline(config,job,signal,onProgress){
  let unsupported=[];
  const choose=()=>{unsupported=capabilities.profile(config,protocol,!!onProgress)?.unsupported||[];const found=available.findIndex(mode=>!unsupported.includes(mode));return found<0?available.length-1:found;};
  let index=choose(),repair='',repaired=false,switched=false,outputRetried=false;
+ let rateLimitRetried=false;
  const recovery=streamRecovery();
  for(let attempt=0;attempt<4;attempt++){
   signal.throwIfAborted();const mode=available[index];
@@ -38,6 +40,12 @@ async function generateWithinDeadline(config,job,signal,onProgress){
   }catch(error){
    error.diagnostics={...error.diagnostics,attempts:attempt+1,protocol,mode,budget:job.outputBudget,...(error.message==='OUTPUT_LIMIT'?{maxOutputTokens:outputBudget(config,job),outputLimitRetried:outputRetried}: {})};
    signal.throwIfAborted();if(attempt===3)throw error;
+   const retryAfter=error.diagnostics.retryAfterMs;
+   if(error.message==='PROVIDER_RATE_LIMIT'&&!rateLimitRetried&&Number.isSafeInteger(retryAfter)&&retryAfter<=10000){
+    rateLimitRetried=true;
+    await delay(retryAfter,undefined,{signal});
+    continue;
+   }
    if(recovery.claim(error.diagnostics.interruption,job.retryInterruptedStream,signal)){
     await onProgress?.({phase:'retrying',interruption:error.diagnostics.interruption});
     continue;

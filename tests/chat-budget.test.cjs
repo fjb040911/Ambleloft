@@ -23,6 +23,14 @@ test('partial visible text is preserved, never silently replayed',async t=>{
  const f=await fixture(t,()=>answer({content:'Partial result'},'length'));
  const r=await f.send();assert.equal(f.requests.length,1);assert.match(r.text,/response.incomplete/);assert.equal(f.diagnostics[0].outputRecovery,'visible-output-preserved');
 });
+for(const finish of ['stop','length'])test('bridge certifies the last text segment only on normal stop: '+finish,async t=>{
+ const f=await fixture(t,()=>answer({content:'VT-8324'},finish));
+ const {text}=await f.send();
+ const item=text.split('\n').filter(line=>line.startsWith('data: {')).map(line=>JSON.parse(line.slice(6)))
+  .find(event=>event.type==='response.output_item.done').item;
+ assert.equal(f.bridge.takeFinalTextId(item.id),finish==='stop');
+ assert.equal(f.bridge.takeFinalTextId(item.id),false);
+});
 test('configured capacity prevents futile retries and incomplete calls never escape',async t=>{
  const f=await fixture(t,()=>answer({tool_calls:[{index:0,id:'bad',function:{name:'check',arguments:'{'}}]},'length'),{config:{effectiveLimits:{maxOutputTokens:8000}}});
  const r=await f.send({tools:[{type:'function',name:'check'}]});assert.equal(f.requests.length,1);assert.equal(f.requests[0].max_tokens,8000);assert.ok(!r.text.includes('"type":"function_call"'));assert.match(r.text,/未执行/);

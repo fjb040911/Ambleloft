@@ -36,6 +36,23 @@ test('stopping a short segment publishes its redacted carry to the visible body'
  assert.equal(owner.text,'safe [REDACTED]');
 });
 
+test('a certified final answer preserves an identifier ending in a credential prefix',()=>{
+ const id=group+'_part_0',pending=new Set([id]);
+ const context={config:{apiKey:'4-test-secret'},bridge:{takeFinalTextId:key=>pending.delete(key)}},owner={text:''};
+ const text='4-test-secret / VT-8324',event=message('item/completed',0,{item:{type:'agentMessage',text,phase:'final_answer'}});
+ apply(context,message('item/agentMessage/delta',0,{delta:text}),owner,'text');
+ assert.equal(owner.text,'[REDACTED] / VT-832');
+ apply(context,event,owner,'text');
+ apply(context,event,owner,'text');
+ assert.equal(owner.text,'[REDACTED] / VT-8324');
+ // A phase label alone cannot certify an interrupted or truncated stream.
+ for(const cancelled of [false,true]){
+  const uncertain={config:context.config,cancelled,bridge:{takeFinalTextId:()=>cancelled}},partial={text:''};
+  apply(uncertain,event,partial,'text');
+  assert.equal(partial.text,'[REDACTED] / VT-832[REDACTED]');
+ }
+});
+
 test('short segments spill into one append-only body instead of retaining all closed text',t=>{
  const spool=new TextSpool();t.after(()=>spool.close());const context={textSpool:spool},owner={text:''};let expected='';
  for(let n=0;n<1000;n++){

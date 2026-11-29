@@ -46,6 +46,8 @@ function configurationArgs(config, home, extensionMcp, platform = process.platfo
     'mcp_servers.atelier_progress.args': [runtime.packaged ? path.join(runtime.resourcesPath, 'tools/plan-server.cjs') : path.join(__dirname, 'plan-server.cjs')],
     'mcp_servers.atelier_progress.env.ELECTRON_RUN_AS_NODE': '1',
     'features.default_mode_request_user_input': true,
+    // Keep native skill names and SKILL.md locations available without repeating their descriptions.
+    'features.omit_skill_descriptions': true,
     'analytics.enabled': false, web_search: config.webSearch || 'disabled', 'features.multi_agent': true,
     'shell_environment_policy.inherit': 'all', 'shell_environment_policy.include_only': shellEnvironmentKeys(platform), 'shell_environment_policy.exclude': ['ATELIER_PROVIDER_KEY','AMBLE_EXTENSION_AUTH'],
   };

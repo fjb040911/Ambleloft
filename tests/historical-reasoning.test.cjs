@@ -96,7 +96,9 @@ test('restored old chat continues in place with its original conclusion after cl
  let requests=0;
  async function launch(){
   const runtime=new AgentRuntime({directory,database:env.db,provider,workspace:{read:async()=>({projects:[],tasks:[]})},publish(){},conversationOptions:{infer:async(_config,{input})=>{
-   requests++;assert.deepEqual(input.task.history.map(m=>m.text),['question','final report','What was the conclusion?']);
+   requests++;
+   assert.deepEqual(input.task.history.map(m=>m.text),['question','final report']);
+   assert.equal(input.userMessage,'What was the conclusion?');
    return {action:'reply',reply:'The final report.'};
   }}});
   await runtime.init();return runtime;

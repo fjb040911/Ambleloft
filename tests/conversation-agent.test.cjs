@@ -81,11 +81,16 @@ test('stop aborts conversation inference and archives all live descendants befor
  pending.resolve({action:'reply',reply:'late'});await Promise.resolve();assert.equal(f.run.messages.filter(m=>m.role==='assistant').length,0);
 });
 
-test('inference failure falls back to the executor without losing the original input',async()=>{
+test('routing failure preserves the initial task but cannot steer an active worker',async()=>{
  const f=fixture(async()=>{throw Error('provider unavailable');});
- await f.runtime.deliverFormInput(input('update','Keep order'),dispatch);
- assert.equal(f.calls[0].method,'turn/steer');assert.ok(f.calls[0].args.input[0].text.endsWith('Keep order'));
- assert.equal(f.run.messages.filter(m=>m.role==='assistant').length,0);
+ assert.equal(await f.runtime.conversation.prepare(f.context),true);
+ for(const text of ['How is progress?', 'Keep order']){
+  await assert.rejects(f.runtime.deliverFormInput(input(text,text),dispatch),{code:'ROUTING_FAILED'});
+  const saved=f.run.messages.find(m=>m.userInputId===text);
+  assert.equal(saved.inputDeliveryState,'failed');assert.equal(saved.text,text);
+ }
+ assert.equal(f.calls.length,0);assert.equal(f.run.conversation.version,0);
+ assert.equal(f.run.status,'running');
 });
 
 test('outbox visits progress and cancel requests behind an update waiting for executor capacity',async t=>{
@@ -101,16 +106,21 @@ test('outbox visits progress and cancel requests behind an update waiting for ex
 });
 
 test('new user task publishes its plan before execution and preserves native subagent routing',async t=>{
- const directory=await fs.mkdtemp(path.join(os.tmpdir(),'dual-agent-start-')),decision=deferred();let runtime;
- t.after(async()=>{await runtime?.shutdown();await fs.rm(directory,{recursive:true,force:true});});
+ const directory=await fs.mkdtemp(path.join(os.tmpdir(),'dual-agent-start-')),decision=deferred();
+ const database=new Database(directory);let runtime;
+ t.after(async()=>{await runtime?.shutdown();await database.close();await fs.rm(directory,{recursive:true,force:true});});
  const provider={secret:async()=>({id:'fixture',model:'test',baseUrl:'https://fixture.invalid/v1',executable:process.execPath})};
- const calls=[];runtime=new AgentRuntime({directory,provider,workspace:{read:async()=>({projects:[]})},publish(){},conversationOptions:{infer:()=>decision.promise},rpcFactory:()=>({close(){},send(){},call:async(method,args)=>{calls.push({method,args});if(method==='thread/start')return {thread:{id:'parent'}};if(method==='turn/start')return {turn:{id:'turn'}};if(method==='thread/read')return {thread:{agentNickname:'Reviewer'}};return {};}})});
+ const calls=[];runtime=new AgentRuntime({directory,database,provider,workspace:{read:async()=>({projects:[]})},publish(){},conversationOptions:{infer:()=>decision.promise},rpcFactory:()=>({close(){},send(){},call:async(method,args)=>{calls.push({method,args});if(method==='thread/start')return {thread:{id:'parent'}};if(method==='turn/start')return {turn:{id:'turn'}};if(method==='thread/read')return {thread:{agentNickname:'Reviewer'}};return {};}})});
  await runtime.init();runtime.maxConcurrent=0;
  await runtime.start({prompt:'Optimize scheduler'},{userAuthored:true});const context=runtime.active;
  assert.equal(runtime.pendingStarts.length,0);assert.equal(calls.length,0);
  decision.resolve({action:'execute',reply:'先检查调度与并发控制，再修改并验证。'});await context.conversationPreparation;
  assert.equal(runtime.pendingStarts.length,1);assert.equal(context.run.messages[1].agentRole,'conversation');assert.equal(calls.length,0);
  context.rpc=runtime.rpcFactory();await runtime.execute(context);
+ const saved=await database.call('readRun',{id:context.run.id});
+ assert.deepEqual(saved.workerContextCursor,{threadId:'parent',messageId:context.turnKey});
+ assert.ok(saved.messages[0].timing.workerStartedMs>=saved.messages[0].timing.firstResponseMs);
+ assert.equal(calls.find(c=>c.method==='turn/start').args.input[0].text,'Optimize scheduler');
  assert.match(calls.find(c=>c.method==='thread/start').args.developerInstructions,/native subagent delegation/);
  runtime.notification(context,{method:'item/completed',params:{threadId:'parent',turnId:'turn',item:{type:'collabAgentToolCall',tool:'spawnAgent',status:'completed',receiverThreadIds:['child'],agentsStates:{child:{status:'running'}}}}});
  assert.equal(context.run.tools[0].nativeThreadId,'child');
@@ -131,4 +141,107 @@ test('out-of-order updates cannot overtake an earlier undelivered version',async
  await f.runtime.deliverFormInput(input('first','first'),dispatch);
  await f.runtime.deliverFormInput(input('second','second'),dispatch);
  assert.deepEqual(f.calls.map(c=>c.args.clientUserMessageId),['first','second']);
+});
+
+test('router keeps the live objective and activity within budget and sends current user text once',async()=>{
+ const {snapshot}=require('../electron/conversation-context.cjs');
+ const old=Array.from({length:40},(_,i)=>({id:'old'+i,role:'assistant',text:String(i).repeat(2000)}));
+ const root={id:'root',role:'user',text:'Start here'+'x'.repeat(5000)+'finish here'};
+ const current={id:'queued',userInputId:'input',role:'user',text:'received independently',inputDeliveryState:'queued'};
+ const run={messages:[...old,root,current],tools:[],status:'running'};
+ const route=snapshot(run,'root',{inputId:'input'});
+ assert.equal(route.objective,root.text);
+ assert.ok(route.history.reduce((n,m)=>n+m.text.length,0)<=6400);
+ assert.ok(!JSON.stringify(route).includes(current.text));
+ assert.equal(snapshot(run,'root',{initial:true}).objective,undefined);
+ assert.ok(root.text.length>5000);
+});
+
+test('live routing retains applied corrections across a long run of progress questions',async()=>{
+ const requirement='Start '+ 'A'.repeat(500)+' keep port 18765 '+ 'B'.repeat(500)+' end';
+ let lastTask;
+ const f=fixture(async(_config,job)=>{
+  lastTask=job.input.task;
+  return job.input.userMessage===requirement?{action:'execute',reply:'Received'}:{action:'reply',reply:'Working'};
+ });
+ await f.runtime.deliverFormInput(input('scope',requirement),dispatch);
+ f.run.conversation.updates[0].state='applied';
+ for(let i=0;i<110;i++)await f.runtime.deliverFormInput(input('q'+i,'Status?'),dispatch);
+ assert.deepEqual(lastTask.requirements,[{version:1,state:'applied',text:requirement}]);
+ assert.equal(lastTask.omittedRequirements,0);assert.equal(f.calls.length,1);
+});
+
+test('large amendment windows flag omitted versions and preserve the exact wording of included ones',()=>{
+ const {snapshot}=require('../electron/conversation-context.cjs');
+ const updates=[1,2,3].map(version=>({inputId:'u'+version,turnKey:'t',version,action:'execute',state:'delivered'}));
+ const messages=updates.map(u=>({role:'user',userInputId:u.inputId,text:u.inputId.repeat(10000)}));
+ const task=snapshot({messages,conversation:{updates}},'t');
+ assert.equal(task.omittedRequirements,1);
+ assert.deepEqual(task.requirements.map(r=>r.text),messages.slice(1).map(m=>m.text));
+ assert.equal(task.history.length,0);
+ const roomy=snapshot({messages,conversation:{updates}},'t',{config:{effectiveLimits:{contextWindow:128000}}});
+ assert.equal(roomy.omittedRequirements,0);
+ assert.deepEqual(roomy.requirements.map(r=>r.text),messages.map(m=>m.text));
+ const small=snapshot({messages,conversation:{updates}},'t',{config:{effectiveLimits:{contextWindow:4096}}});
+ assert.equal(small.omittedRequirements,3);
+});
+
+test('worker handoff preserves host-only decisions and resumes confirmed threads incrementally',()=>{
+ const {workerHandoff}=require('../electron/conversation-context.cjs');
+ const run={messages:[
+  {id:'u',role:'user',text:'Use the staging environment'},
+  {id:'conversation:u',role:'assistant',turnKey:'u',agentRole:'conversation',phase:'final_answer',text:'Staging confirmed'},
+  {id:'first',role:'user',text:'Inspect the project'},
+  {id:'conversation:first',role:'assistant',turnKey:'first',agentRole:'conversation',phase:'commentary',text:'I will inspect'}
+ ]};
+ const initial=workerHandoff(run,'first');
+ assert.deepEqual(initial.history.map(m=>m.text),['Use the staging environment','Staging confirmed']);
+ run.threadId='engine';run.workerContextCursor={threadId:'engine',messageId:initial.messageId};
+ run.messages.push({id:'out',role:'assistant',text:'completed work'},
+  {id:'s',userInputId:'steer',role:'user',text:'already delivered',inputDeliveryState:'delivered'},
+  {id:'f',role:'user',userInputId:'q',text:'Which branch?',inputDeliveryState:'delivered'},
+  {id:'q-reply',role:'assistant',agentRole:'conversation',text:'Main branch'},
+  {id:'other',role:'user',text:'pending',inputDeliveryState:'queued'},
+  {id:'next',role:'user',text:'Continue'});
+ run.conversation={updates:[{inputId:'steer',action:'execute',state:'applied'}]};
+ assert.deepEqual(workerHandoff(run,'next').history.map(m=>m.text),['Which branch?','Main branch']);
+ delete run.workerContextCursor;
+ assert.ok(workerHandoff(run,'next').history.some(m=>m.text==='completed work'));
+});
+
+test('diagnostics separate chat-only replies from worker and tool milestones', async()=>{
+ const {diagnosticReport}=require('../electron/run-diagnostics.cjs');
+ const f=fixture(async()=>({action:'reply',reply:'Hello'}));
+ f.context.rpc=null;f.context.startedTick=performance.now()-20;
+ f.context.timing=f.run.messages[0].timing={entry:'new'};
+ await f.runtime.conversation.prepare(f.context);
+ const [timing]=diagnosticReport(f.run).turnTimings;
+ assert.ok(timing.firstResponseMs>=20 && timing.durationMs>=timing.firstResponseMs);
+ assert.equal(timing.workerStartedMs,undefined);assert.equal(timing.firstToolMs,undefined);
+ assert.equal(timing.outcome,'completed');
+});
+
+test('delegated discussion experts receive one copy of identical evidence and retain distinct prior records',()=>{
+ const {spaceInstructions}=require('../core/workforce/spaces.cjs');
+ const evidence={id:'doc',kind:'expert',text:'EXACT_EVIDENCE_BODY'};
+ const ctx={mode:'discussion',hostDelegated:true,sources:[evidence],brief:{goal:'FINAL_BRIEF'},
+  priorDiscussion:{sources:[{...evidence}],responses:[{...evidence}],brief:{goal:'FINAL_BRIEF'},prompt:'ORIGINAL_PROMPT'}};
+ const prompt=spaceInstructions(ctx);
+ assert.equal(prompt.split(evidence.text).length,2);
+ assert.equal(prompt.split('FINAL_BRIEF').length,2);
+ assert.ok(prompt.includes('ORIGINAL_PROMPT'));
+ assert.equal(ctx.priorDiscussion.responses.length,1);
+ ctx.priorDiscussion.responses=[{id:'older',text:'EARLIER_EVIDENCE'}];
+ assert.ok(spaceInstructions(ctx).includes('EARLIER_EVIDENCE'));
+});
+
+test('discussion round measures host response, earliest actual expert start, and round finish independently',()=>{
+ const {discussionTiming}=require('../electron/run-diagnostics.cjs');
+ const time=ms=>new Date(1_800_000_000_000+ms).toISOString();
+ const round={id:'round',createdAt:time(0),host:{steps:[{at:time(100)}],finishedAt:time(500)}};
+ const expert=(offset,requestId='round')=>({collaboration:{requestId},messages:[{role:'user',timing:{startedAt:time(offset),workerStartedMs:30}}]});
+ assert.deepEqual(discussionTiming(round,[expert(210),expert(120),expert(10,'other')]),{firstResponseMs:100,workerStartedMs:150,durationMs:500});
+ delete round.host.finishedAt;
+ assert.equal(discussionTiming(round,[]).workerStartedMs,undefined);
+ assert.equal(discussionTiming(round,[]).durationMs,undefined);
 });

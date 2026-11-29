@@ -148,6 +148,9 @@ async function startChatBridge(config, sessionId = randomUUID(), passthrough = f
   // Make discovered context capacity available before the engine is launched.
   await discoverCapacity(config);
   const token=randomUUID();const active=new Set();
+  // Only a validated, terminal answer may flush an unmatched secret prefix.
+  // Entries normally live until the engine echoes output_item.done via RPC.
+  const finalTextIds=new Set();
   const loopGuard=new ToolLoopGuard();
   const server=http.createServer(async(req,res)=>{
     if(req.headers.authorization!==`Bearer ${token}`){res.writeHead(401);res.end();return;}
@@ -356,6 +359,10 @@ async function startChatBridge(config, sessionId = randomUUID(), passthrough = f
         break;
       }
       if(textItem)textItem.phase=calls.size?'commentary':'final_answer';
+      if(finish==='stop'&&!calls.size&&textItem&&textItem===activeItem){
+        if(finalTextIds.size>=256)finalTextIds.delete(finalTextIds.values().next().value);
+        finalTextIds.add(textItem.id);
+      }
       await closeItem(activeItem);
       diagnostic.stage='translate_tools';
       const translatedCalls=[];
@@ -396,6 +403,8 @@ async function startChatBridge(config, sessionId = randomUUID(), passthrough = f
     finally{textSpool?.close();deadline.dispose();await usageNotify(controller.signal.aborted?'unknown':diagnostic.failed?'failed':'unknown');if(!diagnostic.failed)report();controller.abort();active.delete(controller);}
   });
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
-  return {config:{...config,baseUrl:`http://127.0.0.1:${server.address().port}/v1`,apiKey:token},close(){for(const controller of active)controller.abort();server.close();server.closeAllConnections();}};
+  return {config:{...config,baseUrl:`http://127.0.0.1:${server.address().port}/v1`,apiKey:token},
+    takeFinalTextId:id=>finalTextIds.delete(id),
+    close(){finalTextIds.clear();for(const controller of active)controller.abort();server.close();server.closeAllConnections();}};
 }
 module.exports={startChatBridge,translateRequest,readSSE,usesChat,resolveTool};

@@ -120,3 +120,25 @@ test('schema-specific probe fallback reports the verified mode without blacklist
 test('invalid local schemas are rejected before any network request',async t=>{
  let calls=0;mock(t,async()=>{calls++;return ok();});await assert.rejects(generate(config(),{...job,outputSchema:{type:'invented'}}),/INVALID_SCHEMA/);assert.equal(calls,0);
 });
+
+test('structured inference honors a short Retry-After once within the original inference',async t=>{
+ const limited=value=>new Response('{}',{status:429,headers:{'Retry-After':value}});
+ let replies,calls;mock(t,async()=>replies[calls++]);
+ for(const [header,sequence,count] of [['0',[limited('0'),ok()],2],['long',[limited('60')],1],['invalid',[limited('-1')],1],['twice',[limited('0'),limited('0')],2]]){
+  calls=0;replies=sequence;
+  const result=generate(config(),job);
+  if(header==='0')assert.deepEqual(await result,{status:'ok',count:2});
+  else await assert.rejects(result,/PROVIDER_RATE_LIMIT/);
+  assert.equal(calls,count);
+ }
+});
+
+test('cancellation during Retry-After prevents another provider request',async t=>{
+ const controller=new AbortController();let calls=0;
+ mock(t,async()=>{
+  calls++;setTimeout(()=>controller.abort(Error('Task stopped')),20);
+  return new Response('{}',{status:429,headers:{'Retry-After':'1'}});
+ });
+ await assert.rejects(generate(config(),job,controller.signal),/Task stopped|aborted/i);
+ assert.equal(calls,1);
+});

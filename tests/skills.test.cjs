@@ -74,10 +74,11 @@ test('built-in skill installs once, localizes, is lazy and read-only, and preser
  await skills.initializeBuiltins({root:source});let skill=(await skills.list()).find(s=>s.id==='builtin-supplemental-input');assert.equal(skill.id,'builtin-supplemental-input');assert.equal(skill.builtIn.version,1);
  assert.equal(skill.displayName,'Supplemental information');skills.locale='zh-CN';assert.equal((await skills.list()).find(s=>s.id==='builtin-supplemental-input').displayName,'补充信息');
  await skills.initializeBuiltins({root:source});assert.equal((await skills.list()).find(s=>s.id==='builtin-supplemental-input').revision,skill.revision);
- const prepared=await skills.prepare();assert.equal(prepared.explicit,'');assert.equal(prepared.snapshots.length,0);assert.equal(prepared.instructions.split(JSON.stringify(skill.path).slice(1,-1)).length-1,1);assert.equal(prepared.instructions.includes((await skills.detail(skill.id)).body),false);
+ const prepared=await skills.prepare();assert.equal(prepared.explicit,'');assert.equal(prepared.snapshots.length,0);assert.equal(prepared.instructions.includes(skill.path),false);assert.equal(prepared.instructions.includes((await skills.detail(skill.id)).body),false);
  assert.doesNotMatch((await skills.prepare([],{inputToolsEnabled:false})).instructions,/supplemental-input/);
- assert.match(prepared.instructions,/Supplemental input interaction guidance/);
- assert.doesNotMatch((await skills.prepare([],{inputToolsEnabled:false})).instructions,/Supplemental input interaction guidance/);
+ assert.match(prepared.instructions,/consult supplemental-input/);
+ assert.equal(prepared.catalog.find(entry=>entry.id===skill.id).path,skill.path);
+ assert.doesNotMatch((await skills.prepare([],{inputToolsEnabled:false})).instructions,/consult supplemental-input/);
  assert.equal((await skills.prepare([skill.id,skill.id])).snapshots.length,1);
  await assert.rejects(skills.update({id:skill.id,version:skill.version,name:'x',description:'x',body:'x'}),/只读/);
  await assert.rejects(skills.remove(skill.id),/不能删除/);
@@ -86,7 +87,7 @@ test('built-in skill installs once, localizes, is lazy and read-only, and preser
  await fs.appendFile(path.join(source,'supplemental-input/references/lifecycle.md'),'\nUpdated guidance.\n');
  await skills.initializeBuiltins({root:source});const updated=(await skills.list()).find(s=>s.id==='builtin-supplemental-input');assert.equal(updated.enabled,false);assert.equal(updated.version,2);assert.notEqual(updated.builtIn.digest,skill.builtIn.digest);
  assert.equal((await skills.prepare()).instructions.includes('supplemental-input'),false);
- assert.doesNotMatch((await skills.prepare()).instructions,/Supplemental input interaction guidance/);
+ assert.doesNotMatch((await skills.prepare()).instructions,/consult supplemental-input/);
  assert.match(await fs.readFile(skill.path,'utf8'),/Supplemental information/);
  const reopened=createSkills(path.join(dir,'app'),db);await reopened.initializeBuiltins({root:source});assert.equal((await reopened.list()).find(s=>s.id==='builtin-supplemental-input').enabled,false);assert.equal((await reopened.list()).find(s=>s.id==='builtin-supplemental-input').revision,updated.revision);
 });

@@ -27,6 +27,7 @@ export function DiscussionFollowups({request}:{request:SpaceRequest}){
    <MessageContent><MessageHeader>{L('主持人','Host')}</MessageHeader>
    {f.reply&&<Markdown text={f.reply}/>}
    {['queued','processing'].includes(f.state)&&<p role="status" className="wf-muted">{L('主持人正在处理这条消息，专家继续工作。','The host is processing this message while experts keep working.')}</p>}
+   {f.state==='superseded'&&<p className="wf-muted">{L('已处理重新发送的消息。','The resent message has been processed.')}</p>}
    {f.error&&<Alert variant="destructive"><AlertDescription>{f.error}</AlertDescription></Alert>}
    {f.state==='interrupted'&&<p className="wf-muted">{L('消息已保留，处理已停止。','Message preserved; processing stopped.')}</p>}
    {f.deliveries.length>0&&<ul className="m-0 list-none p-0 text-sm text-muted-foreground">{f.deliveries.map(d=><li key={d.id}>{request.participants.find(p=>p.employeeId===d.employeeId)?.role?.name||request.participants.find(p=>p.employeeId===d.employeeId)?.contribution?.author.name||d.employeeId} · {labels[d.state]||d.state}</li>)}</ul>}

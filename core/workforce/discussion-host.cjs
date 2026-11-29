@@ -9,8 +9,8 @@ const {inferenceDeadline,abortable}=require('../automation/inference-deadline.cj
 const {normalizeDynamic}=require('../inputs/runtime-definition.cjs');
 const {id,text}=require('./contract.cjs');
 const {createContribution}=require('./discussion-contract.cjs');
-const rules=readFileSync(join(__dirname,'skills/discussion-host/SKILL.md'),'utf8');
-const ruleVersion='discussion-host-v9';
+const rules=readFileSync(join(__dirname,'skills/discussion-host/SKILL.md'),'utf8')+'\n'+require('../models/task-priorities.cjs').taskPriorities;
+const ruleVersion='discussion-host-v10';
 const discussionPlans=require('./discussion-plans.cjs');
 const live=new Set(['preparing','started','running','waiting','stopping']);
 const str={type:'string',maxLength:8000};
@@ -23,12 +23,17 @@ const explanationSchema={...schema,properties:{...schema.properties,action:{enum
 const validate=new Ajv({strict:false}).compile(schema),validateExplanation=new Ajv({strict:false}).compile(explanationSchema),validateRestart=new Ajv({strict:false}).compile(restartSchema);
 // Put reference constraints inside the inference contract, so invalid citations
 // receive the provider's single bounded repair before any state is applied.
+function supportsDecision(source){return source.kind==='user'&&source.followupAction!=='reply';}
 function schemaForSources(sources,intent){
  const bound=structuredClone(intent==='explain-node'?explanationSchema:intent==='restart-guide'?restartSchema:schema);
  const items=bound.properties.brief.properties.items;
  const ids=[...new Set(sources.map(source=>source.id))];
  items.items.properties.text={...str,pattern:'\\S'};
  items.items.properties.sourceIds={type:'array',minItems:1,maxItems:20,items:ids.length?{type:'string',enum:ids}:{type:'string'}};
+ // Apply the same decision-provenance check during bounded inference repair.
+ const userIds=sources.filter(supportsDecision).map(s=>s.id);
+ items.items.if={properties:{kind:{const:'decision'}}};
+ items.items.then=userIds.length?{properties:{sourceIds:{contains:{enum:userIds}}}}:false;
  if(!ids.length)items.maxItems=0;
  return bound;
 }
@@ -50,7 +55,7 @@ function checked(result,sources,roster,used,budget){
  if(new Set(result.brief.items.map(i=>i.id)).size!==result.brief.items.length)throw Error('方案条目标识重复 / Duplicate brief item');
  for(const i of result.brief.items){
   if(!i.text.trim()||!i.sourceIds.length||i.sourceIds.some(id=>!refs.has(id)))throw Error('方案来源无效 / Invalid brief source');
-  if(i.kind==='decision'&&!i.sourceIds.some(id=>refs.get(id).kind==='user'))throw Error('专家建议不能标记为用户决定 / A decision needs a user source');
+  if(i.kind==='decision'&&!i.sourceIds.some(id=>supportsDecision(refs.get(id))))throw Error('专家建议不能标记为用户决定 / A decision needs a user source');
  }
  if(result.action==='delegate'){
   if(!result.delegates.length||result.delegates.length>budget||new Set(result.delegates.map(d=>d.employeeId)).size!==result.delegates.length)throw Error('专家委派超出预算或重复 / Invalid delegation budget');
@@ -65,6 +70,7 @@ const methods={
   if(input.intent!==undefined&&!['explain-node','restart-guide'].includes(input.intent))throw Error('不支持的讨论操作 / Unsupported discussion operation');
   if(input.intent==='explain-node'&&(!input.taskContext?.packageId||(!input.taskContext.draftId&&!input.taskContext.planId)||input.answerTo))throw Error('请先选择要解释的节点 / Select a node to explain');
   if(!id(input.clientRequestId)||input.permission&&!['default','full'].includes(input.permission))throw Error('请求无效');
+  const receivedAt=new Date().toISOString();
   let prompt=text(input.prompt,'讨论内容',20000);
   this.hostJobs ||= new Map();
   const prepared=await this.change(async s=>{
@@ -99,7 +105,7 @@ const methods={
     previous.host.question.answers=checked.values;
    }
    if(input.intent!=='explain-node'&&previous?.host?.question&&!previous.host.question.answeredBy)previous.host.question.answeredBy=input.clientRequestId;
-   const r={id:input.clientRequestId,spaceId:space.id,prompt,mode:'discussion',projectId:null,replyTo:previous?.id||null,round:(previous?.round||0)+1,createdAt:new Date().toISOString(),documentRefs:documents,participants:[],discussion:{schemaVersion:1,id:root,mode:'host',provenance:'recorded'},host:{locale:input.locale,providerId:input.providerId,model:input.model,status:'preparing',ruleVersion,revision:1,steps:[],brief:prior?.host.brief||null}};
+   const r={id:input.clientRequestId,spaceId:space.id,prompt,mode:'discussion',projectId:null,replyTo:previous?.id||null,round:(previous?.round||0)+1,receivedAt,createdAt:new Date().toISOString(),documentRefs:documents,participants:[],discussion:{schemaVersion:1,id:root,mode:'host',provenance:'recorded'},host:{locale:input.locale,providerId:input.providerId,model:input.model,status:'preparing',ruleVersion,revision:1,steps:[],brief:prior?.host.brief||null}};
    r.composer=composer;if(input.intent)r.intent=input.intent;if(input.taskContext)r.taskContext=input.taskContext;s.requests.unshift(r);return {request:r,space};
   });
   if(!prepared)return this.snapshot({output:'preview'});
@@ -164,7 +170,12 @@ async function startHostJob(prepared,input,hostContext){
 async function coordinate({request,space,resumePass=0},input,hostContext,signal){
  const composer=request.composer;
  const selectedSkills=composer.skills.map(({id,name,description,body})=>({id,name,description,instructions:body}));
- const update=fn=>this.change(s=>{signal.throwIfAborted();const current=this.writable(s,space.id);if(current.revision!==space.revision)throw Error('空间分工已变化，请继续讨论以重新协调');if(s.discussionStates[request.discussion.id]?.status==='closed')throw Error('讨论已关闭');if(request.documentRefs.some(ref=>s.documents.find(d=>d.id===ref.id)?.deletedAt))throw Error('引用资料已撤回，请重新选择');const r=s.requests.find(r=>r.id===request.id);const applied=fn(r);r.host.revision++;return applied===false?false:r;});
+ const update=fn=>this.change(s=>{signal.throwIfAborted();const current=this.writable(s,space.id);if(current.revision!==space.revision)throw Error('空间分工已变化，请继续讨论以重新协调');if(s.discussionStates[request.discussion.id]?.status==='closed')throw Error('讨论已关闭');if(request.documentRefs.some(ref=>s.documents.find(d=>d.id===ref.id)?.deletedAt))throw Error('引用资料已撤回，请重新选择');const r=s.requests.find(r=>r.id===request.id);const before=r.host.status,applied=fn(r);
+   if(before!==r.host.status){
+    if(live.has(r.host.status))delete r.host.finishedAt;
+    else r.host.finishedAt=new Date().toISOString();
+   }
+   r.host.revision++;return applied===false?false:r;});
  const documents=await Promise.all(request.documentRefs.map(async ref=>{const d=await this.document(ref);return {id:d.id,title:d.title,revision:d.revision,hash:d.hash,state:d.state,body:d.body};}));
  const projectFacts=require('./project-relations.cjs').projectFacts((await this.workspace.read()).projects,space.projectIds);
  const projects=projectFacts.map(({id,name,type,environment})=>({id,name,type,environment}));
@@ -239,7 +250,7 @@ async function coordinate({request,space,resumePass=0},input,hostContext,signal)
    question={requestKey:randomUUID(),reason:input.locale==='zh-CN'?'确认影响下一步的选择':'Confirm the choice that affects the next step',source:{kind:'dynamic',definition:{title:input.locale==='zh-CN'?'需要你确认':'Your input is needed',fields}},prefill:Object.fromEntries(result.questions.map((q,i)=>['answer'+i,q.defaultValue]).filter(([,v])=>v))};normalizeDynamic(question);
   }
   await this.settleDiscussionFollowups(request.id,signal);
-  const accepted=await update(r=>{if((r.modelRevision||0)!==modelRevision||(r.requirementsRevision||0)!==requirementRevision||(r.followups||[]).some(f=>['queued','processing'].includes(f.state)))return false;r.host.activity={...latestProgress,phase:result.action==='delegate'?'experts':'complete'};r.host.brief=result.brief;r.host.steps.push({id:randomUUID(),text:result.message,action:result.action,brief:result.brief,at:new Date().toISOString()});r.host.question=question;r.host.status=['delegate','plan','new-plan'].includes(result.action)?'running':result.action==='ask'?'needs-input':result.action==='ready'?'ready':'completed';});
+  const accepted=await update(r=>{if((r.modelRevision||0)!==modelRevision||(r.requirementsRevision||0)!==requirementRevision||(r.followups||[]).some(f=>['queued','processing','failed'].includes(f.state)))return false;r.host.activity={...latestProgress,phase:result.action==='delegate'?'experts':'complete'};r.host.brief=result.brief;r.host.steps.push({id:randomUUID(),text:result.message,action:result.action,brief:result.brief,at:new Date().toISOString()});r.host.question=question;r.host.status=['delegate','plan','new-plan'].includes(result.action)?'running':result.action==='ask'?'needs-input':result.action==='ready'?'ready':'completed';});
   if(!accepted){pass--;continue;}
   if(result.action==='restart-guide'){
    signal.throwIfAborted();

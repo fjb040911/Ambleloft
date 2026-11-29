@@ -26,9 +26,11 @@ function apply(context,message,owner,key){
  if(method==='item/completed'){
   if(!entry.completed)fields(context).reset(owner,key);
   const item=params.item;
-  // A segment boundary must not publish an unfinished secret prefix. This is
-  // also applied to authoritative completion, which can replace streamed text.
-  const valueParts=()=>rpcText.redacted(context,rpcText.completedParts(item,info.reasoning),true),previous=spool.reference(owner,key);
+  // Intermediate and interrupted items may still be followed by more secret
+  // bytes. Only our adapter can certify a clean end, including on RPC replay.
+  if(context.bridge?.takeFinalTextId?.(info.id))entry.finalText=true;
+  const incomplete=context.cancelled||!entry.finalText;
+  const valueParts=()=>rpcText.redacted(context,rpcText.completedParts(item,info.reasoning),incomplete),previous=spool.reference(owner,key);
   let valueLength=0;const valueHash=createHash('sha256');for(const part of valueParts()){valueLength+=part.length;valueHash.update(part,'utf16le');}
   const range=(start,end)=>previous?spool.chunks(previous,start,end):[String(owner[key]||'').slice(start,end)];
   const hash=createHash('sha256');for(const part of range(entry.start,entry.start+entry.length))hash.update(part,'utf16le');

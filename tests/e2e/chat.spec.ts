@@ -264,8 +264,9 @@ test('Mermaid arithmetic labels survive sanitization and copy returns exact sour
 });
 
 test('Mermaid instruction example renders quoted placeholders and literal quotes with the host renderer',async({page})=>{
- const {developerInstructions}=createRequire(process.cwd()+'/package.json')('./electron/agent-instructions.cjs');
- const examples=[...developerInstructions.matchAll(/```mermaid\n([\s\S]*?)```/g)].map(match=>match[1].trim());
+ const {handle}=createRequire(process.cwd()+'/package.json')('./electron/plan-server.cjs');
+ const guide=handle({id:1,method:'resources/read',params:{uri:'amble://guides/mermaid'}}).result.contents[0].text as string;
+ const examples=[...guide.matchAll(/```mermaid\n([\s\S]*?)```/g)].map(match=>match[1].trim());
  expect(examples).toHaveLength(1);
  const invalid='flowchart LR\n A[文档写入] --> C[正文按 sha256 落盘<br/>documents/{space}/{doc}/{hash}.md]';
  await prepare(page,'```mermaid\n'+invalid+'\n```\n\n```mermaid\n'+examples[0]+'\n```');

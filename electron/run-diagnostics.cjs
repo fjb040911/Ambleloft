@@ -15,16 +15,45 @@ function callDiagnostic(name, mappedName, args, fingerprint, attempt = 0) {
     argumentKeys: parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.keys(parsed).slice(0, 80).map(safeName) : []};
 }
 
+// Discussion host and expert run clocks have different origins. Relate the
+// first confirmed expert start to the round submission only when both exist.
+function discussionTiming(round,runs) {
+  const start=Date.parse(round.receivedAt||round.createdAt);
+  const offset=at=>Number.isFinite(at)&&Number.isFinite(start)?Math.max(0,at-start):undefined;
+  let firstWorker;
+  for (const run of runs) {
+    if (run.collaboration?.requestId!==round.id)continue;
+    const root=run.messages?.find(m=>m.role==='user' && !m.turnKey && Number.isFinite(m.timing?.workerStartedMs));
+    if (!root)continue;
+    const at=Date.parse(root.timing.startedAt)+root.timing.workerStartedMs;
+    if(Number.isFinite(at) && (firstWorker===undefined || at<firstWorker))firstWorker=at;
+  }
+  return {firstResponseMs:offset(Date.parse(round.host.steps?.[0]?.at)),workerStartedMs:offset(firstWorker),
+    durationMs:offset(Date.parse(round.host.finishedAt))};
+}
+
 // Explicit allowlist: never spread a run or a diagnostic into an export. Old
 // records may contain error text, URLs, prompts or provider credentials.
 function diagnosticReport(run, appVersion) {
   const pick = (value, keys) => Object.fromEntries(keys.filter(k => ['string', 'number', 'boolean'].includes(typeof value?.[k])).map(k => [k, typeof value[k] === 'string' ? value[k].slice(0, 200) : value[k]]));
+  const durations=(value,keys)=>Object.fromEntries(keys.filter(k=>Number.isFinite(value[k])&&value[k]>=0).map(k=>[k,value[k]]));
   return {
     format: 'ambleloft-run-diagnostics', version: 1, exportedAt: new Date().toISOString(), appVersion,
     runId: run.id, threadId: run.threadId, model: run.model, status: run.status,
     ...(run.saveFailure && ['incremental','commit'].includes(run.saveFailure.stage) && /^[A-Z][A-Z0-9_]{0,63}$/.test(run.saveFailure.code)
       ? {saveFailure:pick(run.saveFailure,['stage','code','sqliteCode','turnId','at'])} : {}),
     coverage: 'Most recent 100 model requests. Tool metadata is available only for requests recorded after this feature was installed. No prompts, reasoning, commands, argument values, output text, URLs or credentials are exported.',
+    turnTimings: (run.messages || []).filter(m=>m.timing && m.role==='user' && !m.turnKey).slice(-100).map(m=>{
+      const t=m.timing;
+      return {turnKey:m.id,...(['new','continuation'].includes(t.entry)?{entry:t.entry}:{}),
+        ...(['completed','failed','interrupted'].includes(t.outcome)?{outcome:t.outcome}:{}),
+        ...durations(t,['firstResponseMs','workerStartedMs','firstToolMs','durationMs'])};
+    }),
+    followupTimings:(run.conversation?.updates || []).slice(-100).map(u=>({
+      turnKey:u.turnKey, version:u.version,
+      ...(['reply','execute','cancel'].includes(u.action)?{action:u.action}:{}),
+      ...durations(u,['firstResponseMs','workerDeliveryMs'])
+    })),
     requests: (run.modelRequests || []).slice(-100).map(d => ({
       ...pick(d, ['requestId', 'threadId', 'parentThreadId', 'turnKey', 'startedAt', 'durationMs', 'protocol', 'stage', 'httpStatus', 'events', 'done', 'finishReason', 'failed', 'cancelled', 'timedOut', 'requestBytes', 'messageCount', 'toolCorrectionAttempts', 'diagnosticVersion', 'toolChoice']),
       ...(typeof d.causeCode==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(d.causeCode)?{causeCode:d.causeCode}:{}),
@@ -80,4 +109,4 @@ function responseObserver(diagnostic, fingerprint, onUsage) {
     if (buffer.length > 1024 * 1024) { buffer = ''; dropping = true; diagnostic.metadataTruncated = true; }
   };
 }
-module.exports = {toolCatalog, callDiagnostic, diagnosticReport, responseObserver};
+module.exports = {discussionTiming, toolCatalog, callDiagnostic, diagnosticReport, responseObserver};
