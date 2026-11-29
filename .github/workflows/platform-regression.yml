@@ -32,6 +32,7 @@ jobs:
         run: node --test --test-concurrency=2 tests/workforce-acceptance.test.cjs tests/workforce-complex-acceptance.test.cjs tests/workforce-plans.test.cjs tests/workforce-task-guide.test.cjs tests/native-subagents.test.cjs tests/conversation-data.test.cjs
       - name: Verify live permission and model switches with native subagents
         run: |
+          node scripts/prepare-windows-process.cjs
           npm run engine:prepare
           node --test tests/live-switch-subagents.test.cjs
       - name: Storage retention, Windows junctions and save-only recovery
