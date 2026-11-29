@@ -57,6 +57,14 @@ async function httpError(response){
  if([400,404,405].includes(status)&&(/(endpoint|route|\/responses|\/chat\/completions).*(not found|not supported|unsupported|not available)|not supported.*(\/responses|\/chat\/completions)/.test(detail)||status===405))code='PROTOCOL_UNSUPPORTED';
  if(status===401||status===403)code='PROVIDER_AUTH';else if(status===429)code='PROVIDER_RATE_LIMIT';
  else if(status===404&&/(model_not_found|model.*(not found|does not exist|unknown)|模型.*(不存在|未找到))/.test(detail))code='MODEL_UNAVAILABLE';
- return Object.assign(Error(code),{definitive:true,diagnostics:{stage:'transport',reason:code.toLowerCase(),httpStatus:status}});
+ const diagnostics={stage:'transport',reason:code.toLowerCase(),httpStatus:status};
+ if(status===429){
+  const value=response.headers.get('retry-after')?.trim();
+  // Retry-After is delta-seconds or an HTTP date. Reject malformed numeric values.
+  const delay=value && /^\d+$/.test(value)?Number(value)*1000:
+   value && /^[A-Za-z]{3}, /.test(value)?Math.max(0,Date.parse(value)-Date.now()):NaN;
+  if(Number.isSafeInteger(delay))diagnostics.retryAfterMs=delay;
+ }
+ return Object.assign(Error(code),{definitive:true,diagnostics});
 }
 module.exports={MODES,TTL,key,valid,bind,remember,profile,strictSchema,formats,applyFormat,httpError};

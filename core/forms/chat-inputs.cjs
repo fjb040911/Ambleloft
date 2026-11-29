@@ -69,7 +69,8 @@ class ChatInputs{
  async append(input,owner){
   if(!input||Object.keys(input).some(k=>!['runId','clientMutationId','text'].includes(k))||typeof input.clientMutationId!=='string'||!input.clientMutationId||input.clientMutationId.length>128||typeof input.text!=='string'||!input.text.trim()||input.text.length>20000||Buffer.byteLength(input.text)>65536)throw failure('INVALID_ARGUMENT');
   this.checkRun(input.runId);const id='user:'+createHash('sha256').update(JSON.stringify([input.runId,input.clientMutationId])).digest('hex');
-  return this.serial(input.runId,()=>this.enqueue({id,runId:input.runId,text:input.text,source:'user'},owner));
+  const receivedAt=Date.now();
+  return this.serial(input.runId,()=>this.enqueue({id,runId:input.runId,text:input.text,source:'user',receivedAt},owner));
  }
  async snapshot(runId){this.checkRun(runId,{readOnly:true});const value=await this.database.call('chatInput',{action:'snapshot',runId});return {policy:{paused:value.policy.paused,generation:value.policy.generation},deliveries:value.deliveries};}
  pause(runId){return this.serial(runId,async()=>{const result=await this.database.call('chatInput',{action:'pause',runId});this.publish(runId);return result;});}

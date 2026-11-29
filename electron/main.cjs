@@ -453,6 +453,11 @@ app.whenReady().then(async () => {
     const owner=authorize(event);checkRuntime();
     const run=runtime.runs.find(r=>r.id===input?.id);if(!run)throw new Error('任务不存在');
     const report={...require('./run-diagnostics.cjs').diagnosticReport(run,app.getVersion()),performance:{...metrics.snapshot(),runtimeTextCache:database.textCache?.stats(),activeTextSpool:database.textSpool?.stats(),runPublisher:runPublication.stats(),runDelivery:owner.delivery?.stats()}};
+    if(run.collaboration?.mode==='discussion' && runtime.spaces){
+      const state=await runtime.spaces.read();
+      const round=state.requests.find(r=>r.id===run.collaboration.requestId);
+      if(round?.host)report.discussionTiming=require('./run-diagnostics.cjs').discussionTiming(round,runtime.runs);
+    }
     const result=await hostDialog('showSaveDialog',owner.window,{title:input?.language==='en'?'Export diagnostic data':'导出诊断数据',defaultPath:'ambleloft-diagnostics-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json',filters:[{name:'JSON',extensions:['json']}]});
     if(result.canceled||!result.filePath)return null;
     await require('node:fs/promises').writeFile(result.filePath,JSON.stringify(report,null,2)+'\n',{mode:0o600});

@@ -13,7 +13,7 @@ function imageInputNotice(config){return imageInputCapability(config)==='unsuppo
   ?'当前模型不支持图片，无法查看此图片。可提取文字或使用已配置的视觉模型；尚未完成视觉检查。'
   :'当前模型的图片输入能力未配置，未发送此图片。请在模型设置中配置图片输入能力；尚未完成视觉检查。';}
 function imageInputInstructions(config){return imageInputCapability(config)==='supported'?'':
-  '\nImage input is '+(imageInputCapability(config)==='unsupported'?'unsupported':'not configured')+' for the current model. Do not call view_image or request image inputs. You may generate image or presentation files and inspect their source or extract text with tools, but do not claim to have seen images or verified visual layout. Clearly report visual checks as incomplete. If visual inspection is essential, ask the user to configure a vision-capable model. OCR does not verify visual layout.\n';}
+  '\nImage input is '+(imageInputCapability(config)==='unsupported'?'unsupported':'not configured')+'; skip image input and view_image, and do not claim to have seen images or verified layout via OCR. If visuals are essential, request a vision-capable model.\n';}
 function applyImageInputPolicy(data,config){
   if(imageInputCapability(config)==='supported')return data;
   const notice=imageInputNotice(config);

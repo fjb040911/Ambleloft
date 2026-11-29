@@ -146,6 +146,10 @@ async function verifySwitch(t, surface, setting) {
   await submit(supplement);
   await until(() => run.conversation?.updates.some(update => update.state === 'delivered'), 'supplement delivery to the original turn');
   const update = run.conversation.updates.at(-1);
+  const {diagnosticReport}=require('../electron/run-diagnostics.cjs');
+  const milestones=diagnosticReport(run).turnTimings.at(-1);
+  assert.ok(Number.isFinite(milestones.workerStartedMs));
+  assert.ok(milestones.firstToolMs>=milestones.workerStartedMs);
   const firstNewRequest = endpoint.requests.length;
 
   const changingModel = setting === 'model';
@@ -217,6 +221,11 @@ async function verifySwitch(t, surface, setting) {
   assert.deepEqual(finished.nativeLifecycle, beforeHistory);
   assert.equal(endpoint.requests.filter(req => req.worker === '3').length, 1);
   await until(async () => (await inputs.get(queued.id)).state === 'delivered', 'queued supplement delivered after switch');
+  assert.deepEqual(diagnosticReport(run).turnTimings.at(-1),milestones);
+  for(const entry of diagnosticReport(run).followupTimings){
+    assert.ok(Number.isFinite(entry.firstResponseMs));
+    assert.ok(entry.workerDeliveryMs>=entry.firstResponseMs);
+  }
   const delivery = await inputs.get(queued.id);
   assert.equal(delivery.target.threadId, parentId);
   assert.equal(delivery.target.turnId, run.turnId);

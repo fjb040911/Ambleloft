@@ -78,6 +78,66 @@ test('discussion stop cancels the independent host reply and every active expert
  const stopped=(await f.service.read()).requests[0];assert.equal(stopped.followups[0].state,'interrupted');assert.equal(stopped.followups[0].reply,undefined);assert.equal(f.runtime.runs[0].status,'interrupted');
 });
 
+test('failed live classification keeps the question visible and never delegates it as a requirement',async t=>{
+ const f=await fixture(t),io=inbox(f,t);
+ f.service.generateDiscussionHost=async()=>delegate('product');
+ f.service.generateDiscussionConversation=async()=>{throw Error('unavailable');};
+ await f.start();await until(()=>f.runtime.runs.length===1);
+ const r=(await f.service.read()).requests[0];
+ const userMessage='Are the experts still working?';
+ await f.service.followupDiscussion({requestId:r.id,clientRequestId:randomUUID(),prompt:userMessage});
+ await until(()=>!f.service.discussionFollowupJobs.size);
+ const current=(await f.service.read()).requests[0],failed=current.followups[0];
+ assert.equal(failed.state,'failed');assert.equal(failed.text,userMessage);assert.ok(failed.error);
+ assert.equal(current.requirementsRevision||0,0);assert.deepEqual(io.deliveries,[]);
+ assert.ok(!sourcesFor({requests:[current]},current.spaceId,r.id).some(s=>s.id===failed.id));
+ assert.equal(f.runtime.runs[0].status,'running');
+ f.runtime.runs[0].status='completed';assert.equal((await f.finish()).host.status,'needs-input');
+});
+
+test('explicitly resending a failed classification allows the same discussion to finish',async t=>{
+ const f=await fixture(t);let calls=0;
+ f.service.generateDiscussionHost=async()=>++calls===1?delegate('product'):response();
+ f.service.generateDiscussionConversation=async()=>{throw Error('offline');};
+ await f.start();await until(()=>f.runtime.runs.length===1);
+ const r=(await f.service.read()).requests[0];
+ const request={requestId:r.id,prompt:'What is the status?',employeeIds:['product']};
+ await f.service.followupDiscussion({...request,clientRequestId:randomUUID()});
+ await until(()=>!f.service.discussionFollowupJobs.size);
+ f.service.generateDiscussionConversation=async()=>({action:'reply',message:'Still working',targets:[]});
+ const retry=randomUUID();await f.service.followupDiscussion({...request,clientRequestId:retry});
+ await until(()=>!f.service.discussionFollowupJobs.size);
+ f.runtime.runs[0].status='completed';
+ const result=await f.finish();
+ assert.equal(result.host.status,'completed');assert.equal(result.followups[0].state,'superseded');
+ assert.equal(result.followups[0].retriedBy,retry);assert.equal(result.followups[1].state,'handled');
+ assert.equal(f.runtime.starts.length,1);
+});
+
+test('discussion routing retains exact targeted requirements beyond recent progress history',async t=>{
+ const f=await fixture(t);f.service.generateDiscussionHost=async()=>delegate('product');
+ await f.start();await until(()=>f.runtime.runs.length===1);
+ const r=(await f.service.read()).requests[0],text='Only inspect the public API';
+ await f.service.change(s=>{s.requests[0].followups=[
+  {id:'constraint',text,state:'handled',action:'update',version:1,allParticipants:false,deliveries:[{employeeId:'product',state:'applied'}]},
+  ...Array.from({length:30},(_,i)=>({id:'q'+i,text:'Status?',action:'reply',state:'handled',deliveries:[]}))
+ ];});
+ let observed;
+ f.service.generateDiscussionConversation=async(_config,job)=>{observed=job.input;return {action:'reply',message:'Still working',targets:[]};};
+ await f.service.followupDiscussion({requestId:r.id,clientRequestId:randomUUID(),prompt:'Which constraint applies?'});
+ await until(()=>!f.service.discussionFollowupJobs.size);
+ assert.deepEqual(observed.requirements,[{text,version:1,allParticipants:false,deliveries:[{employeeId:'product',state:'applied'}]}]);
+ assert.equal(observed.history.length,24);
+ const current=(await f.service.read()).requests[0];
+ const sources=sourcesFor({requests:[current]},current.spaceId,current.id);
+ const scoped=sources.find(s=>s.id==='constraint');
+ assert.deepEqual(scoped.targetEmployeeIds,['product']);assert.equal(scoped.allParticipants,false);
+ const decision=response({brief:{goal:'Goal',items:[{kind:'decision',id:'limit',text:'Approved',sourceIds:['q0']}]}});
+ assert.throws(()=>checked(decision,sources,[],new Set(),0),/用户决定/);
+ assert.equal(new (require('ajv'))({strict:false}).compile(schemaForSources(sources))(decision),false);
+ await f.service.stopDiscussionHost({requestId:r.id});
+});
+
 test('an unconfirmed update cannot be silently incorporated into a successful host summary',async t=>{
  const f=await fixture(t),io=inbox(f,t);let calls=0;f.service.generateDiscussionHost=async()=>{calls++;return delegate('product');};
  f.service.generateDiscussionConversation=async()=>({action:'update',message:'Received',targets:[]});
@@ -135,6 +195,8 @@ test('source contract permits only current evidence and preserves intent constra
  const item={id:'scope',kind:'proposal',text:'Suggested scope',sourceIds:['current-user']};
  const withItem=i=>response({brief:{goal:'Goal',items:[i]}});
  assert.equal(validate(withItem(item)),true);
+ assert.equal(validate(withItem({...item,kind:'decision',sourceIds:['current-expert']})),false);
+ assert.equal(validate(withItem({...item,kind:'decision',sourceIds:['current-expert','current-user']})),true);
  for(const sourceIds of [[],['old-guide'],['scope'],['current-user','invented']])assert.equal(validate(withItem({...item,sourceIds})),false);
  assert.equal(validate(withItem({...item,text:'   '})),false);
  assert.equal(validate(response()),true,'Early clarification need not invent brief items');

@@ -77,3 +77,20 @@ test('ai-rule review card advertises result states and returns an actionable MCP
   assert.deepEqual(JSON.parse(result.content[0].text).rows,rows);
  }
 });
+
+test('Worker discovers only its prepared skill catalog, including later pages and remote IDs',async t=>{
+ const {skillCatalogResource}=require('../electron/skills.cjs');
+ const catalog=Array.from({length:21},(_,i)=>({id:'s'+i,name:'Skill '+i,path:'/local/'+i,description:'Workflow '+i}));
+ for(const remote of [false,true]){
+  const channel=await createAgentChannel({skillCatalog:skillCatalogResource(catalog,remote)});
+  t.after(()=>channel.close());
+  const call=async(method,params)=>{const response=await fetch(channel.config.url,{method:'POST',headers:channel.config.http_headers,
+   body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});return (await response.json()).result;};
+  const {resources}=await call('resources/list',{});
+  assert.equal(resources.length,1);
+  const page=async uri=>JSON.parse((await call('resources/read',{uri})).contents[0].text);
+  const first=await page(resources[0].uri),last=await page(first.next);
+  assert.equal(first.entries.length,20);assert.equal(last.entries[0].id,'s20');assert.equal(last.next,undefined);
+  assert.equal(first.entries[0].path,remote?undefined:'/local/0');
+ }
+});
