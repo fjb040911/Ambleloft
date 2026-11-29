@@ -161,10 +161,12 @@ async function main(scenario, count, key, shell) {
     };
 
     if (scenario !== 'followup') {
-      const smoke = summarize(await waitRun(await start('A')), 'MARKER-A-8127');
-      log({scenario: 'smoke', ...smoke});
-      assert.equal(smoke.status, 'completed');
-      assert.ok(smoke.correct && smoke.commandCompleted);
+      if (scenario !== 'cold') {
+        const smoke = summarize(await waitRun(await start('A')), 'MARKER-A-8127');
+        log({scenario: 'smoke', ...smoke});
+        assert.equal(smoke.status, 'completed');
+        assert.ok(smoke.correct && smoke.commandCompleted);
+      }
 
       const projectIds = Array.from({length: count}, (_, i) => ['A', 'A', 'B', 'B', 'C', 'C', 'A', 'B'][i % 8]);
       const started = await Promise.all(projectIds.map(id => start(id)));
@@ -254,12 +256,12 @@ async function main(scenario, count, key, shell) {
 const scenario = process.argv[2] || 'all';
 const count = Number(process.argv[3] || 8);
 if (scenario === '--help') {
-  console.log('Usage: node scripts/test-agent-deepseek.cjs [all|burst|followup] [4-24 tasks]');
+  console.log('Usage: node scripts/test-agent-deepseek.cjs [all|cold|burst|followup] [4-24 tasks]');
 } else {
   const key = process.env.AMBLE_DEEPSEEK_TEST_KEY;
   delete process.env.AMBLE_DEEPSEEK_TEST_KEY;
   const shell = process.env.AMBLE_TEST_PWSH;
-  assert.ok(['all', 'burst', 'followup'].includes(scenario), 'Unknown test scenario');
+  assert.ok(['all', 'cold', 'burst', 'followup'].includes(scenario), 'Unknown test scenario');
   assert.ok(Number.isSafeInteger(count) && count >= 4 && count <= 24, 'Task count must be 4–24');
   assert.equal(process.platform, 'win32', 'This live tool fixture uses Windows PowerShell');
   assert.ok(key && shell && path.isAbsolute(shell), 'Set AMBLE_DEEPSEEK_TEST_KEY and AMBLE_TEST_PWSH');
