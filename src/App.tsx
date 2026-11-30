@@ -165,7 +165,7 @@ function WorkspaceApp() {
   };
   const [selectedEmployeeName,setSelectedEmployeeName]=useState('');
   const [employeeModel,setEmployeeModel]=useState<{id:string;choice?:{providerId:string;model:string}}|null>(null);
-  const expertChoice=employeeModel?.id===composerOptions.employeeId?employeeModel?.choice:undefined;
+  const expertChoice=employeeModel?.id===composerOptions.employeeId&&catalog.providers.some(p=>p.id===employeeModel?.choice?.providerId)?employeeModel?.choice:undefined;
   useEffect(()=>{let live=true;const id=composerOptions.employeeId;if(id)void window.desktop?.workforce?.snapshot().then(s=>{if(!live)return;const employee=s.employees.find(e=>e.id===id);setSelectedEmployeeName(employee?.name||t('AI 专家'));setEmployeeModel({id,choice:employee?.modelChoice});}).catch(()=>{});return()=>{live=false;};},[composerOptions.employeeId]);
   const [page, setPage] = useState<Page>(['home','projects','plugins','devices','extension-view','workforce'].includes(resumeView.page)?resumeView.page:'home');
   const visibleRunId=page==='home'?runId:page==='workforce'?workforceConversation:null;
@@ -241,15 +241,24 @@ function WorkspaceApp() {
   useEffect(()=>window.desktop?.onWorkspace?.(state=>{if((state.revision??0)>=(workspaceRef.current.revision??0)){workspaceRef.current=state;setWorkspace(state);}}),[]);
   const refreshProviders=async()=>{
     if(!window.desktop)return;
-    const config=await window.desktop.getProvider();setProvider(config);
-    if(window.desktop.listProviders){const next=await window.desktop.listProviders();setCatalog(next);setChoice(null);}
+    if(window.desktop.listProviders){
+      const next=await window.desktop.listProviders();
+      setCatalog(next);setProvider(next.providers.find(p=>p.id===next.defaultId)||null);
+      setChoice(old=>old && next.providers.some(p=>p.id===old.providerId)?old:null);
+      setComposerOptions(old=>{
+        if(!old.providerId||next.providers.some(p=>p.id===old.providerId))return old;
+        const {providerId,model,confirmProviderChange,confirmedProviderBaseUrl,...rest}=old;
+        return rest;
+      });
+    }else setProvider(await window.desktop.getProvider());
   };
   useEffect(() => {
     if (!window.desktop?.getProvider) return;
     refreshProviders().catch(error => setError(error.message));
+    const offProviders=window.desktop.onProvidersChanged?.(()=>{void refreshProviders().catch(error=>setError(error.message));});
     const off = subscribeRuns(acceptRun);
     window.desktop.listRuns().then(list => setRuns(current => [...current, ...list.filter(item => !current.some(run => run.id === item.id))])).catch(error => setError(error.message));
-    return off;
+    return ()=>{off();offProviders?.();};
   }, []);
   useEffect(()=>{const scale=[90,100,110,120,130].includes(workspace.fontScale||100)?(workspace.fontScale||100)/100:1;document.documentElement.style.setProperty('--font-scale',String(scale));document.documentElement.style.fontSize=`${16*scale}px`;},[workspace.fontScale]);
   useEffect(()=>{const update=()=>setLanguage(workspace.language||'zh-CN');update();window.addEventListener('languagechange',update);return()=>window.removeEventListener('languagechange',update);},[workspace.language]);
@@ -498,7 +507,7 @@ function WorkspaceApp() {
         </Suspense>
         {centerVisited&&<div style={{display:page==='plugins'?'contents':'none'}}><Suspense fallback={<p role="status">{t('正在加载…')}</p>}><SkillExtensionCenter onReturnToMessages={()=>setMessagesOpen(true)} draftContext={!runId?{projectId,prompt}:undefined} projects={workspace.projects} runs={runs} request={centerRequest} onUse={(id,text,skillId)=>{if(!runId&&projectId===id){navigate('home');setComposerOptions(current=>({...current,selectedSkillIds:[...new Set([...(current.selectedSkillIds||[]),...(skillId?[skillId]:[])])].slice(0,20)}));}else{newTask(id);setComposerOptions({permission:'default',selectedSkillIds:skillId?[skillId]:[]});}setPrompt(text);closeNarrowSidebar();requestAnimationFrame(()=>promptRef.current?.focus());}} onOpenTask={id=>{void openExecution(id);}} onAddProject={()=>void addProject()}/></Suspense></div>}
 
-        {workforceVisited&&<div style={{display:page==='workforce'&&!workforceConversation?'contents':'none'}}><Suspense fallback={<p role="status">{t('正在加载…')}</p>}><Workforce target={workforceTarget} active={page==='workforce'&&!workforceConversation&&!settingsOpen} ref={workforceRef} view={workforceView} onViewChange={setWorkforceView} onBusyChange={setWorkforceBusy} projects={workspace.projects} catalog={catalog} onAddProject={()=>void addProject()} onManageSkills={()=>openCenter({tab:'installed',kind:'skill'})} onOpenTask={id=>void openExecution(id,true)} onUse={employee=>{newTask();setEmployeeModel({id:employee.id,choice:employee.modelChoice});setChoice(employee.modelChoice||null);setComposerOptions({permission:'default',employeeId:employee.id});setSelectedEmployeeName(employee.name);}}/></Suspense></div>}
+        {workforceVisited&&<div style={{display:page==='workforce'&&!workforceConversation?'contents':'none'}}><Suspense fallback={<p role="status">{t('正在加载…')}</p>}><Workforce target={workforceTarget} active={page==='workforce'&&!workforceConversation&&!settingsOpen} ref={workforceRef} view={workforceView} onViewChange={setWorkforceView} onBusyChange={setWorkforceBusy} projects={workspace.projects} catalog={catalog} onAddProject={()=>void addProject()} onManageSkills={()=>openCenter({tab:'installed',kind:'skill'})} onOpenTask={id=>void openExecution(id,true)} onUse={employee=>{newTask();setEmployeeModel({id:employee.id,choice:employee.modelChoice});setChoice(employee.modelChoice?.providerId && catalog.providers.some(p=>p.id===employee.modelChoice?.providerId)?employee.modelChoice:null);setComposerOptions({permission:'default',employeeId:employee.id});setSelectedEmployeeName(employee.name);}}/></Suspense></div>}
         {page==='extension-view'&&<ExtensionWorkbench toolbar={extensionToolbar} key={extensionViewId||'empty'} item={nativeExtension} selected={extensionViewId} loading={!extensionsLoaded} error={extensionsError} visible={!settingsOpen} projects={workspace.projects} projectId={projectId} setProject={setProjectId} discover={()=>openCenter({tab:'discover'})} manage={()=>openCenter({tab:'installed'})}/>}
 
 

@@ -19,7 +19,7 @@ async function fixture(t,infer){
  await object('link',{id:'link',domainId:'inventory',target:{kind:'space',id:space.id},state:'confirmed',origin:'user'});
  const doc=await spaces.saveDocument({spaceId:space.id,title:'库存合同',body:'库存变更使用乐观锁。',adopted:true});
  const calls=[],configs=[];
- const service=new ExpertChatService({database:db,continuity,workforce,providers:{secret:async(...args)=>{configs.push(args);return {model:'expert-model'};}},infer:async(config,job,signal)=>{calls.push(job);return {unresolvedQuestions:[],...(infer?await infer(config,job,signal):{text:'建议保持版本检查。',citations:job.input.background.map(s=>s.sourceId)})};}});await service.initialize();
+ const service=new ExpertChatService({database:db,continuity,workforce,providers:{secret:async(providerId,model,job)=>{assert.ok(job.controller);configs.push([providerId,model]);return {model:'expert-model'};}},infer:async(config,job,signal)=>{calls.push(job);return {unresolvedQuestions:[],...(infer?await infer(config,job,signal):{text:'建议保持版本检查。',citations:job.input.background.map(s=>s.sourceId)})};}});await service.initialize();
  const send=(extra={})=>service.submit({commandId:randomUUID(),text:'库存业务如何避免冲突？',selectedEmployeeIds:['pm'],...extra});
  const settle=()=>Promise.all([...service.active.values()].map(j=>j.promise));
  t.after(async()=>{await service.shutdown();await spaces.shutdown();await db.close();await fs.rm(root,{recursive:true,force:true});});
@@ -374,4 +374,17 @@ test('H4 recipient-specific shared access withdrawal and restoration never reviv
 });
 test('H4 changed content has a separate traceable citation identity from its immutable baseline',async t=>{
  const f=await implementationFixture(t),job=await f.investigation.call('create',f.request);await f.investigation.call('dispatch',{id:job.id,step:0});const w=await f.investigation.call('writeIntent',{id:job.id,evidenceId:f.file.ref.id,search:'capturedVersion = 1',replacement:'capturedVersion = 2'});await f.investigation.call('applyWrite',{id:job.id,writeId:w.id});const read=await f.investigation.call('tool',{id:job.id,request:{action:'read_evidence',evidenceId:f.file.ref.id,startLine:1}});assert.equal(read.sourceId,w.id);assert.equal(read.contentHash,w.afterHash);assert.notEqual(read.sourceId,f.file.ref.id);await f.investigation.call('verify',{id:job.id});await f.investigation.call('finish',{id:job.id,status:'completed',result:{text:'修改后的版本',citations:[w.id,f.file.ref.id]}});const result=await f.investigation.read(job);assert.equal(result.references.find(r=>r.id===w.id).contentHash,w.afterHash);assert.equal(result.references.find(r=>r.id===f.file.ref.id).contentHash,w.beforeHash);
+});
+
+test('removed expert preference prompts before saving a cross-service reply and remembers the destination',async t=>{
+ const f=await fixture(t),first=await f.send();await f.settle();
+ const target={id:'replacement',name:'Replacement',model:'new',baseUrl:'https://replacement.invalid/v1'};
+ f.service.providers.list=async()=>({defaultId:target.id,providers:[target],removedIds:['expert-provider']});
+ f.service.providers.secret=async(id,model)=>{assert.equal(id,target.id);assert.equal(model,target.model);return target;};
+ const input={conversationId:first.conversationId,commandId:randomUUID(),selectedEmployeeIds:['pm'],text:'请继续'};
+ await assert.rejects(f.service.submit(input,async()=>false),/已取消/);
+ assert.equal((await f.service.read(first)).turns.length,1);
+ await f.service.submit(input,async p=>p.baseUrl===target.baseUrl);await f.settle();
+ await f.service.submit({...input,commandId:randomUUID()},()=>assert.fail('Repeated confirmation'));await f.settle();
+ assert.equal(f.calls.length,3);assert.equal((await f.service.read(first)).turns.at(-1).status,'completed');
 });

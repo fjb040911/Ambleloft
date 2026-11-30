@@ -1,3 +1,4 @@
+const {resolveRemovedChoice,discussionLineage}=require('./removed-provider-choice.cjs');
 const {randomUUID}=require('node:crypto');
 const {readFileSync}=require('node:fs');
 const {stat}=require('node:fs/promises');
@@ -97,6 +98,10 @@ const methods={
    if(selectedSkillIds.length&&!this.workforce.skills?.prepare)throw Error('技能服务不可用 / Skill service unavailable');
    const skills=selectedSkillIds.length?(await this.workforce.skills.prepare(selectedSkillIds)).snapshots:[];
    const composer={permission:input.permission||'default',attachments:attachments.map(file=>({name:basename(file.path),path:file.path})),selectedSkillIds:[...new Set(selectedSkillIds)],skills};
+   const hostRound=previous&&discussionLineage(s.requests,previous).find(round=>round.host);
+   const priorChoice=hostRound?.executionModel||hostRound?.host;
+   const choice=await resolveRemovedChoice(this.workforce.providers,{providerId:input.providerId,model:input.model},priorChoice,!!previous,hostContext.confirmHistoryDestination);
+   input={...input,...choice};
    if(input.answerTo&&(!previous?.host?.question||previous.id!==input.answerTo||previous.host.question.answeredBy))throw Error('补充问题已变化，请重新查看');
    if(input.answerTo){
     const normalized=normalizeDynamic(previous.host.question),checked=require('../forms/runtime-template.cjs').validateValues(normalized.template.steps[0],input.answers||{});
@@ -105,7 +110,7 @@ const methods={
     previous.host.question.answers=checked.values;
    }
    if(input.intent!=='explain-node'&&previous?.host?.question&&!previous.host.question.answeredBy)previous.host.question.answeredBy=input.clientRequestId;
-   const r={id:input.clientRequestId,spaceId:space.id,prompt,mode:'discussion',projectId:null,replyTo:previous?.id||null,round:(previous?.round||0)+1,receivedAt,createdAt:new Date().toISOString(),documentRefs:documents,participants:[],discussion:{schemaVersion:1,id:root,mode:'host',provenance:'recorded'},host:{locale:input.locale,providerId:input.providerId,model:input.model,status:'preparing',ruleVersion,revision:1,steps:[],brief:prior?.host.brief||null}};
+   const r={id:input.clientRequestId,spaceId:space.id,prompt,mode:'discussion',projectId:null,replyTo:previous?.id||null,round:(previous?.round||0)+1,receivedAt,createdAt:new Date().toISOString(),documentRefs:documents,participants:[],discussion:{schemaVersion:1,id:root,mode:'host',provenance:'recorded'},host:{locale:input.locale,...choice,status:'preparing',ruleVersion,revision:1,steps:[],brief:prior?.host.brief||null}};
    r.composer=composer;if(input.intent)r.intent=input.intent;if(input.taskContext)r.taskContext=input.taskContext;s.requests.unshift(r);return {request:r,space};
   });
   if(!prepared)return this.snapshot({output:'preview'});
@@ -114,7 +119,7 @@ const methods={
  async retryDiscussionHost({requestId,expectedRevision,locale},hostContext={}){
   if(this.closing)throw Error('应用正在关闭');
   this.hostJobs ||= new Map();
-  const prepared=await this.change(s=>{
+  const prepared=await this.change(async s=>{
    this.assertDiscussionAvailable(s,requestId);
    const r=s.requests.find(r=>r.id===requestId);
    if(!r?.host||r.host.status!=='failed'||r.host.revision!==expectedRevision||r.liveStopped||this.hostJobs.has(requestId))throw Error('本轮状态已变化，请重新查看');
@@ -126,6 +131,9 @@ const methods={
    });
    if(!Number.isInteger(r.host.retryPass)||unresolved)throw Error('请先核对已有操作的执行结果');
    if(s.requests.some(other=>rootOf(s.requests,other)===root&&other.documentRefs.some(ref=>s.documents.find(d=>d.id===ref.id)?.deletedAt)))throw Error('本讨论包含已撤回资料');
+   const previous=r.executionModel||r.host;
+   const choice=await resolveRemovedChoice(this.workforce.providers,previous,previous,true,hostContext.confirmHistoryDestination);
+   if(choice!==previous){Object.assign(r.host,choice);if(r.executionModel)r.executionModel={...r.executionModel,...choice};}
    const resumePass=r.host.retryPass;
    r.host.status='preparing';r.host.revision++;
    delete r.host.retryPass;delete r.host.error;delete r.host.errorCode;delete r.host.finishedAt;
@@ -181,7 +189,8 @@ async function coordinate({request,space,resumePass=0},input,hostContext,signal)
  const projects=projectFacts.map(({id,name,type,environment})=>({id,name,type,environment}));
  const employees=(await this.workforce.read()).employees;
  const roster=space.members.flatMap(m=>{const e=employees.find(e=>e.id===m.employeeId);return e?[{id:e.id,name:e.name,responsibilities:e.responsibilities,methods:e.methods,deliverables:e.deliverables,skills:(e.skills||[]).map(s=>({name:s.name,purpose:s.purpose})),assignment:m.assignment,projectIds:m.projectIds}]:[];});
- let config=await abortable(this.workforce.providers.secret(input.providerId,input.model),AbortSignal.any([signal,AbortSignal.timeout(this.hostTimeoutMs||90000)]));
+ let config=await abortable(this.workforce.providers.secret(input.providerId,input.model,this.hostJobs.get(request.id)),AbortSignal.any([signal,AbortSignal.timeout(this.hostTimeoutMs||90000)]));
+ if(request.host.baseUrl && request.host.baseUrl!==config.baseUrl)throw Error('模型服务地址已变更，请重新确认。');
  await update(r=>{r.host.status='running';r.host.model=config.model||input.model||null;r.host.providerId=config.id||input.providerId||null;});
  const used=new Set(request.participants.map(p=>p.employeeId));
  for(let pass=resumePass;pass<5;pass++){
@@ -201,7 +210,7 @@ async function coordinate({request,space,resumePass=0},input,hostContext,signal)
    return;
   }
   const requirementRevision=current.requirementsRevision||0,modelRevision=current.modelRevision||0;
-  if(current.executionModel){config=await abortable(this.workforce.providers.secret(current.executionModel.providerId,current.executionModel.model),signal);await update(r=>{r.host.model=config.model;r.host.providerId=config.id;});}
+  if(current.executionModel){config=await abortable(this.workforce.providers.secret(current.executionModel.providerId,current.executionModel.model,this.hostJobs.get(request.id)),signal);await update(r=>{r.host.model=config.model;r.host.providerId=config.id;});}
   const modelController=new AbortController();this.discussionModelControllers ||= new Map();this.discussionModelControllers.set(request.id,modelController);
   const taskContext=discussionPlans.context(this,snapshot,space.id,request.discussion.id,request.taskContext);
   const sources=sourcesFor(snapshot,space.id,request.discussion.id,taskContext.draft?.sourceFromRequestId);
@@ -258,7 +267,8 @@ async function coordinate({request,space,resumePass=0},input,hostContext,signal)
    await update(r=>{r.host.task={draftId:draft.id,draftRevision:draft.revision,summary:result.message,changes:null,status:'needs-input',restarted:true};r.host.brief={goal:'',items:[]};r.host.status='completed';});return;
   }
   if(['plan','new-plan'].includes(result.action)){
-   await update(r=>{r.host.status='running';r.host.activity={...latestProgress,phase:'planning'};});
+   if(request.host.baseUrl && request.host.baseUrl!==config.baseUrl)throw Error('模型服务地址已变更，请重新确认。');
+ await update(r=>{r.host.status='running';r.host.activity={...latestProgress,phase:'planning'};});
    const planningRequest={...request,prompt:request.prompt+'\n\nUser updates:\n'+JSON.stringify(require('./discussion-live.cjs').requirements(current))};
    let task;
    try{task=await discussionPlans.prepare(this,{spaceId:space.id,discussionId:request.discussion.id,request:planningRequest,input:{...input,...current.executionModel},current:taskContext,signal:AbortSignal.any([signal,modelController.signal]),newPlan:result.action==='new-plan'});}

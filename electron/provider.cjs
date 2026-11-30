@@ -58,9 +58,10 @@ function createProviderStore(directory, encryption, database) {
     return { version: 2, defaultId: 'legacy', providers: [{ ...raw, id: 'legacy', name: '原有模型服务', models: [raw.model] }] };
   };
   const publicConfig = p => p ? { ...normalizeProvider(p), id:p.id, name:p.name || p.model, models:p.models || [p.model], hasKey:!!p.encryptedKey, configured:true } : {baseUrl:'',model:'',executable:'',hasKey:false,configured:false};
-  const mutate = operation => { const work=queue.then(async()=>{const state=await read();const result=await operation(state);await (database ? database.call('writeSetting',{key:'providers',value:state}) : writeJSON(file,state));return result;});queue=work.catch(()=>{});return work; };
+  const serialize = operation => {const work=queue.then(operation);queue=work.catch(()=>{});return work;};
+  const mutate = operation => serialize(async()=>{const state=await read();const result=await operation(state);await (database ? database.call('writeSetting',{key:'providers',value:state}) : writeJSON(file,state));return result;});
   return {
-    async list() { await queue;const state=await read();return {defaultId:state.defaultId,providers:state.providers.map(publicConfig)}; },
+    async list() { await queue;const state=await read();return {defaultId:state.defaultId,providers:state.providers.map(publicConfig),removedIds:state.removedIds||[],legacyDefaultRuns:state.legacyDefaultRuns||[]}; },
     async public(id) { await queue;const state=await read();return publicConfig(state.providers.find(p=>p.id===(id||state.defaultId))); },
     save(input) { return mutate(async state=>{
       const config=normalizeProvider(input);
@@ -81,9 +82,27 @@ function createProviderStore(directory, encryption, database) {
       return publicConfig(saved);
     }); },
     setDefault(id) { return mutate(state=>{if(!state.providers.some(p=>p.id===id))throw new Error('模型服务不存在');state.defaultId=id;}); },
-    remove(id) { return mutate(state=>{if(!state.providers.some(p=>p.id===id))throw new Error('模型服务不存在');state.providers=state.providers.filter(p=>p.id!==id);if(state.defaultId===id)state.defaultId=state.providers[0]?.id||null;}); },
-    async secret(id, model) {
-      await queue;const state=await read();const stored=state.providers.find(p=>p.id===(id||state.defaultId));
+    remove(id, {runs=[], inUse=()=>false, expectedReplacementId}={}) {
+      return mutate(state=>{
+        const {affectedRuns,removalImpact}=require('./provider-removal.cjs');
+        const impact=removalImpact(state,id,runs);
+        if(expectedReplacementId!==undefined && impact.replacementId!==expectedReplacementId)throw Error('默认服务已变更，请重新查看后删除');
+        if(inUse(id))throw Error('有任务正在使用此服务，请在本轮结束后删除。');
+        const legacy=affectedRuns(state,id,runs).filter(run=>!run.providerId).map(run=>run.id);
+        state.legacyDefaultRuns=[...new Set([...(state.legacyDefaultRuns||[]),...legacy])];
+        state.removedIds=[...(state.removedIds||[]),id];
+        state.providers=state.providers.filter(p=>p.id!==id);
+        state.defaultId=impact.replacementId;
+      });
+    },
+    async secret(id, model, owner, expectedDefaultId) {
+      const stored=await serialize(async()=>{
+        const state=await read();
+        if(expectedDefaultId && state.defaultId!==expectedDefaultId)throw Error('默认服务已变更，请重新确认后发送。');
+        const provider=state.providers.find(p=>p.id===(id||state.defaultId));
+        if(provider && owner)owner.usingProviderId=provider.id;
+        return provider;
+      });
       if(!stored)throw new Error('请先在设置中配置对应的模型服务');
       const config=normalizeProvider({...stored,model:model||stored.model});
       if(model&&!(stored.models||[stored.model]).includes(model))throw new Error('模型已从服务配置中移除，请恢复配置后再继续会话');

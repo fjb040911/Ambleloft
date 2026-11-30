@@ -1,3 +1,4 @@
+const {resolveRemovedChoice}=require('../workforce/removed-provider-choice.cjs');
 const {generate}=require('../automation/provider.cjs');
 const {active}=require('./expert-chat-store.cjs');
 const {hash,key}=require('./sources.cjs');
@@ -45,8 +46,14 @@ class ExpertChatService{
   return {id:s.id,revision:s.revision,anchor:s.anchor,excludedSourceKeys:s.excludedSourceKeys,turns:turns.map(({id,employee,text,answer,status,error,createdAt,references,contextUnavailable,model,domainId,unresolvedQuestions,roundId,ordinal,attempt,phase,taskContextInfo})=>({id,employee:{id:employee.id,name:employee.name},text,answer,status,error,createdAt,references:references||[],contextUnavailable,model,domainId,unresolvedQuestions,roundId,ordinal,attempt:attempt||1,phase,taskContextInfo}))};
  }
  withLock(fn){const result=this.queue.then(fn);this.queue=result.catch(()=>{});return result;}
- submit(input){return this.withLock(()=>this.submitLocked(input));}
- async submitLocked(input){
+ submit(input,confirm){return this.withLock(()=>this.submitLocked(input,confirm));}
+ async resolveEmployee(employee,state,confirm){
+  const root=this.runtime?.runs?.find(r=>r.id===state?.anchor?.recordId);
+  const last=state?.turns.findLast(t=>t.employee.id===employee.id)?.employee.modelChoice||root;
+  const choice=await resolveRemovedChoice(this.providers,employee.modelChoice,last,!!state&&(state.turns.length>0||state.rootMessages?.length>0),confirm);
+  return choice===employee.modelChoice?employee:{...employee,modelChoice:choice};
+ }
+ async submitLocked(input,confirm){
   if(this.closing)throw Error('应用正在关闭');
   if(!input||typeof input.text!=='string'||!input.text.trim()||input.text.length>20000||!Array.isArray(input.selectedEmployeeIds)||!input.selectedEmployeeIds.length||input.selectedEmployeeIds.length>4||new Set(input.selectedEmployeeIds).size!==input.selectedEmployeeIds.length)throw Error('请选择 1–4 位不同的专家并输入问题');
   const request={conversationId:input.conversationId||null,projectId:input.projectId||null,text:input.text,selectedEmployeeIds:input.selectedEmployeeIds,domainId:input.domainId||null,...(input.replyToContributionId?{replyToContributionId:input.replyToContributionId}:{})};
@@ -61,6 +68,7 @@ class ExpertChatService{
   if(domainId&&!domains.some(d=>d.id===domainId))throw Error('DOMAIN_UNAVAILABLE');
   this.assertIdle(existing);
   if(this.closing)throw Error('应用正在关闭');
+  for(let i=0;i<employees.length;i++)employees[i]=await this.resolveEmployee(employees[i],existing,confirm);
   const result=await this.call('begin',{commandId:input.commandId,request,turns:employees.map(e=>({employee:employeeSnapshot(e),domainId}))});
   if(!result.reused)this.launch(result.state,result.turnIds,employees);
   return {conversationId:result.state.id,turnId:result.turnId,turnIds:result.turnIds};
@@ -73,11 +81,12 @@ class ExpertChatService{
   }
   this.publish(state.id);
  }
- retry(input){return this.withLock(async()=>{
+ retry(input,confirm){return this.withLock(async()=>{
   if(this.closing)throw Error('应用正在关闭');const state=await this.call('read',input);this.assertIdle(state);
   const turn=state.turns.find(t=>t.id===input.turnId),employee=(await this.workforce.read()).employees.find(e=>e.id===turn?.employee.id);if(!employee)throw Error('EXPERT_UNAVAILABLE');
-  const result=await this.call('retry',{conversationId:input.conversationId,turnId:input.turnId,commandId:input.commandId,expectedAttempt:input.expectedAttempt,employee:employeeSnapshot(employee)});
-  if(!result.reused)this.launch(result.state,[result.turnId],[employee]);return {conversationId:state.id,turnId:result.turnId};
+  const resolved=await this.resolveEmployee(employee,state,confirm);
+  const result=await this.call('retry',{conversationId:input.conversationId,turnId:input.turnId,commandId:input.commandId,expectedAttempt:input.expectedAttempt,employee:employeeSnapshot(resolved)});
+  if(!result.reused)this.launch(result.state,[result.turnId],[resolved]);return {conversationId:state.id,turnId:result.turnId};
  });}
  async run(conversationId,turnId,employee,signal,attempt=1,gate=barrier([turnId])){
   try{
@@ -107,8 +116,9 @@ class ExpertChatService{
    while(snapshot?.sourceRefs.length>32&&knowledge.length){knowledge.pop();snapshot=await capture();}
    if(snapshot?.sourceRefs.length>32)throw Error('CONTEXT_CAPACITY');
    const modelChoice=employee.modelChoice||{};
-   const config=await abortable(this.providers.secret(modelChoice.providerId,modelChoice.model),AbortSignal.any([signal,AbortSignal.timeout(30000)]));
+   const config=await abortable(this.providers.secret(modelChoice.providerId,modelChoice.model,this.active.get(turnId)),AbortSignal.any([signal,AbortSignal.timeout(30000)]));
    signal.throwIfAborted();
+   if(modelChoice.baseUrl && modelChoice.baseUrl!==config.baseUrl)throw Error('模型服务地址已变更，请重新确认。');
    const checked=snapshot?await this.continuity.call('validateChatSnapshot',{id:snapshot.id}):{sources:[],knowledge:[]};
    const taskReferences=(taskProjection?.items||[]).map(i=>({ref:{id:i.id,sourceKey:i.sourceKey,revisionKey:String(taskProjection.contextRevision),semanticHash:i.contentHash,stateFingerprint:i.contentHash},title:i.title,kind:'task-context',authority:i.authority,...(i.fileEvidence?{fileEvidence:i.fileEvidence}:{})}));
    const references=checked.sources.map(s=>({ref:{id:s.id,sourceKey:s.sourceKey,revisionKey:s.revisionKey,semanticHash:s.semanticHash,stateFingerprint:s.stateFingerprint},title:s.title||s.kind,kind:s.kind,authority:s.authority})).concat(taskReferences);

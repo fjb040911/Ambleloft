@@ -60,7 +60,7 @@ async function run(planId,signal){
     await acceptance.verifyWorkspace(p,execution,this,deadline.signal);
    }
   }catch(e){report={outcome:'indeterminate',results:[],reason:'自动验收未能确定结果：'+e.message};}
-  finally{deadline.dispose();}
+  finally{deadline.dispose();const job=this.automationJobs.get(planId);if(job)delete job.usingProviderId;}
   await this.spaces.change(s=>{
    const plan=s.plans.find(v=>v.id===planId),node=plan?.packages.find(v=>v.id===p.id),a=node?.attempts.at(-1);
    if(!a||a.id!==token.attemptId||a.automaticReview?.state!=='checking')return;

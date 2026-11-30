@@ -24,7 +24,7 @@ export interface SkillsAPI {listSystem?():Promise<Skill[]>;onChanged?(listener:(
 export type Page = 'home' | 'messages' | 'projects' | 'extension-view' | 'plugins' | 'devices' | 'settings' | 'workforce';
 export type Theme = 'system' | 'light' | 'dark';
 export interface ModelLimits {contextWindow?:number;autoCompactTokenLimit?:number;maxOutputTokens?:number}
-export interface ProviderCatalog {defaultId:string|null;providers:ProviderConfig[]}
+export interface ProviderCatalog {removedIds?:string[];legacyDefaultRuns?:string[];defaultId:string|null;providers:ProviderConfig[]}
 export type ImageInputCapability = 'unknown'|'supported'|'unsupported';
 export interface ProviderConfig { id?:string; name?:string; models?:string[]; baseUrl: string; model: string; executable: string; hasKey: boolean; configured: boolean; detectedExecutable?: string; bundledEngine?: boolean; engineVersion?: string; engineError?: string; protocol?: 'auto'|'responses'|'chat'; webSearch?: 'disabled'|'live'; reasoningSummary?: boolean; limits?:ModelLimits; modelLimits?:Record<string,ModelLimits>; modelImageInputs?:Record<string,ImageInputCapability> }
 export interface ProviderInput { id?:string; create?:boolean; name?:string; models?:string[]; baseUrl: string; model: string; executable: string; apiKey?: string; clearKey?: boolean; protocol?: 'auto'|'responses'|'chat'; webSearch?: 'disabled'|'live'; reasoningSummary?: boolean; limits?:ModelLimits; modelLimits?:Record<string,ModelLimits>; modelImageInputs?:Record<string,ImageInputCapability> }
@@ -38,6 +38,7 @@ export type ModelChoice={providerId?:string;model:string};
 export interface ModelChange {id:string;turnKey?:string;requested:ModelChoice;previous:ModelChoice;state:'switching'|'configured'|'applied'|'failed';effective:ModelChoice|null;error?:string;startedAt?:string;finishedAt?:string}
 export interface PermissionChange {id:string;requested:'default'|'full';previous:'default'|'full';state:'switching'|'applied'|'configured'|'failed';effective:'default'|'full'|null;error?:string;startedAt?:string;finishedAt?:string}
 export interface AgentRun {
+  followDefaultProvider?:boolean;
   startingSubagents?:boolean;
   originHandoff?:{id:string;originConversationId:string;mode:'investigate'|'implement'};
   modelChange?:ModelChange;
@@ -138,7 +139,9 @@ declare global {
       getProvider(id?:string): Promise<ProviderConfig>;
       listProviders(): Promise<ProviderCatalog>;
       setDefaultProvider(id:string): Promise<ProviderCatalog>;
-      removeProvider(id:string): Promise<ProviderCatalog>;
+      onProvidersChanged?(listener:()=>void):()=>void;
+      providerRemovalImpact?(id:string):Promise<{replacementId:string|null;tasks:number;projects:number}>;
+      removeProvider(id:string,replacementId?:string|null): Promise<ProviderCatalog>;
       saveProvider(input: ProviderInput): Promise<ProviderConfig>;
       testProvider(id?:string): Promise<{ message: string;capability?:{model:string;protocol:'chat'|'responses';mode:'schema'|'json'|'prompt';streaming:boolean;verifiedAt:number} }>;
       editRun(input: {id: string; title?: string; projectId?: string | null; remove?: boolean; archived?:boolean}): Promise<AgentRun[]>;
@@ -155,7 +158,7 @@ declare global {
       searchWorkspace?(input:{query:string;kind:string;cursor?:string}):Promise<{items:SearchResult[];total:number;next:string|null}>;
       listRuns(): Promise<AgentRun[]>;
       composerSendStatus?(input:{clientMutationId:string;runId?:string;kind:'start'|'append'|'discussion'}):Promise<{state:'pending'|'accepted'|'absent';runId?:string;discussionId?:string;deliveryState?:string}>;
-      startRun(input: { clientMutationId?:string; employeeId?:string; draftId?:string;draftRevision?:number; selectedSkillIds?:string[]; permission?:'default'|'full'; attachments?:{name:string;path:string}[]; confirmedProviderBaseUrl?:string;confirmProviderChange?:boolean; providerId?:string; model?:string; prompt: string; projectId?: string | null; runId?: string }): Promise<AgentRun>;
+      startRun(input: { followDefaultProvider?:boolean;clientMutationId?:string; employeeId?:string; draftId?:string;draftRevision?:number; selectedSkillIds?:string[]; permission?:'default'|'full'; attachments?:{name:string;path:string}[]; confirmedProviderBaseUrl?:string;confirmProviderChange?:boolean; providerId?:string; model?:string; prompt: string; projectId?: string | null; runId?: string }): Promise<AgentRun>;
       downloadArtifact(input:{runId:string;path:string}):Promise<void>;
       accessArtifact(input:{runId:string;id:string;preview?:boolean}):Promise<(DeliveredFile&{text:string})|null>;
       artifactAvailability(input:{runId:string;ids:string[]}):Promise<Record<string,'available'|'missing'|'unavailable'>>;

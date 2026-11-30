@@ -57,3 +57,20 @@ test('multiple services migrate legacy ciphertext and isolate defaults, keys and
   await store.remove(added.id);assert.equal((await store.public()).id,'legacy');
  }finally{await fs.rm(directory,{recursive:true,force:true});}
 });
+
+test('retired legacy bindings survive restart and stale deletion previews cannot remove the wrong default',async t=>{
+ const directory=await fs.mkdtemp(path.join(os.tmpdir(),'provider-retention-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));
+ const store=createProviderStore(directory,{});
+ const first=await store.save({model:'one',baseUrl:'https://example.invalid/v1'});
+ const second=await store.save({create:true,model:'two',baseUrl:first.baseUrl});
+ const third=await store.save({create:true,model:'three',baseUrl:first.baseUrl});
+ const runs=[{id:'historic',projectId:'project',model:'one',baseUrl:first.baseUrl},{id:'different',model:'two',baseUrl:first.baseUrl}];
+ const {removalImpact,followsDefault}=require('../electron/provider-removal.cjs');
+ assert.deepEqual(removalImpact(await store.list(),first.id,runs),{replacementId:second.id,tasks:1,projects:1});
+ await store.setDefault(third.id);
+ await assert.rejects(store.remove(first.id,{runs,expectedReplacementId:second.id}),/已变更/);
+ await store.remove(first.id,{runs,expectedReplacementId:third.id});
+ const catalog=await createProviderStore(directory,{}).list();
+ assert.equal(followsDefault(runs[0],catalog),true);assert.equal(followsDefault(runs[1],catalog),false);
+ assert.throws(()=>require('../electron/model-switch.cjs').confirmCrossing(runs[0],second,{},true),/确认/);
+});

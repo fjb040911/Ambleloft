@@ -303,7 +303,11 @@ app.whenReady().then(async () => {
   runtime.growth=new GrowthService({continuity:runtime.continuity,providers:services.providers,runtime,publish:()=>windows.broadcast(profileId,'workforce:event')});
   await runtime.growth.initialize();
   for(const action of ['status','jobs','policy','dismiss'])ipcMain.handle('growth:'+action,(event,input)=>{authorize(event);checkRuntime();return runtime.growth[action](input);});
-  for(const action of ['directory','read','submit','retry','cancel','exclude','revokeTaskContext','source','export'])ipcMain.handle('expert-chat:'+action,(event,input)=>{authorize(event);if(action==='submit'||action==='retry'){checkRuntime();if(configBusy)throw Error('正在更新模型配置');}return runtime.expertChat[action](input).then(async result=>{if(action==='submit'&&!input?.conversationId)windows.broadcast(profileId,'workspace:event',await store.read());return result;});});
+  const confirmHistoryDestination=owner=>async target=>(await hostDialog('showMessageBox',owner.window,{
+    type:'question',message:'切换模型服务？',detail:'继续后，会话历史将发送给 '+target.name+'（'+target.baseUrl+'）。',
+    buttons:['取消','切换并继续'],defaultId:0,cancelId:0,
+  })).response===1;
+  for(const action of ['directory','read','submit','retry','cancel','exclude','revokeTaskContext','source','export'])ipcMain.handle('expert-chat:'+action,(event,input)=>{const owner=authorize(event);if(action==='submit'||action==='retry'){checkRuntime();if(configBusy)throw Error('正在更新模型配置');}return runtime.expertChat[action](input,confirmHistoryDestination(owner)).then(async result=>{if(action==='submit'&&!input?.conversationId)windows.broadcast(profileId,'workspace:event',await store.read());return result;});});
   ipcMain.handle('spaces:exportDocument',async(event,input)=>{const owner=authorize(event),doc=await spaceService.document(input);const result=await hostDialog('showSaveDialog',owner.window,{title:'导出文档',defaultPath:doc.title.replace(/[\\/:*?"<>|]/g,'-')+'.md',filters:[{name:'Markdown',extensions:['md']}]});if(result.canceled||!result.filePath)return null;await require('node:fs/promises').writeFile(result.filePath,doc.body+'\n\n<!-- Space document '+doc.id+' v'+doc.revision+' sha256:'+doc.hash+'; exported copy, not synchronized. -->\n');return {path:result.filePath};});
   ipcMain.handle('spaces:snapshot',(event,input)=>{authorize(event);return spaceService.snapshot({...input,output:input?.output||'preview'});});
   for(const action of ['stopDiscussionHost','outputs','save','lifecycle','discussionLifecycle','submitDocumentReview','saveDocument','adoptDocument','withdrawDocument','restoreDocument','document','savePlan','suggestPlan','createTaskDraft','discardTaskDraft','saveTaskDraft','checkTaskDraft','answerTaskRelations','saveProjectContext','guideTask','cancelTaskGuide','createGuidedPlan','reviewPlan','knowledge'])ipcMain.handle('spaces:'+action,(event,input)=>{authorize(event);return spaceService[action](input);});
@@ -311,9 +315,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('spaces:changeDiscussionModel',(event,input)=>{authorize(event);checkRuntime();if(configBusy)throw Error('正在更新模型配置');return spaceService.changeDiscussionModel(input);});
   ipcMain.handle('spaces:changeDiscussionPermission',(event,input)=>{authorize(event);checkRuntime();return spaceService.changeDiscussionPermission(input);});
   ipcMain.handle('spaces:followupDiscussion',(event,input)=>{const owner=authorize(event);checkRuntime();if(configBusy)throw Error('正在更新或测试模型配置');return require('./composer-discussion.cjs').invoke(spaceService,'followupDiscussion',input,{owner});});
-  ipcMain.handle('spaces:retryDiscussionHost',(event,input)=>{const owner=authorize(event);checkRuntime();if(configBusy)throw Error('正在更新或测试模型配置');return spaceService.retryDiscussionHost(input,{owner});});
-  ipcMain.handle('spaces:coordinateDiscussion',(event,input)=>{const owner=authorize(event);checkRuntime();if(configBusy)throw Error('正在更新或测试模型配置');return require('./composer-discussion.cjs').invoke(spaceService,'coordinateDiscussion',input,{owner});});
-  ipcMain.handle('spaces:start',(event,input)=>{const owner=authorize(event);checkRuntime();if(configBusy)throw Error('正在更新或测试模型配置');return require('./composer-discussion.cjs').invoke(spaceService,'start',input,{owner});});
+  ipcMain.handle('spaces:retryDiscussionHost',(event,input)=>{const owner=authorize(event);checkRuntime();if(configBusy)throw Error('正在更新或测试模型配置');return spaceService.retryDiscussionHost(input,{owner,confirmHistoryDestination:confirmHistoryDestination(owner)});});
+  ipcMain.handle('spaces:coordinateDiscussion',(event,input)=>{const owner=authorize(event);checkRuntime();if(configBusy)throw Error('正在更新或测试模型配置');return require('./composer-discussion.cjs').invoke(spaceService,'coordinateDiscussion',input,{owner,confirmHistoryDestination:confirmHistoryDestination(owner)});});
+  ipcMain.handle('spaces:start',(event,input)=>{const owner=authorize(event);checkRuntime();if(configBusy)throw Error('正在更新或测试模型配置');return require('./composer-discussion.cjs').invoke(spaceService,'start',input,{owner,confirmHistoryDestination:confirmHistoryDestination(owner)});});
   for(const action of ['snapshot','save','submit','controlPreparation','remove','activate','roles','createDraft','saveDraft','discardDraft','suggestRole','guideRole','cancelRoleSuggestion','suggestExpertSkills','cancelExpertSkillSuggestion','resolveExpertSkillSuggestion'])ipcMain.handle('workforce:'+action,(event,input)=>{authorize(event);return workforceService[action](input);});
   ipcMain.handle('workforce:importLocal',async event=>{const owner=authorize(event);const selection=await hostDialog('showOpenDialog',owner.window,{title:'选择包含 SKILL.md 的技能目录',properties:['openDirectory']});if(selection.canceled||!selection.filePaths[0])return null;return workforceService.previewImport(selection.filePaths[0]);});
   ipcMain.handle('workforce:importRepository',async(event,input)=>{authorize(event);return workforceService.previewRepository(input);});
@@ -426,10 +430,22 @@ app.whenReady().then(async () => {
     await shell.openExternal(url.href);
   });
   ipcMain.handle('provider:list', event => { authorize(event); return provider.list(); });
-  ipcMain.handle('provider:default', async (event, id) => { authorize(event); if(configBusy)throw new Error('请等待配置保存');configBusy=true;try{await provider.setDefault(id);return await provider.list();}finally{configBusy=false;} });
-  ipcMain.handle('provider:remove', async (event, id) => {
-    authorize(event);checkRuntime();if(runtime.active||configBusy)throw new Error('请等待当前操作结束');configBusy=true;
-    try {const config=await provider.public(id);if(runtime.runs.some(run=>run.providerId===id||(!run.providerId&&run.baseUrl===config.baseUrl)))throw new Error('此服务仍被任务引用（包括归档任务），请先永久删除相关任务');await provider.remove(id);return await provider.list();}finally{configBusy=false;}
+  ipcMain.handle('provider:default', async (event, id) => { authorize(event); if(configBusy)throw new Error('请等待配置保存');configBusy=true;try{await provider.setDefault(id);windows.broadcast(profileId,'provider:changed');return await provider.list();}finally{configBusy=false;} });
+  ipcMain.handle('provider:removal-impact', async(event,id)=>{
+    authorize(event);checkRuntime();
+    return require('./provider-removal.cjs').removalImpact(await provider.list(),id,runtime.runs);
+  });
+  ipcMain.handle('provider:remove', async (event,id,expectedReplacementId) => {
+    authorize(event);checkRuntime();if(configBusy)throw Error('请等待配置保存');configBusy=true;
+    try {
+      const inUse=id=>runtime.growth?.active?.usingProviderId===id || [spaceService.plans?.automationJobs,runtime.contexts,spaceService.hostJobs,spaceService.discussionFollowupJobs,
+        runtime.expertChat?.active,runtime.investigation?.active,runtime.investigation?.resuming,
+        services.automation?.controllers].some(jobs=>jobs && [...jobs.values()].some(job=>!job.done &&
+          [job.usingProviderId,job.config?.id,job.switchingProviderId,job.pendingModelConfig?.id].includes(id)));
+      await provider.remove(id,{runs:runtime.runs,inUse,expectedReplacementId});
+      windows.broadcast(profileId,'provider:changed');
+      return await provider.list();
+    } finally {configBusy=false;}
   });
   ipcMain.handle('provider:get', async (event, id) => {
     authorize(event); const config = await provider.public(id);
@@ -441,7 +457,7 @@ app.whenReady().then(async () => {
     authorize(event);
     if (configBusy) throw new Error('请等待配置保存完成');
     configBusy = true;
-    try { return await provider.save(input); } finally { configBusy = false; }
+    try { const saved=await provider.save(input);windows.broadcast(profileId,'provider:changed');return saved; } finally { configBusy = false; }
   });
   ipcMain.handle('provider:test', async (event, id) => {
     authorize(event); if (runtime.active || configBusy) throw new Error('请等待当前操作结束');

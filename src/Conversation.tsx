@@ -83,14 +83,20 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
 }) {
   const language=useLanguage();
   const confirm=useConfirm();
-  const [options,setOptions,optionsStorageError]=useDraftState<ComposerOptions>('run:'+run.id+':options',{providerId:run.providerId||catalog.providers.find(p=>p.baseUrl===run.baseUrl)?.id,model:run.model,permission:run.permission||'default'},restoreComposerOptions);
+  const [savedOptions,setOptions,optionsStorageError]=useDraftState<ComposerOptions>('run:'+run.id+':options',{providerId:run.providerId||catalog.providers.find(p=>p.baseUrl===run.baseUrl)?.id,model:run.model,permission:run.permission||'default'},restoreComposerOptions);
+  const defaultService=catalog.providers.find(p=>p.id===catalog.defaultId);
+  const legacyFallback=!run.providerId && !!catalog.legacyDefaultRuns?.includes(run.id);
+  const followsDefault=savedOptions.followDefaultProvider ?? (run.followDefaultProvider || legacyFallback || !!(run.providerId && catalog.removedIds?.includes(run.providerId)));
+  const inheritModel=followsDefault || !!(savedOptions.providerId && catalog.removedIds?.includes(savedOptions.providerId));
+  const options=useMemo(()=>inheritModel?{...savedOptions,providerId:defaultService?.id,model:defaultService?.model,followDefaultProvider:true}:savedOptions,
+    [inheritModel,savedOptions,defaultService?.id,defaultService?.model]);
   useEffect(()=>{onOptionsChange?.(options);},[options,onOptionsChange]);
   const [prompt, setPrompt, draftStorageError] = useDraftState('run:'+run.id+':text',''); const [pending,setPending]=useState<{id:string;decision:'accept'|'decline'}|null>(null);
   const receipt=useComposerReceipt('run:'+run.id,r=>{setPrompt(current=>current===r.text?current:[r.text,current].filter(Boolean).join('\n\n'));setOptions(current=>({...current,attachments:[...(r.options.attachments||[]),...(current.attachments||[])].filter((f,i,a)=>a.findIndex(x=>x.path===f.path)===i),selectedSkillIds:[...new Set([...(r.options.selectedSkillIds||[]),...(current.selectedSkillIds||[])])]}));},(_,r)=>{if(r)setOptions(current=>({...current,attachments:current.attachments?.filter(f=>!r.options.attachments?.some(sent=>sent.path===f.path)),selectedSkillIds:current.selectedSkillIds?.filter(id=>!r.options.selectedSkillIds?.includes(id))}));});
   const approvalLock=useRef(false);const [approvalError,setApprovalError]=useState<{id:string;message:string}|null>(null);
   const [recentOpen,setRecentOpen]=useState(false),[pendingOpen,setPendingOpen]=useState(false);
   const [modelBusy,setModelBusy]=useState(false);
-  useEffect(()=>{setOptions(current=>({...current,model:run.model,providerId:run.providerId||current.providerId,confirmProviderChange:false,confirmedProviderBaseUrl:undefined}));},[run.id,run.model,run.providerId]);
+  useEffect(()=>{setOptions(current=>({...current,model:run.model,providerId:run.providerId||current.providerId,followDefaultProvider:undefined,confirmProviderChange:false,confirmedProviderBaseUrl:undefined}));},[run.id,run.model,run.providerId,run.followDefaultProvider]);
   const changeModel=async(next:ComposerOptions)=>{if(modelBusy)return;setModelBusy(true);try{const result=await window.desktop!.switchRunModel!({runId:run.id,providerId:next.providerId!,model:next.model!,confirmProviderChange:next.confirmProviderChange,confirmedProviderBaseUrl:next.confirmedProviderBaseUrl});if(result.state==='failed')return;if(!['applied','configured'].includes(result.state))throw Error(result.error||'模型未确认生效');setOptions(current=>({...current,model:next.model,providerId:next.providerId}));}finally{setModelBusy(false);}};
   const [permissionBusy,setPermissionBusy]=useState(false);
   useEffect(()=>{setOptions(current=>({...current,permission:run.permission||'default'}));},[run.id,run.permission]);
@@ -116,7 +122,8 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const readingRecovery=useRef(readReading(run.id));
   const following=useRef(readingRecovery.current?.following!==false);
   const returnToLatestUntil=useRef(0);
-  const cancelReturnToLatest=()=>{returnToLatestUntil.current=0;};
+  const answerAnchor=useRef<{id:string;offset:number|null}|null>(null);
+  const cancelReturnToLatest=()=>{returnToLatestUntil.current=0;answerAnchor.current=null;};
   const visibleRef=useRef(visible);visibleRef.current=visible;
   useLayoutEffect(()=>{visibleRef.current=visible;return()=>{visibleRef.current=false;};},[visible]);
   const savedTop=useRef(readingRecovery.current?.top||0);
@@ -169,7 +176,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     if(windowed)windowRef.current?.sync();
     if(readingRecovery.current)return;
     // A delayed scroll event after content growth must not cancel following.
-    if(el.scrollHeight-el.scrollTop-el.clientHeight<60)following.current=true;
+    if(answerAnchor.current?.offset==null&&el.scrollHeight-el.scrollTop-el.clientHeight<60)following.current=true;
     else if(performance.now()>=returnToLatestUntil.current&&el.scrollTop<savedTop.current)following.current=false;
     savedTop.current=el.scrollTop;
     onFollowingChange(following.current);
@@ -220,6 +227,52 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       });
     };frame=requestAnimationFrame(restore);return()=>{cancelled=true;cancelAnimationFrame(frame);};
   },[visible,turnIds,before,loadingHistory,historyError,onFollowingChange,windowed]);
+  // A complete reply can arrive in one update. Pin its beginning before
+  // the scroller follows the new bottom, including during trace/Markdown reflow.
+  const latestTurn=turns.at(-1);
+  const latestMessage=latestTurn?.messages.at(-1);
+  const answer=latestTurn?.final ?? (latestMessage?.role==='assistant'&&!latestMessage.kind&&!latestMessage.inputRecord?latestMessage:undefined);
+  const answerId=answer?.id;
+  const previousAnswer=useRef(answerId);
+  useLayoutEffect(()=>{
+    const fresh=previousAnswer.current!==answerId;
+    previousAnswer.current=answerId;
+    if(answerAnchor.current?.id!==answerId||!visible)answerAnchor.current=null;
+    const viewport=scroll.current;
+    if(!answerId||!visible||!viewport?.clientHeight)return;
+    if(fresh&&following.current)answerAnchor.current={id:answerId,offset:null};
+    const anchor=answerAnchor.current;
+    if(!anchor)return;
+    const article=viewport.querySelector<HTMLElement>(`[data-answer-id="${CSS.escape(answerId)}"]`);
+    const content=article?.closest('[data-slot="message-scroller-content"]');
+    if(!article||!content)return;
+    const align=()=>{
+      if(answerAnchor.current!==anchor||!article.isConnected)return;
+      const bounds=article.getBoundingClientRect(),frame=viewport.getBoundingClientRect();
+      const offset=bounds.top-frame.top;
+      if(anchor.offset===null){
+        if(!following.current)return;
+        const distanceToEnd=viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight;
+        // Stop following before the next bottom alignment would hide the
+        // opening. Short status updates can continue following normally.
+        const longTrace=article.classList.contains('process-milestone')&&
+          bounds.height>=viewport.clientHeight/3&&offset-distanceToEnd<=14;
+        if(bounds.height<viewport.clientHeight&&!longTrace)return;
+        // Preserve the first visible line of a growing tool reply. Bring a
+        // whole screenful delivered at once to the usual message inset.
+        anchor.offset=14;
+        following.current=false;onFollowingChange(false);
+      }
+      const delta=offset-anchor.offset;
+      if(Math.abs(delta)>0.5)viewport.scrollTop+=delta;
+      savedTop.current=viewport.scrollTop;
+    };
+    align();
+    const observer=new ResizeObserver(align);
+    observer.observe(content);
+    observer.observe(article);
+    return ()=>observer.disconnect();
+  },[answerId,latestTurn?.final?.id,latestTurn?.active,windowed,floatingHost,visible,onFollowingChange]);
   const deliveries=useInputDeliveries(run.id);
   const [inputSelection,setInputSelection]=useState<{id:string;key:number}>();
   const openInput=useCallback((id:string)=>{setInputSelection({id,key:Date.now()});onOpenInput?.(id);},[onOpenInput]);
@@ -237,7 +290,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   useLayoutEffect(()=>{
     if(!pendingMessage||!visibleRef.current)return;
     // Explicit sending resumes following after the pending bubble is in the DOM.
-    following.current=true;onFollowingChange(true);scrollToEnd({behavior:'instant'});
+    answerAnchor.current=null;following.current=true;onFollowingChange(true);scrollToEnd({behavior:'instant'});
   },[pendingMessage,onFollowingChange,scrollToEnd]);
   const continueSelected=async()=>{if(sending.current||submitting||!selectedInputs.length)return;sending.current=true;setInputSending(true);setSendError('');try{await resumeInputs();}catch(error){setSendError((error as Error).message);await deliveries.refresh();}finally{sending.current=false;setInputSending(false);}};
   const expertChat=useExpertChat(run.conversationId,run.projectId,visible&&!embedded&&!run.collaboration);
@@ -256,11 +309,13 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     let requestId:string|undefined;
     sending.current=true;setInputSending(true);setSendError('');
     try{
-      if(!supplemental&&!reworkMode&&options.providerId){
+      if(!supplemental && inheritModel && !options.providerId)throw Error('请先添加模型服务，再继续对话。');
+      if(!supplemental&&(!reworkMode||inheritModel)&&options.providerId){
         // Settings can change the address of an existing provider between turns.
         const providers=window.desktop?.listProviders?await window.desktop.listProviders():catalog;
         const target=providers.providers.find(p=>p.id===options.providerId);
-        const crossing=target&&(run.baseUrl!==target.baseUrl||!!run.providerId&&run.providerId!==target.id);
+        if(!target || options.followDefaultProvider && providers.defaultId!==target.id)throw Error('默认服务已变更，请重新确认后发送。');
+        const crossing=target&&(legacyFallback||run.baseUrl!==target.baseUrl||!!run.providerId&&run.providerId!==target.id);
         if(crossing&&!(options.confirmProviderChange&&options.confirmedProviderBaseUrl===target.baseUrl)){
           if(!visibleRef.current||!await confirm(modelServiceConfirmation(target)))return;
         }
@@ -397,6 +452,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       {(draftStorageError||optionsStorageError)&&<ComposerErrorNotice message={draftStorageError||optionsStorageError}/>}
       {receipt.pending&&<p role="status">{t('正在确认发送结果…')}</p>}
       {sendNotice}
+      {inheritModel&&!defaultService&&<Button variant="outline" onClick={()=>openSettings('providers')}>{t('添加模型服务')}</Button>}
       {run.status==='waiting'&&!hasRequest&&!deliveries.error&&<div role="status"><p>{t('正在等待操作，但尚未读取到具体请求。可以刷新或打开完整任务查看。')}</p><div className="settings-actions"><Button variant="outline" onClick={()=>{void deliveries.refresh();refreshRun?.();}}>{t('刷新待处理请求')}</Button><Button variant="ghost" onClick={()=>openSettings('task')}>{t('打开完整任务')}</Button></div></div>}
     </section>;
   }
@@ -422,7 +478,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       scrollButton={<MessageScrollerButton aria-label={t("回到最新消息")} behavior="instant" onClick={()=>{
         // Enable following before the primitive handles this click. Waiting for
         // the resulting scroll event can miss the next streamed content resize.
-        returnToLatestUntil.current=performance.now()+250;
+        answerAnchor.current=null;returnToLatestUntil.current=performance.now()+250;
         readingRecovery.current=null;following.current=true;flushSync(()=>onFollowingChange(true));
       }}/>}>
           {windowed?<WindowedTurns handle={windowRef} viewport={scroll} returnToLatestUntil={returnToLatestUntil} ids={turnIds} turns={turns} visible={visible} selection={selection} onRangeChange={windowChanged} renderTurn={renderTurn} status={statusContent}/>:(floatingHost?turns.slice(-3):turns).map(turn => <ConversationScrollItem following={following.current} messageId={turn.user.id} className="conversation-turn [content-visibility:visible]" key={turn.user.id} data-turn-id={turn.user.id} aria-label={`对话：${turn.user.text.slice(0,60)}`}>
@@ -441,6 +497,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       {inlineInputs}{outboxPanel}{pendingSurface}
       {(draftStorageError||optionsStorageError)&&<ComposerErrorNotice message={draftStorageError||optionsStorageError}/>}
       {sendNotice}
+      {inheritModel&&!defaultService&&<Button variant="outline" onClick={()=>openSettings('providers')}>{t('添加模型服务')}</Button>}
 
       {modelPending&&<p className="m-0 px-3.5 text-xs text-muted-foreground" role="status">{t('所选模型将在下一轮生效；本轮及补充消息仍使用：')}{run.model}</p>}
       <ExpertRecipient chat={expertChat}/>
@@ -542,9 +599,9 @@ const TurnTranscript=memo(function TurnTranscript({turn,run,requests,allRequests
  return <>
   {turn.user.modelChange&&<div className="turn-duration">{t('已切换模型：')}{turn.user.modelChange}</div>}
   {!hidePrompt&&<UserMessage message={turn.user.formSubmissionId?undefined:turn.user} context={<SkillTags snapshots={turn.user.skills}/>} text={allRequests.some(r=>r.deliveryId&&r.deliveryId===turn.user.formSubmissionId)?t('已提交补充信息'):turn.user.text}/>}
-  {turn.messages.filter(message=>isConversationMessage(message)&&!isCompletedPlan(message,turn)&&message.id!==turn.final?.id).map(message=>message.role==='user'?<UserMessage key={message.id} message={message} text={message.text}/>:<Message key={message.id} role="article" aria-label={t('助手消息')}><MessageContent><MessageBody message={message}/></MessageContent></Message>)}
+  {turn.messages.filter(message=>isConversationMessage(message)&&!isCompletedPlan(message,turn)&&message.id!==turn.final?.id).map(message=>message.role==='user'?<UserMessage key={message.id} message={message} text={message.text}/>:<Message key={message.id} data-answer-id={message.id} role="article" aria-label={t('助手消息')}><MessageContent><MessageBody message={message}/></MessageContent></Message>)}
   <TurnProgress allRequests={allRequests} requests={requests} deliveries={deliveries} nativePending={nativePending} onOpenInput={onOpenInput} paused={paused} onToggle={onToggle} turn={turn} status={status} duration={turn.user.timing?.outcome&&!turn.active?<Duration timing={turn.user.timing}/>:null}/>
-  {turn.final&&<Message role="article" aria-label={t('助手消息')}><MessageContent><WeKnoraAnswer tools={turn.tools} runId={run.id} answer={turn.final.text}><MessageBody message={turn.final} onFileLink={openReference}/></WeKnoraAnswer></MessageContent></Message>}
+  {turn.final&&<Message data-answer-id={turn.final.id} role="article" aria-label={t('助手消息')}><MessageContent><WeKnoraAnswer tools={turn.tools} runId={run.id} answer={turn.final.text}><MessageBody message={turn.final} onFileLink={openReference}/></WeKnoraAnswer></MessageContent></Message>}
   <TurnFiles run={run} turnKey={turn.user.id} openFile={openFile} openReference={openReference} openChanges={openChanges}/>{!turn.active&&<TurnActions turn={turn} runId={run.id}/>}
  </>;
 },(a,b)=>a.turn===b.turn&&a.paused===b.paused&&a.status===b.status&&a.hidePrompt===b.hidePrompt&&a.language===b.language&&a.run.id===b.run.id&&a.run.cwd===b.run.cwd&&a.run.archivedAt===b.run.archivedAt&&sameItems(a.run.fileChanges,b.run.fileChanges)&&sameItems(a.requests,b.requests)&&sameItems(a.allRequests,b.allRequests)&&sameItems(a.deliveries,b.deliveries)&&sameItems(a.nativePending,b.nativePending)&&a.onOpenInput===b.onOpenInput&&a.onToggle===b.onToggle&&a.openFile===b.openFile&&a.openReference===b.openReference&&a.openChanges===b.openChanges);

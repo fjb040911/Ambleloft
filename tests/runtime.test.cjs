@@ -329,3 +329,35 @@ test('terminal save wait does not retain engine pipes or delay the published ter
  const context={key:'pending-save',config:{},run:{id:'r',status:'running',messages:[],tools:[],approvals:[]},rpc:{close(){closed++;}},bridge:{close(){closed++;}}};runtime.contexts.set(context.key,context);
  const ending=runtime.finish(context,'interrupted');await new Promise(r=>setImmediate(r));assert.equal(closed,2);assert.equal(states.at(-1),'interrupted');assert.equal(context.done,true);assert.equal(runtime.contexts.has(context.key),true);release();await ending;assert.equal(runtime.contexts.has(context.key),false);
 });
+
+test('removing a referenced service preserves history and follows subsequent defaults until an explicit selection',async t=>{
+ const directory=await fs.mkdtemp(path.join(os.tmpdir(),'provider-removal-'));
+ const provider=require('../electron/provider.cjs').createProviderStore(directory,{});
+ const add=name=>provider.save({create:true,name,baseUrl:'https://'+name+'.invalid/v1',model:name,executable:process.execPath});
+ const first=await add('first'),second=await add('second'),third=await add('third');
+ const runtime=new AgentRuntime({directory,provider,workspace:{read:async()=>({projects:[]})},publish(){},rpcFactory:()=>({close(){}})});
+ await runtime.init();runtime.execute=async()=>{};
+ t.after(async()=>{await runtime.shutdown();await fs.rm(directory,{recursive:true,force:true});});
+ const run=await runtime.start({prompt:'original',providerId:first.id});
+ const inUse=id=>[...runtime.contexts.values()].some(c=>!c.done&&c.usingProviderId===id);
+ await assert.rejects(provider.remove(first.id,{inUse}),/正在使用/);
+ const other=await add('unrelated');await provider.remove(other.id,{inUse});
+ await runtime.finish(runtime.active,'completed');
+ const history=structuredClone(runtime.runs[0]);
+ await provider.remove(first.id,{inUse,runs:runtime.runs});
+ const next={runId:run.id,prompt:'continue'};
+ await assert.rejects(runtime.start(next),/确认/);
+ assert.deepEqual(runtime.runs[0],history);
+ async function continueWith(target,options={}){
+   const count=runtime.runs[0].messages.filter(m=>m.role==='user').length;
+   const result=await runtime.start({...next,confirmProviderChange:true,confirmedProviderBaseUrl:target.baseUrl,...options});
+   assert.equal(result.providerId,target.id);assert.equal(result.model,target.model);
+   assert.equal(result.messages.filter(m=>m.role==='user').length,count+1);
+   await runtime.finish(runtime.active,'completed');return result;
+ }
+ assert.equal((await continueWith(second)).followDefaultProvider,true);
+ await provider.setDefault(third.id);await assert.rejects(runtime.start(next),/确认/);
+ assert.equal((await continueWith(third)).followDefaultProvider,true);
+ assert.ok(!(await continueWith(second,{providerId:second.id,model:second.model,followDefaultProvider:false})).followDefaultProvider);
+ const pinned=await runtime.start(next);assert.equal(pinned.providerId,second.id);await runtime.finish(runtime.active,'completed');
+});

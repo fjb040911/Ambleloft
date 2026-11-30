@@ -21,7 +21,7 @@ class GrowthService{
   const controller=new AbortController();this.active={id:job.id,family:job.family,controller};let monitor,providerUnavailable=false;
   try{
    let value=await this.call('input',job);
-   const choice=value.employee.modelChoice||{};let config;try{config=await this.providers.secret(choice.providerId,choice.model);}catch(error){providerUnavailable=true;throw error;}
+   const choice=value.employee.modelChoice||{};let config;try{config=await this.providers.secret(choice.providerId,choice.model,this.active);}catch(error){providerUnavailable=true;throw error;}
    controller.signal.throwIfAborted();
    // Secrets/model discovery may have yielded while the role or access changed.
    value=await this.call('input',job);const body=value.source.body.slice(job.inputSlice.startUtf16,job.inputSlice.endUtf16);
