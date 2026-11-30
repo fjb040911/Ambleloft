@@ -86,8 +86,16 @@ function createProjectFiles({cacheDirectory,getWorkspace,getRuns,getApprovedApps
   }
   return {entries,truncated:truncated||queue.length>0};
  }
+ // A standalone chat may act only on a host-registered delivery, including
+ // deliveries published before the current turn is committed.
+ async function actionFile(input) {
+  if(!input?.deliveryReference)return resolve(input);
+  const run=(await getRuns()).find(item=>item.id===input.runId);
+  const file=await require('./artifacts.cjs').registeredFile(run,input.path);
+  return {full:file.path,relative:path.relative(await fs.realpath(run.cwd),file.path),stat:await fs.stat(file.path)};
+ }
  async function read(input) {
-  const {full,relative,stat}=await resolve(input);
+  const {full,relative,stat}=await actionFile(input);
   if(!stat.isFile())throw new Error('仅支持普通文件');
   const ext=extension(full),version=`${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
   if(input.version===version)return {unchanged:true,version};
@@ -116,14 +124,22 @@ function createProjectFiles({cacheDirectory,getWorkspace,getRuns,getApprovedApps
   }catch{return new Response('File unavailable',{status:404});}
  }
  async function apps(input) {
-  const {full}=await resolve(input);
+  const {full}=await actionFile(input);
   const found=await applications.list(full);
   const extras=[];
   for(const {id,extensions} of await approvedRecords()){if(!extensions.includes(extension(full))||found.some(app=>app.id===id||app.applicationId===id))continue;if(await applications.validApplication(id))extras.push(await applications.describe(id));}
   return [...found,...extras];
  }
  async function open(input,{shell,dialog,window}) {
-  const {full,stat}=await resolve(input);if(!stat.isFile())throw new Error('仅支持普通文件');
+  const {full,stat}=await actionFile(input);if(!stat.isFile())throw new Error('仅支持普通文件');
+  if(input.action==='saveAs'){
+   await require('./artifacts.cjs').saveFileCopy(async()=>{
+    const file=await actionFile(input);return {path:file.full,name:path.basename(file.full)};
+   },async name=>{
+    const result=await dialog.showSaveDialog(window,{defaultPath:name});return result.canceled?null:result.filePath;
+   });
+   return null;
+  }
   if(input.action==='reveal'){shell.showItemInFolder(full);return null;}
   let application=input.application;
   if(application==='choose'){

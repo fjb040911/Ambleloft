@@ -98,3 +98,21 @@ test('registered deliverables resolve to the same relative path through either w
   await assert.rejects(api.read({...input,path:'docs/readme.md'}),/所选交付文件/);
  }
 });
+
+test('chat file actions share project and registered-delivery boundaries and save the entire file',async t=>{
+ const {api,input,runs,root,temp}=await fixture(t);
+ const name='docs/readme.md',destination=path.join(temp,'copy.md');
+ const host={dialog:{showSaveDialog:async()=>({filePath:destination})}};
+ await api.open({...input,path:name,action:'saveAs'},host);
+ assert.equal(await fs.readFile(destination,'utf8'),'# Hello');
+ runs.push({id:'chat',cwd:root,tools:[{type:'deliverable',status:'completed',detail:JSON.stringify({path:name,title:'Readme'})}]});
+ const target={runId:'chat',deliveryReference:true,path:name};
+ assert.equal((await api.read(target)).text,'# Hello');
+ let revealed;
+ await api.open({...target,action:'reveal'},{shell:{showItemInFolder:p=>revealed=p}});
+ assert.equal(revealed,await fs.realpath(path.join(root,name)));
+ await api.open({...target,action:'saveAs'},{dialog:{showSaveDialog:async()=>({canceled:true})}});
+ for(const file of ['other.md','../secret.txt'])await assert.rejects(api.open({...target,path:file,action:'saveAs'},host),/当前任务/);
+ await fs.unlink(path.join(root,name));await fs.symlink(path.join(temp,'secret.txt'),path.join(root,name));
+ await assert.rejects(api.read(target),/工作目录/);
+});

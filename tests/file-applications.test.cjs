@@ -43,3 +43,14 @@ test('Windows native association bridge compiles and enumerates handlers', {skip
  const result=await execute(path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),['-NoProfile','-NonInteractive','-STA','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],{windowsHide:true,timeout:20000,maxBuffer:4*1024*1024,env:{...process.env,ATELIER_FILE_APP_ACTION:'list',ATELIER_FILE_APP_PATH:path.join(os.tmpdir(),'file-app-test.txt')}});
  const apps=JSON.parse(result.stdout.replace(/^\uFEFF/,''));assert.ok(Array.isArray(apps));for(const app of apps){assert.match(app.id,/^windows:/);assert.equal(typeof app.name,'string');}
 });
+
+test('Linux offers installed text editors and passes the literal file path as one argument',async()=>{
+ const calls=[],id='/usr/bin/code',file='/tmp/有 空格 & 引号.md';
+ const apps=createFileApplications({platform:'linux',stat:async p=>{if(p!==id)throw Error('missing');return {isFile:()=>true,mode:0o755};},spawn:(...args)=>{
+  calls.push(args);const child=new EventEmitter();child.unref=()=>{};queueMicrotask(()=>child.emit('spawn'));return child;
+ }});
+ assert.deepEqual((await apps.list(file)).map(app=>app.id),['default',id]);
+ assert.deepEqual((await apps.list('/tmp/image.png')).map(app=>app.id),['default']);
+ await apps.open(file,id);
+ assert.deepEqual(calls[0].slice(0,2),[id,[file]]);assert.equal(calls[0][2].shell,false);
+});

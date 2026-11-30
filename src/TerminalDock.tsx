@@ -41,7 +41,9 @@ export default function TerminalDock({projectId,runId,viewId,setSettingsOpen}: T
   const [docks,setDocks] = useState<Record<string,Dock>>({});
   useLayoutEffect(()=>{
     const open = (event:Event) => {
-      const directory = (event as CustomEvent).detail?.directory;
+      const detail = (event as CustomEvent).detail;
+      if(detail?.runId && detail.runId!==runId)return;
+      const directory = detail?.directory;
       setSettingsOpen(false);
       setDocks(previous=>({...previous,[scope]:{
         context:{projectId,runId,viewId},
