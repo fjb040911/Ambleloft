@@ -1,3 +1,4 @@
+import ChatFileMenu from './ChatFileMenu';
 import ComposerErrorNotice from './ComposerErrorNotice';
 import {Attachment,AttachmentMedia,AttachmentContent,AttachmentTitle,AttachmentDescription,AttachmentActions,AttachmentAction,AttachmentTrigger} from './components/ui/attachment';
 import {Badge} from './components/ui/badge';
@@ -61,14 +62,14 @@ export default function DeliveredFiles({runId,files,openFile,reviewFile}:{runId:
   return <Attachment key={file.id} state={busy===file.id?'processing':'done'}>
    <AttachmentMedia variant="icon"><FileTypeIcon name={file.name}/></AttachmentMedia>
    <AttachmentContent title={file.path}>
-    <AttachmentTrigger aria-label={file.title||file.name} disabled={unavailable||!!busy} onClick={open}/>
+    <ChatFileMenu path={file.path} preview={openFile||canText||canOffice?open:undefined}><AttachmentTrigger aria-label={file.title||file.name} disabled={unavailable||!!busy} onClick={open}/></ChatFileMenu>
     <AttachmentTitle>{file.title||file.name}</AttachmentTitle>
     <AttachmentDescription>{unavailable&&<Badge variant="outline">{t(missing?'文件已缺失':'文件不可访问')}</Badge>} {file.name} · {file.size<1024?`${file.size} B`:`${(file.size/1024).toFixed(1)} KB`}</AttachmentDescription>
    </AttachmentContent>
    <AttachmentActions>
     {unavailable?<AttachmentAction aria-label={t('重新检查文件')+' '+file.name} title={t('重新检查文件')} onClick={refresh}><RefreshCw/></AttachmentAction>:<>
      {(canOffice||canText)&&<AttachmentAction aria-label={t('预览')+' '+file.name} disabled={!!busy} onClick={canText?()=>void access(file,true):open}><Eye/></AttachmentAction>}
-     <AttachmentAction aria-label={t('在访达中显示')+' '+file.name} disabled={!!busy} onClick={()=>void access(file)}><FolderOpen/></AttachmentAction>
+     <AttachmentAction aria-label={t(window.desktop?.platform==='win32'?'在文件资源管理器中显示':window.desktop?.platform==='linux'?'在文件管理器中显示':'在访达中显示')+' '+file.name} disabled={!!busy} onClick={()=>void access(file)}><FolderOpen/></AttachmentAction>
     </>}
     {review&&<AttachmentAction aria-label={t('查看本轮变更')+' '+file.name} onClick={review}><FileDiff/></AttachmentAction>}
    </AttachmentActions>

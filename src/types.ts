@@ -189,14 +189,15 @@ export interface FileListing {entries:FileEntry[];truncated:boolean}
 export interface FilePreview {path:string;name:string;size:number;version:string;kind:'markdown'|'html'|'image'|'pdf'|'code'|'spreadsheet'|'presentation'|'unsupported';text?:string;truncated:boolean;reason?:string;unchanged?:false}
 export interface FileApplication {id:string;name:string;icon?:string;isDefault?:boolean;applicationId?:string;recommended?:boolean}
 export type OfficePreview = {version:string;asset:string}&({kind:'spreadsheet';sheets:{name:string;rows:string[][];columns:number;truncated:boolean}[];truncated:boolean}|{kind:'presentation';slides:{number:number;notes:string}[];legacy?:boolean});
+export type FileActionTarget = FileContext & {path:string;deliveryReference?:boolean};
 export interface ProjectFilesAPI {
  office(input:FileContext&{path:string;version?:string}):Promise<OfficePreview>;
  context(input:FileContext):Promise<{root:string;baseUrl:string;artifactPath?:string}>;
  list(input:FileContext&{path:string;hidden:boolean}):Promise<FileListing>;
  search(input:FileContext&{query:string;hidden:boolean}):Promise<FileListing>;
- read(input:FileContext&{path:string;version?:string}):Promise<FilePreview|{unchanged:true;version:string}>;
- apps(input:FileContext&{path:string}):Promise<FileApplication[]>;
- open(input:FileContext&{path:string;application?:string;action?:'reveal'}):Promise<FileApplication|null>;
+ read(input:FileActionTarget&{version?:string}):Promise<FilePreview|{unchanged:true;version:string}>;
+ apps(input:FileActionTarget):Promise<FileApplication[]>;
+ open(input:FileActionTarget&{application?:string;action?:'reveal'|'saveAs'}):Promise<FileApplication|null>;
 }
 
 export interface ExtensionManifest {icon?:{light:string;dark:string};id:string;name:string;version:string;apiVersion:'1';description?:string;contributes:{views?:{id:string;title:string;body:string}[];commands?:{id:string;title:string;viewId:string;when?:string;visible?:boolean}[]}}

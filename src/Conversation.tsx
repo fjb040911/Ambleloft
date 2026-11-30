@@ -7,6 +7,7 @@ import {useDraftState,restoreComposerOptions} from './useDraftState';
 import MessageBody from './MessageBody';
 import WeKnoraAnswer from './WeKnoraAnswer';
 import {ProcessDisclosureScope} from './process-disclosure';
+import {ChatFileProvider} from './ChatFileMenu';
 import {RunDetailsContext} from './ToolText';
 import {InvestigationDetails} from './Investigation';
 import {useExpertChat,ExpertRecipient,ExpertTranscript} from './ExpertChat';
@@ -602,7 +603,7 @@ function RetainedConversation(props:Omit<ComponentProps<typeof ConversationBody>
  // history for one frame. All transcript hosts share this boundary.
  if(history.input!==props.run){run=props.actionsOnly?props.run:retainRunHistory(history.value,props.run);setHistory({input:props.run,value:run});}
  if(run.originHandoff)return <InvestigationDetails id={run.originHandoff.id}/>;
- return <RunDetailsContext.Provider value={props.run.id}><RenderErrorBoundary key={props.run.id} runId={props.run.id}><ProcessDisclosureScope storageKey={'run:'+props.run.id}><MessageScrollerProvider autoScroll={props.visible!==false&&following} defaultScrollPosition={initialPosition} scrollEdgeThreshold={60} scrollPreviousItemPeek={14}><FrozenConversationBody {...props} run={run} onFollowingChange={setFollowing}/></MessageScrollerProvider></ProcessDisclosureScope></RenderErrorBoundary></RunDetailsContext.Provider>;
+ return <RunDetailsContext.Provider value={props.run.id}><RenderErrorBoundary key={props.run.id} runId={props.run.id}><ProcessDisclosureScope storageKey={'run:'+props.run.id}><MessageScrollerProvider autoScroll={props.visible!==false&&following} defaultScrollPosition={initialPosition} scrollEdgeThreshold={60} scrollPreviousItemPeek={14}><ChatFileProvider run={run} visible={props.visible!==false}><FrozenConversationBody {...props} run={run} onFollowingChange={setFollowing}/></ChatFileProvider></MessageScrollerProvider></ProcessDisclosureScope></RenderErrorBoundary></RunDetailsContext.Provider>;
 }
 
 // Keep history accumulation outside this boundary so background pagination cannot
@@ -616,7 +617,7 @@ const TurnTranscript=memo(function TurnTranscript({turn,run,requests,allRequests
  return <>
   {turn.user.modelChange&&<div className="turn-duration">{t('已切换模型：')}{turn.user.modelChange}</div>}
   {!hidePrompt&&<UserMessage message={turn.user.formSubmissionId?undefined:turn.user} context={<SkillTags snapshots={turn.user.skills}/>} text={allRequests.some(r=>r.deliveryId&&r.deliveryId===turn.user.formSubmissionId)?t('已提交补充信息'):turn.user.text}/>}
-  {turn.messages.filter(message=>isConversationMessage(message)&&!isCompletedPlan(message,turn)&&message.id!==turn.final?.id).map(message=>message.role==='user'?<UserMessage key={message.id} message={message} text={message.text}/>:<Message key={message.id} data-answer-id={message.id} role="article" aria-label={t('助手消息')}><MessageContent><MessageBody message={message}/></MessageContent></Message>)}
+  {turn.messages.filter(message=>isConversationMessage(message)&&!isCompletedPlan(message,turn)&&message.id!==turn.final?.id).map(message=>message.role==='user'?<UserMessage key={message.id} message={message} text={message.text}/>:<Message key={message.id} data-answer-id={message.id} role="article" aria-label={t('助手消息')}><MessageContent><MessageBody onFileLink={openReference} message={message}/></MessageContent></Message>)}
   <TurnProgress allRequests={allRequests} requests={requests} deliveries={deliveries} nativePending={nativePending} onOpenInput={onOpenInput} paused={paused} onToggle={onToggle} turn={turn} status={status} duration={turn.user.timing?.outcome&&!turn.active?<Duration timing={turn.user.timing}/>:null}/>
   {turn.final&&<Message data-answer-id={turn.final.id} role="article" aria-label={t('助手消息')}><MessageContent><WeKnoraAnswer tools={turn.tools} runId={run.id} answer={turn.final.text}><MessageBody message={turn.final} onFileLink={openReference}/></WeKnoraAnswer></MessageContent></Message>}
   <TurnFiles run={run} turnKey={turn.user.id} openFile={openFile} openReference={openReference} openChanges={openChanges}/>{!turn.active&&<TurnActions turn={turn} runId={run.id}/>}

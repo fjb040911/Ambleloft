@@ -32,6 +32,9 @@ function commonApplications(file,paths){
 }
 function createFileApplications({platform=process.platform,execute=exec,getIcon=async()=>undefined,stat=fs.stat,spawn=require('node:child_process').spawn}={}) {
  const cache=new Map(),icons=new Map();
+ const linuxEditors=new Map(['/usr/bin','/usr/local/bin','/snap/bin'].flatMap(directory=>
+  [['code','Visual Studio Code'],['codium','VSCodium'],['cursor','Cursor']].map(([command,name])=>[path.posix.join(directory,command),name])
+ ));
  const paths=platform==='win32'?path.win32:path.posix;
  const identity=id=>platform==='win32'?id.toLowerCase():id;
  async function icon(id){
@@ -52,7 +55,9 @@ function createFileApplications({platform=process.platform,execute=exec,getIcon=
  }
  async function validApplication(id){
   if(typeof id!=='string'||!paths.isAbsolute(id))return false;
-  try{const info=await stat(id);return platform==='darwin'?id.endsWith('.app')&&info.isDirectory():platform==='win32'&&/\.exe$/i.test(id)&&info.isFile();}catch{return false;}
+  try{const info=await stat(id);
+   if(platform==='linux')return linuxEditors.has(id)&&info.isFile()&&!!(info.mode&0o111);
+   return platform==='darwin'?id.endsWith('.app')&&info.isDirectory():platform==='win32'&&/\.exe$/i.test(id)&&info.isFile();}catch{return false;}
  }
  async function discover(file){
   let apps=[];
@@ -65,6 +70,8 @@ function createFileApplications({platform=process.platform,execute=exec,getIcon=
    if(textTypes.has(paths.extname(file).slice(1).toLowerCase()))for(const name of ['Visual Studio Code','Cursor','Windsurf','Zed'])for(const dir of ['/Applications',paths.join(os.homedir(),'Applications')]){
     const id=paths.join(dir,name+'.app');if(await validApplication(id)){if(!apps.some(a=>a.id===id))apps.push({id,name});break;}
    }
+  }else if(platform==='linux'&&textTypes.has(paths.extname(file).slice(1).toLowerCase())){
+   for(const [id,name] of linuxEditors)if(!apps.some(app=>app.name===name)&&await validApplication(id))apps.push({id,name});
   }else if(platform==='win32'){
    try{const value=JSON.parse((await windows('list',file)).stdout.replace(/^\uFEFF/,''));apps=(Array.isArray(value)?value:[value]).filter(a=>a&&typeof a.id==='string'&&a.id.startsWith('windows:')&&typeof a.name==='string');}catch{/* PowerShell may be disabled by system policy; keep default opening available. */}
   }
