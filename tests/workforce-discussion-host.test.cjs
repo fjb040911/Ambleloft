@@ -765,3 +765,56 @@ test('retry after delegation resumes the same round and keeps an expert that was
  assert.equal(completed.host.steps.length,2);assert.equal(f.runtime.starts.length,1);
  assert.equal((await f.service.snapshot()).requests.length,1);
 });
+
+test('a discussion waits for consent before recording a round on the replacement service',async t=>{
+ const f=await fixture(t);
+ let calls=0;f.service.generateDiscussionHost=async()=>{calls++;return response();};
+ await f.start({providerId:'removed',model:'original'});const previous=await f.finish();
+ const next={id:'replacement',name:'Replacement',baseUrl:'https://replacement.invalid/v1',model:'new'};
+ f.service.workforce.providers.list=async()=>({providers:[next],defaultId:next.id,removedIds:['removed']});
+ f.service.workforce.providers.secret=async id=>{assert.equal(id,next.id);return next;};
+ const input={spaceId:f.space.id,prompt:'Continue',replyTo:previous.id,clientRequestId:randomUUID()};
+ await assert.rejects(f.service.coordinateDiscussion(input,{confirmHistoryDestination:async()=>false}),/已取消/);
+ assert.equal((await f.service.read()).requests.length,1);assert.equal(calls,1);
+ await f.service.coordinateDiscussion(input,{confirmHistoryDestination:async service=>service.id===next.id});
+ const resumed=await f.finish();assert.equal(resumed.host.providerId,next.id);assert.equal(calls,2);
+ assert.equal(f.runtime.starts.length,0);
+});
+
+test('host and named expert consent independently across alternating discussion rounds',async t=>{
+ const f=await fixture(t);
+ const removed='previous-service',next={id:'replacement',model:'new',baseUrl:'https://replacement.invalid/v1'};
+ const {employees}=await f.service.workforce.read();
+ employees[0].modelChoice={providerId:removed,model:'old'};
+ f.service.generateDiscussionHost=async()=>response();
+ await f.start({providerId:removed,model:'old'});const original=await f.finish();
+ f.service.workforce.providers.list=async()=>({providers:[next],defaultId:next.id,removedIds:[removed]});
+ f.service.workforce.providers.secret=async()=>next;
+ let confirmations=0;
+ const consent=accepted=>({confirmHistoryDestination:async target=>{assert.equal(target.id,next.id);confirmations++;return accepted;}});
+ const hostInput=replyTo=>({spaceId:f.space.id,clientRequestId:randomUUID(),replyTo,prompt:'Summarize the last decision'});
+ const expertInput=replyTo=>({...hostInput(replyTo),mode:'discussion',employeeIds:['product']});
+ await f.service.coordinateDiscussion(hostInput(original.id),consent(true));const host=await f.finish();
+ const expert=expertInput(host.id);
+ await assert.rejects(f.service.start(expert,consent(false)),/已取消/);
+ assert.equal(f.runtime.starts.length,0);assert.equal((await f.service.read()).requests.length,2);
+ await f.service.start(expert,consent(true));
+ assert.equal(f.runtime.starts.length,1);assert.equal(f.runtime.starts[0].input.providerId,next.id);
+ Object.assign(f.runtime.runs[0],{providerId:next.id,baseUrl:next.baseUrl,followDefaultProvider:true,status:'completed'});
+ const afterExpert=hostInput(expert.clientRequestId);
+ await f.service.coordinateDiscussion(afterExpert,consent(false));await f.finish();
+ await f.service.start(expertInput(afterExpert.clientRequestId),consent(false));
+ assert.equal(confirmations,3);assert.equal(f.runtime.starts.length,2);
+});
+
+test('resuming the host after an expert round still checks the last host destination',async t=>{
+ const f=await fixture(t),next={id:'new',model:'next-model',baseUrl:'https://next.invalid'};
+ f.service.generateDiscussionHost=async()=>response();await f.start({providerId:'old',model:'old-model'});const host=await f.finish();
+ const direct={spaceId:f.space.id,clientRequestId:randomUUID(),replyTo:host.id,prompt:'Review',mode:'discussion',employeeIds:['product']};
+ await f.service.start(direct);Object.assign(f.runtime.runs[0],{providerId:next.id,baseUrl:next.baseUrl,status:'completed'});
+ f.service.workforce.providers.list=async()=>({providers:[next],defaultId:next.id,removedIds:['old']});
+ let prompted=false;
+ await assert.rejects(f.service.coordinateDiscussion({spaceId:f.space.id,clientRequestId:randomUUID(),replyTo:direct.clientRequestId,prompt:'Summarize'},
+  {confirmHistoryDestination:async target=>{prompted=true;assert.equal(target.id,next.id);return false;}}),/已取消/);
+ assert.ok(prompted);assert.equal((await f.service.read()).requests.length,2);assert.equal(f.runtime.starts.length,1);
+});

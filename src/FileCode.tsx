@@ -7,6 +7,24 @@ import {defaultKeymap,history,historyKeymap} from '@codemirror/commands';
 import {tags} from '@lezer/highlight';
 import {languages} from '@codemirror/language-data';
 
+// CodeMirror retains mounted style modules on the document across editor lifetimes.
+const fileCodeTheme = EditorView.theme({
+ '&': {height:'100%',backgroundColor:'var(--raised)',color:'var(--text)'},
+ '.cm-scroller': {overflow:'auto',fontFamily:'ui-monospace, SFMono-Regular, Menlo, monospace',fontSize:'12px'},
+ '.cm-gutters': {backgroundColor:'var(--surface)',color:'var(--muted)',borderColor:'var(--border)'},
+ '.cm-content': {padding:'12px 0'},
+ '.cm-panels': {backgroundColor:'var(--sidebar)',color:'var(--text)'},
+ '.cm-cursor': {borderLeftColor:'var(--text)'},
+ '&.cm-focused': {outline:'none'},
+});
+const previewHighlightStyle = HighlightStyle.define([
+ {tag:tags.keyword,class:'preview-token-keyword'},
+ {tag:[tags.string,tags.regexp],class:'preview-token-string'},
+ {tag:[tags.number,tags.bool,tags.null],class:'preview-token-number'},
+ {tag:tags.comment,class:'preview-token-comment'},
+ {tag:[tags.function(tags.variableName),tags.tagName,tags.typeName],class:'preview-token-function'},
+]);
+
 export default function FileCode({text,path,wrap,position,onScroll,artifactPreview=false,editable=false,onChange,onSave}:{editable?:boolean;onChange?(text:string):void;onSave?():void;artifactPreview?:boolean;text:string;path:string;wrap:boolean;position:number;onScroll:(top:number)=>void}) {
  const host=useRef<HTMLDivElement>(null),view=useRef<EditorView|null>(null),callback=useRef(onScroll),scroll=useRef(position),source=useRef(text);
  const editing=useRef(new Compartment());
@@ -17,9 +35,9 @@ export default function FileCode({text,path,wrap,position,onScroll,artifactPrevi
   if(!host.current)return;
   const editor=new EditorView({parent:host.current,state:EditorState.create({doc:source.current,extensions:[
    editing.current.of(editConfig(canEdit.current)),history(),EditorView.updateListener.of(update=>{if(update.docChanged&&canEdit.current)change.current?.(update.state.doc.toString());}),
-   lineNumbers(),highlightActiveLineGutter(),foldGutter(),syntaxHighlighting(artifactPreview?HighlightStyle.define([{tag:tags.keyword,class:'preview-token-keyword'},{tag:[tags.string,tags.regexp],class:'preview-token-string'},{tag:[tags.number,tags.bool,tags.null],class:'preview-token-number'},{tag:tags.comment,class:'preview-token-comment'},{tag:[tags.function(tags.variableName),tags.tagName, tags.typeName],class:'preview-token-function'}]):defaultHighlightStyle),search({top:true}),highlightSelectionMatches(),keymap.of([{key:'Mod-s',run:()=>{if(!canEdit.current)return false;save.current?.();return true;}},...historyKeymap,...searchKeymap,...foldKeymap,...defaultKeymap]),
+   lineNumbers(),highlightActiveLineGutter(),foldGutter(),syntaxHighlighting(artifactPreview?previewHighlightStyle:defaultHighlightStyle),search({top:true}),highlightSelectionMatches(),keymap.of([{key:'Mod-s',run:()=>{if(!canEdit.current)return false;save.current?.();return true;}},...historyKeymap,...searchKeymap,...foldKeymap,...defaultKeymap]),
    ...(wrap?[EditorView.lineWrapping]:[]),
-   EditorView.theme({'&':{height:'100%',backgroundColor:'var(--raised)',color:'var(--text)'},'.cm-scroller':{overflow:'auto',fontFamily:'ui-monospace, SFMono-Regular, Menlo, monospace',fontSize:'12px'},'.cm-gutters':{backgroundColor:'var(--surface)',color:'var(--muted)',borderColor:'var(--border)'},'.cm-content':{padding:'12px 0'},'.cm-panels':{backgroundColor:'var(--sidebar)',color:'var(--text)'},'.cm-cursor':{borderLeftColor:'var(--text)'},'&.cm-focused':{outline:'none'}}),
+   fileCodeTheme,
    EditorView.domEventHandlers({scroll:()=>{callback.current(editor.scrollDOM.scrollTop);}}),
   ]})});
   view.current=editor;

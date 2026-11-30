@@ -6,7 +6,7 @@ import type {ProviderCatalog} from './types';
 import type {RoleDefinition} from './workforce-types';
 type Choice=RoleDefinition['modelChoice'];
 export function expertModelLabel(choice:Choice,catalog:ProviderCatalog|undefined,L:(zh:string,en:string)=>string){
- if(!choice){
+ if(!choice||catalog?.removedIds?.includes(choice.providerId)){
   const provider=catalog?.providers.find(p=>p.id===catalog.defaultId)||catalog?.providers[0];
   return L('使用默认模型','Use default model')+(provider?.model?' · '+provider.model+' · '+provider.name: L('（尚未配置）',' (not configured)'));
  }
@@ -15,6 +15,7 @@ export function expertModelLabel(choice:Choice,catalog:ProviderCatalog|undefined
 }
 export default function ExpertModelPreference({value,catalog,onChange,disabled}:{value:Choice;catalog:ProviderCatalog;onChange(value:Choice):void;disabled?:boolean}){
  const L=useCopy(),id=useId();
+ if(value && catalog.removedIds?.includes(value.providerId))value=undefined;
  const key=(choice:NonNullable<Choice>)=>JSON.stringify([choice.providerId,choice.model]);
  const available=!value||catalog.providers.some(p=>p.id===value.providerId&&(p.models||[p.model]).includes(value.model));
  return <Field><FieldLabel htmlFor={id}>{L('专家默认模型','Expert default model')}</FieldLabel><NativeSelect id={id} className="w-full" value={value?key(value):''} disabled={disabled} onChange={event=>{if(!event.target.value){onChange(undefined);return;}const [providerId,model]=JSON.parse(event.target.value);onChange({providerId,model});}}>

@@ -557,6 +557,7 @@ test('delivered preview maximizes, zooms content and restores focus',async({page
  });
  const eye=page.getByRole('button',{name:'预览 sample.ts',exact:true});await eye.click();
  const dialog=page.getByRole('dialog');await expect(dialog.locator('.cm-editor')).toBeVisible();
+ await expect(dialog.locator('.preview-token-keyword').first()).toBeVisible();
  await dialog.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
  const initial=await dialog.boundingBox();expect(initial!.width).toBeGreaterThan(560);
  await dialog.locator('.cm-scroller').evaluate(el=>{el.scrollTop=200;});
@@ -573,7 +574,14 @@ test('delivered preview maximizes, zooms content and restores focus',async({page
  await dialog.getByRole('button',{name:'退出最大化',exact:true}).click();
  await expect.poll(async()=>Math.round((await dialog.boundingBox())!.width)).toBe(Math.round(initial!.width));
  await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);await expect(eye).toBeFocused();
+ const editorRuleCount=()=>page.evaluate(()=>Array.from(document.querySelectorAll('style'))
+  .filter(style=>style.textContent.includes('.cm-scroller'))
+  .reduce((count,style)=>count+(style.sheet?.cssRules.length??0),0));
+ const firstCount=await editorRuleCount();
+ expect(firstCount).toBeGreaterThan(0);
  await page.setViewportSize({width:390,height:720});await page.emulateMedia({reducedMotion:'reduce'});await eye.click();
+ await expect(dialog.locator('.preview-token-keyword').first()).toBeVisible();
+ expect(await editorRuleCount()).toBe(firstCount);
  await dialog.getByRole('button',{name:'最大化',exact:true}).click();
  await expect(dialog.getByRole('button',{name:'关闭',exact:true})).toBeInViewport();
  await page.screenshot({path:'test-results/artifact-preview-narrow.png'});
@@ -891,6 +899,60 @@ test('activity and thinking sweeps preserve text, stop on attention and respect 
  await expect(title).toHaveCSS('animation-name','tw-shimmer');
  await page.evaluate(()=>{const w=window as any;w.__demoRun.status='waiting';w.__emit();});
  await expect(status).toContainText('等待审批');await expect(page.locator('[data-trace-sweeping]')).toHaveCount(0);await expect(status.locator('[data-slot="spinner"]')).toHaveCount(0);
+});
+
+test('a long direct reply keeps its opening in view through completion and delayed Markdown layout',async({page})=>{
+ let release!:()=>void;
+ const markdownReady=new Promise<void>(resolve=>{release=resolve;});
+ await page.route('**/MarkdownContent.tsx*',async route=>{await markdownReady;await route.continue();});
+ try{
+  await prepare(page,'');
+  await page.evaluate(()=>{
+   const w=window as any,r=w.__demoRun;
+   r.status='running';r.approvals=[];r.messages=[r.messages[0]];w.__emit();
+  });
+  await expect(page.locator('[data-answer-id]')).toHaveCount(0);
+  await page.evaluate(()=>{
+   const w=window as any;
+   w.__demoRun.messages.push({id:'direct',role:'assistant',agentRole:'conversation',phase:'commentary',text:'### 阅读起点\n\n'+'一段正文。\n\n'.repeat(80)});
+   w.__emit();
+  });
+  const answer=page.locator('[data-answer-id="direct"]');
+  const offset=()=>answer.evaluate(el=>el.getBoundingClientRect().top-el.closest('.conversation-scroll')!.getBoundingClientRect().top);
+  await expect(answer).toContainText('### 阅读起点');
+  const initial=await offset();
+  expect(initial).toBeGreaterThanOrEqual(-1);expect(initial).toBeLessThan(40);
+  await page.evaluate(()=>{const w=window as any;w.__demoRun.messages.at(-1).phase='final_answer';w.__demoRun.status='completed';w.__emit();});
+  release();
+  await expect(answer.getByRole('heading',{name:'阅读起点'})).toBeVisible();
+  await page.waitForTimeout(300); // Allow the end-of-turn trace collapse to finish.
+  expect(Math.abs(await offset()-initial)).toBeLessThan(2);
+  await page.getByRole('button',{name:'回到最新消息'}).click();
+  await expect.poll(()=>page.locator('.conversation-scroll').evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)).toBeLessThan(3);
+ }finally{release();}
+});
+
+test('streamed tool prose keeps its reading position when promoted to the final answer',async({page})=>{
+ await prepare(page,'');
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;
+  r.status='running';r.approvals=[];r.tools=[{id:'tool',type:'commandExecution',label:'cat fixture.txt',status:'completed',turnKey:'u'}];
+  r.messages=[r.messages[0],{id:'worker',role:'assistant',text:'文件内容如下。',status:'inProgress'}];w.__emit();
+ });
+ const prose=page.locator('[data-answer-id="worker"]');
+ const offset=()=>prose.evaluate(el=>el.getBoundingClientRect().top-el.closest('.conversation-scroll')!.getBoundingClientRect().top);
+ await expect(prose).toContainText('文件内容如下');
+ for(const count of [12,35]){
+  await page.evaluate(count=>{const w=window as any;w.__demoRun.messages.at(-1).text+='\n\n'+('文件里的一段观察。\n\n').repeat(count);w.__emit();},count);
+  await expect(prose).toContainText('文件里的一段观察');
+  await page.waitForTimeout(100);
+ }
+ const before=await offset();
+ expect(before).toBeGreaterThanOrEqual(-1);
+ await page.evaluate(()=>{const w=window as any;w.__demoRun.messages.at(-1).text+='结束。';w.__demoRun.messages.at(-1).phase='final_answer';w.__demoRun.status='completed';w.__emit();});
+ await expect(prose).toContainText('结束。');
+ await page.waitForTimeout(300);
+ expect(Math.abs(await offset()-before)).toBeLessThan(2);
 });
 
 for(const resume of ['button','wheel'] as const)test(`message scroller follows output, pauses for reading, and resumes at the latest message via ${resume}`,async({page})=>{

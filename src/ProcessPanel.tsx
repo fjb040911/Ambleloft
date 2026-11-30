@@ -227,7 +227,7 @@ export default function ProcessPanel({turn,showAnalysis=true,paused=false,reques
      title={live?'思考中':message.reasoningFormat==='text'?'思考过程':'思考摘要'} live={live}/>
    </div>;
    return <div className={'process-entry progress'+(live&&streamingCommentary?' is-live':'')} key={key}>
-    <div ref={message===prose?proseSweep:undefined} className="process-milestone"><MessageBody message={message} context="trace"/></div>
+    <div ref={message===prose?proseSweep:undefined} className="process-milestone" data-answer-id={message.id}><MessageBody message={message} context="trace"/></div>
    </div>;
   }
   const tool=entry.value;

@@ -95,7 +95,7 @@ async function evaluate(service,plan,p,run,signal){
  if(rubrics.length){
   const evidence=evidenceFor(run);
   if(!evidence.length)return {outcome:'indeterminate',results,reason:'缺少交付证据'};
-  const config=await service.spaces.workforce.providers.secret(run.providerId,run.model);
+  const config=await service.spaces.workforce.providers.secret(run.providerId,run.model,service.automationJobs?.get(plan.id));
   signal?.throwIfAborted();
   const result=await (service.spaces.generateAcceptance||generate)(config,{
    budgetProfile:'task-plan',repairInvalidOutput:true,retryOutputLimit:false,timeoutMs:120000,

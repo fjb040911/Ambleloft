@@ -2,6 +2,7 @@ const fs=require('node:fs/promises'),path=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
 const {id,text}=require('./contract.cjs');
 const {createContribution,projectContribution}=require('./discussion-contract.cjs');
+const {discussionLineage,resolveRemovedChoice}=require('./removed-provider-choice.cjs');
 const KEY='workforce.spaces.v1',stamp=()=>new Date().toISOString();
 const busy=new Set(['preparing','running','waiting','stopping']);
 function discussionRoot(requests,request){
@@ -203,7 +204,7 @@ class SpaceService {
     for(const sid of lockedSpaces)this.spaceLocks.set(sid,(this.spaceLocks.get(sid)||0)+1);
     const action=this.startOne(input,hostContext);this.pending.set(input.clientRequestId,action);action.finally(()=>{this.pending.delete(input.clientRequestId);if(input.mode==='work')this.projectLocks.delete(input.projectId);for(const sid of lockedSpaces){const count=this.spaceLocks.get(sid)-1;if(count)this.spaceLocks.set(sid,count);else this.spaceLocks.delete(sid);}this.publish();}).catch(()=>{});return action;
   }
-  async startOne(input,hostContext){
+  async startOne(input,hostContext={}){
     const state=await this.read(),existing=state.requests.find(r=>r.id===input.clientRequestId);
     this.assertDiscussionAvailable(state,input.clientRequestId,input.replyTo);
     if(existing)return this.snapshot({output:'preview'}); // A repeated IPC cannot launch duplicate model calls.
@@ -234,23 +235,34 @@ class SpaceService {
     if(mode==='work'&&this.runtime.runs.some(r=>r.projectId===input.projectId&&busy.has(r.status)))throw Error('此项目已有活跃任务，请完成后再施工');
     const historySpaceIds=[...new Set(input.historySpaceIds||[])];
     if(historySpaceIds.length>20||historySpaceIds.some(sid=>!state.spaces.some(s=>s.id===sid&&members.every(m=>s.members.some(v=>v.employeeId===m.employeeId)))))throw Error('历史资料范围未授权给全部参与成员');
-    let priorDiscussion=null;
+    let priorDiscussion=null, lineage=[];
     if(input.replyTo){
       const snapshot=await this.snapshot({topicRequestId:input.replyTo}),prior=snapshot.requests.find(r=>r.id===input.replyTo&&r.spaceId===space.id&&r.mode==='discussion');
       if(prior?.host&&['preparing','running','stopping'].includes(prior.host.status))throw Error('上一轮尚未结束');
       if(!prior||prior.participants.some(p=>busy.has(p.status)||p.status==='started'))throw Error('上一轮尚未结束');
       const root=discussionRoot(state.requests,prior);if(state.discussionStates[root]?.status==='closed')throw Error('讨论已关闭，请先重新打开');
-      const chain=[];let item=prior;const seen=new Set();
-      while(item&&!seen.has(item.id)){seen.add(item.id);chain.unshift(item);item=snapshot.requests.find(r=>r.id===item.replyTo&&r.spaceId===space.id&&r.mode==='discussion');}
-      const recent=chain.slice(-8);priorDiscussion={requestId:prior.id,prompt:prior.prompt,responses:prior.participants.map(p=>({employeeId:p.employeeId,name:p.role?.name,output:p.output.slice(-3000)})),historyTruncated:chain.length>recent.length,earlierRounds:recent.slice(0,-1).map(r=>({requestId:r.id,prompt:r.prompt.slice(0,2000),responses:r.participants.map(p=>({employeeId:p.employeeId,name:p.role?.name,output:p.output.slice(-1000)}))}))};
+      lineage=discussionLineage(snapshot.requests,prior);
+      const recent=lineage.slice(0,8).reverse();priorDiscussion={requestId:prior.id,prompt:prior.prompt,responses:prior.participants.map(p=>({employeeId:p.employeeId,name:p.role?.name,output:p.output.slice(-3000)})),historyTruncated:lineage.length>recent.length,earlierRounds:recent.slice(0,-1).map(r=>({requestId:r.id,prompt:r.prompt.slice(0,2000),responses:r.participants.map(p=>({employeeId:p.employeeId,name:p.role?.name,output:p.output.slice(-1000)}))}))};
     }
     if(mode==='discussion'&&input.replyTo){const snap=await this.snapshot({topicRequestId:input.replyTo});const root=require('./discussion-host.cjs').rootOf(snap.requests,snap.requests.find(r=>r.id===input.replyTo));const sources=require('./discussion-host.cjs').sourcesFor(snap,space.id,root);if(JSON.stringify(sources).length>240000)throw Error('讨论超过上下文上限，请缩小范围');priorDiscussion={...priorDiscussion,sources,brief:snap.requests.filter(r=>require('./discussion-host.cjs').rootOf(snap.requests,r)===root&&r.host?.brief).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)).at(-1)?.host.brief,historyTruncated:false};}
     const attachments=input.attachments||[];
     if(!Array.isArray(attachments)||attachments.length>50)throw Error('最多添加 50 个文件或文件夹');
     for(const file of attachments){if(!file||typeof file.path!=='string'||!path.isAbsolute(file.path)||file.path.length>4096)throw Error('附件路径无效');await fs.stat(file.path);}
     const request={replyTo:input.replyTo||null,round:input.replyTo?(state.requests.find(r=>r.id===input.replyTo)?.round||1)+1:1,id:input.clientRequestId,spaceId:space.id,prompt,mode,projectId:mode==='work'?input.projectId:null,documentRefs:docs.map(({body,...doc})=>doc),createdAt:stamp(),...(attachments.length?{composer:{permission:input.permission||'default',attachments:attachments.map(file=>({name:path.basename(file.path),path:file.path})),selectedSkillIds:input.selectedSkillIds||[],skills:[]}}:{}),participants:members.map(m=>({employeeId:m.employeeId,status:'preparing'}))};
+    const resumedChoices=new Map();
     if(mode==='discussion'){
       const employees=(await this.workforce.read()).employees;
+      if(input.replyTo){
+        const runsById=new Map(this.runtime.runs.map(run=>[run.id,run]));
+        const hostRound=lineage.find(round=>round.host);
+        for(const member of members){
+          const participant=lineage.map(round=>round.participants.find(p=>p.employeeId===member.employeeId && runsById.has(p.runId))).find(Boolean);
+          const sourceRun=runsById.get(participant?.runId);
+          const preference=employees.find(e=>e.id===member.employeeId)?.modelChoice||{providerId:input.providerId,model:input.model};
+          const choice=await resolveRemovedChoice(this.workforce.providers,preference,sourceRun,true,hostContext.confirmHistoryDestination,hostRound?.executionModel||hostRound?.host);
+          if(choice!==preference)resumedChoices.set(member.employeeId,choice);
+        }
+      }
       request.discussion={schemaVersion:1,id:input.replyTo?discussionRoot(state.requests,state.requests.find(r=>r.id===input.replyTo)):request.id,mode:'consultation',provenance:'recorded'};
       request.participants=request.participants.map((p,index)=>({...p,contribution:createContribution({member:members[index],employee:employees.find(e=>e.id===p.employeeId),request,space,docs,historySpaceIds,priorDiscussion})}));
     }
@@ -265,7 +277,8 @@ class SpaceService {
     for(const member of members){
       try{
         const collaboration={requestId:request.id,spaceId:space.id,spaceName:space.name,purpose:space.purpose,projectContext,...(planned?{acceptancePolicy:require('./acceptance.cjs').effective(planned.plan,planned.p)}:{}),mode,assignment:member.assignment,documents:docs,historySpaceIds,priorDiscussion,...(request.discussion?{discussionId:request.discussion.id,contributionId:request.participants.find(p=>p.employeeId===member.employeeId).contribution.id}:{} )};
-        const run=await this.runtime.start({prompt,employeeId:member.employeeId,projectId:request.projectId,providerId:input.providerId,model:input.model,permission:input.permission||'default',attachments:input.attachments,selectedSkillIds:input.selectedSkillIds},{...hostContext,userAuthored:true,collaboration});
+        const choice=resumedChoices.get(member.employeeId);
+        const run=await this.runtime.start({prompt,employeeId:member.employeeId,projectId:request.projectId,providerId:input.providerId,model:input.model,...choice,permission:input.permission||'default',attachments:input.attachments,selectedSkillIds:input.selectedSkillIds},{...hostContext,...(choice?{modelOverride:true,expectedBaseUrl:choice.baseUrl}:{}),userAuthored:true,collaboration});
         await this.change(s=>{
           const p=s.requests.find(r=>r.id===request.id).participants.find(p=>p.employeeId===member.employeeId);p.status='started';
           if(mode==='discussion'&&run){p.runId=run.id;p.execution={model:run.model||null};if(run.employee?.name)p.contribution.author.name=run.employee.name;}

@@ -448,16 +448,29 @@ class AgentRuntime {
       const expertChoice=!previous?context.employee?.modelChoice:null;
       const useExpert=!hostContext.modelOverride&&expertChoice&&(context.collaborationMode||!input.providerId&&!input.model);
       let providerId=(useExpert?expertChoice.providerId:input.providerId) || previous?.providerId;
-      const requestedModel=useExpert?expertChoice.model:input.model || previous?.model;
-      if(previous&&!providerId&&this.provider.list){
+      let requestedModel=useExpert?expertChoice.model:input.model || previous?.model;
+      let followDefault=false, confirmLegacy=false;
+      if(this.provider.list){
         const catalog=await this.provider.list();
-        providerId=catalog.providers.find(p=>p.baseUrl===previous.baseUrl&&(p.models||[p.model]).includes(previous.model))?.id;
-        if(!providerId)throw new Error('原模型服务不可用，请在设置中恢复对应服务');
+        const inherited=require('./provider-removal.cjs').followsDefault(previous,catalog);
+        confirmLegacy=!!(previous&&!previous.providerId&&catalog.legacyDefaultRuns?.includes(previous.id));
+        followDefault=(inherited&&!input.providerId)||input.followDefaultProvider===true||
+          (!!providerId&&catalog.removedIds?.includes(providerId)&&(!input.providerId||useExpert||!previous&&hostContext.collaboration&&!hostContext.collaboration.priorDiscussion));
+        if(followDefault){
+          if(!catalog.defaultId)throw Error('请先添加模型服务，再继续对话。');
+          if(input.followDefaultProvider && input.providerId && input.providerId!==catalog.defaultId)throw Error('默认服务已变更，请重新确认后发送。');
+          providerId=catalog.defaultId;
+          requestedModel=catalog.providers.find(p=>p.id===providerId)?.model;
+        }else if(previous&&!providerId){
+          const matches=catalog.providers.filter(p=>p.baseUrl===previous.baseUrl&&(p.models||[p.model]).includes(previous.model));
+          if(matches.length!==1)throw Error('请选择模型服务后继续对话。');
+          providerId=matches[0].id;
+        }
       }
-      let config = await this.provider.secret(providerId, requestedModel);
+      let config = await this.provider.secret(providerId, requestedModel,context,followDefault ? providerId : undefined);
+      if(hostContext.expectedBaseUrl && hostContext.expectedBaseUrl!==config.baseUrl)throw Error('模型服务地址已变更，请重新确认。');
+      if(previous)require('./model-switch.cjs').confirmCrossing(previous,config,input,confirmLegacy);
       let executable = await findCodex(config.executable);
-      if (input.runId && !previous) throw new Error('对话不存在');
-      if(previous)require('./model-switch.cjs').confirmCrossing(previous,config,input);
       if (input.permission && !['default','full'].includes(input.permission)) throw new Error('权限模式无效');
       const attachments=input.attachments||[];
       if(!Array.isArray(attachments)||attachments.length>50)throw new Error('最多添加 50 个文件或文件夹');
@@ -493,6 +506,7 @@ class AgentRuntime {
       const modelChange=previous&&(run.model!==config.model||run.baseUrl!==config.baseUrl)?config.model:null;
       run.modelSessionId ||= randomUUID();
       run.providerId = config.id || run.providerId;
+      if(followDefault)run.followDefaultProvider=true;else delete run.followDefaultProvider;
       run.model=config.model;run.baseUrl=config.baseUrl;run.providerFingerprint=fingerprint(config);
       run.permission=input.permission||run.permission||'default';
       context.attachments=attachments.map(file=>file.path);
@@ -526,7 +540,7 @@ class AgentRuntime {
       await this.persist(undefined,run); this.changed(run);
       if (context.cancelled) { await this.finish(context, 'interrupted'); return structuredClone(run); }
       context.launch=async()=>{
-      if(context.pendingModelConfig){config=context.pendingModelConfig;context.config=config;executable=await findCodex(config.executable);run.providerId=config.id;run.model=config.model;run.baseUrl=config.baseUrl;run.providerFingerprint=fingerprint(config);run.modelSessionId=randomUUID();context.pendingModelChange.state='switching';context.pendingModelConfig=null;this.changed(run);}
+      if(context.pendingModelConfig){config=context.pendingModelConfig;delete run.followDefaultProvider;context.usingProviderId=config.id;context.config=config;executable=await findCodex(config.executable);run.providerId=config.id;run.model=config.model;run.baseUrl=config.baseUrl;run.providerFingerprint=fingerprint(config);run.modelSessionId=randomUUID();context.pendingModelChange.state='switching';context.pendingModelConfig=null;this.changed(run);}
       if(context.remoteProject)await this.ssh.connected(context.remoteProject.connectionId);
       try { context.fileBaseline=context.remoteProject?null:await snapshot(run.cwd); } catch { context.fileBaseline=null; }
       if(run.collaboration?.mode==='work'){

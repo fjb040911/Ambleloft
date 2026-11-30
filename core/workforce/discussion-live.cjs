@@ -95,7 +95,7 @@ async function processFollowups(requestId,hostContext,signal){
   let decision,config;const modelController=new AbortController();this.discussionConversationModelControllers ||= new Map();this.discussionConversationModelControllers.set(requestId,modelController);
   try{
    const callSignal=AbortSignal.any([signal,modelController.signal,AbortSignal.timeout(this.followupTimeoutMs||30000)]);
-   config=await abortable(this.workforce.providers.secret(r.executionModel?.providerId||r.host?.providerId||firstRun?.providerId,r.executionModel?.model||r.host?.model||firstRun?.model),callSignal);
+   config=await abortable(this.workforce.providers.secret(r.executionModel?.providerId||r.host?.providerId||firstRun?.providerId,r.executionModel?.model||r.host?.model||firstRun?.model,this.discussionFollowupJobs.get(requestId)),callSignal);
    const followups=r.followups||[];
    const input={userMessage:f.text,locale:f.locale,originalGoal:r.prompt,brief:r.host?.brief,hostStatus:r.host?.status,participants:scope,history:followups.filter(x=>x.id!==f.id&&x.state==='handled'&&x.action!=='update').slice(-24).map(x=>({text:x.text,reply:x.reply,state:x.state,deliveries:x.deliveries})),requestedTargets:f.requestedTargets};
    Object.assign(input,requirementWindow(followups.filter(x=>x.action==='update'),x=>({
