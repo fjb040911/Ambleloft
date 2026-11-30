@@ -22,7 +22,7 @@ export function DiscussionFollowups({request}:{request:SpaceRequest}){
  const L=useCopy();
  const labels:Record<string,string>={pending:L('等待投递','Awaiting delivery'),queued:L('等待投递','Awaiting delivery'),dispatching:L('正在投递','Sending'),delivered:L('已送达，等待应用确认','Delivered; awaiting application'),applied:L('专家已确认应用','Expert confirmed application'),unknown:L('投递结果待核实','Delivery outcome unknown'),unconfirmed:L('专家尚未确认应用','Application not confirmed'),failed:L('未能送达','Delivery failed'),interrupted:L('已停止','Stopped')};
  return <>{request.followups?.map(f=><div key={f.id} id={'wf-followup-'+f.id} className="flex min-w-0 flex-col gap-3" aria-label={L('讨论追问','Discussion follow-up')}>
-  <UserMessage text={f.text}/>
+  <UserMessage motionId={f.id} text={f.text}/>
   <Message role="region" className="wf-response wf-host-response" aria-label={L('主持人追问回复','Host follow-up response')}>
    <MessageContent><MessageHeader>{L('主持人','Host')}</MessageHeader>
    {f.reply&&<Markdown text={f.reply}/>}

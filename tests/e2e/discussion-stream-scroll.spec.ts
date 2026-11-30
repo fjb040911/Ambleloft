@@ -33,3 +33,30 @@ for(const width of [1280,390])test(`streaming host follows the end without movin
  await expect(host).toContainText('本轮最终结果');
  await expect.poll(distance).toBeLessThan(5);
 });
+
+test('sending a discussion follow-up moves smoothly from older history',async({page})=>{
+ await page.goto('/tests/manual/project-space-qa.html');
+ await page.evaluate(()=>{
+  const qa=(window as any).spaceQA,r=qa.snapshot.requests.find((r:any)=>r.id==='discussion');
+  r.participants=[];r.host={status:'completed',revision:1,steps:[{id:'last',action:'reply',text:'上一轮结论。\n\n'.repeat(100)}]};
+  window.desktop!.spaces!.coordinateDiscussion=async()=>new Promise(()=>{});
+  qa.emit();
+ });
+ await page.getByRole('button',{name:/产品发布 准备新版/}).click();
+ await page.getByRole('tab',{name:'讨论',exact:true}).click();
+ const viewport=page.locator('.qa-scroll'),input=page.getByLabel('这次想推进什么？');
+ await expect(page.getByRole('region',{name:'主持人回复',exact:true}).locator('.markdown p')).toHaveCount(100);
+ await input.fill('继续讨论');
+ const start=await viewport.evaluate(el=>{
+  el.scrollTop=el.scrollHeight-el.clientHeight-850;
+  const points:number[]=[];(window as any).sendSamples=points;
+  const sample=()=>{points.push(el.scrollTop);if(points.length<120)requestAnimationFrame(sample);};
+  requestAnimationFrame(sample);return el.scrollTop;
+ });
+ await input.press('Enter');
+ await expect(page.getByLabel('正在发送的消息')).toBeInViewport();
+ await expect.poll(()=>viewport.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)).toBeLessThan(3);
+ const end=await viewport.evaluate(el=>el.scrollTop);
+ const samples:number[]=await page.evaluate(()=>(window as any).sendSamples);
+ expect(new Set(samples.filter(y=>y>start+3&&y<end-30)).size,JSON.stringify({start,end,samples})).toBeGreaterThan(2);
+});

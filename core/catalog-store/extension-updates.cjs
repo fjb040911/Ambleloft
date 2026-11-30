@@ -1,5 +1,5 @@
 const path = require('node:path');
-const {signedPayload, verifyEnvelope, checkCompatibility, hashDirectory, MAX_CATALOG} = require('./catalog.cjs');
+const {catalogEntries,isRuntimePackage,signedPayload, verifyEnvelope, checkCompatibility, hashDirectory, MAX_CATALOG} = require('./catalog.cjs');
 
 const DAY = 86400000;
 const ID = /^[a-z0-9][a-z0-9._-]{0,119}$/;
@@ -47,8 +47,8 @@ class ExtensionUpdates {
     return packages.filter(e => {
       if (requested) return e.id === requested;
       return previous[e.id]?.knownDigest === e.active ||
-        mappings.some(m => !m.pending && m.kind === 'extension' && m.sourceId === this.store.source?.id && m.entityId === e.id && (m.installedDigest || m.installedRevision) === e.active) ||
-        cache?.catalog.items.some(i => i.kind === 'extension' && i.entityName === e.id && (i.release.packageDigest === e.active || i.upgradeFromDigests?.includes(e.active)));
+        mappings.some(m => !m.pending && isRuntimePackage(m.kind) && m.sourceId === this.store.source?.id && m.entityId === e.id && (m.installedDigest || m.installedRevision) === e.active) ||
+        cache && catalogEntries(cache.catalog).some(i => isRuntimePackage(i.kind) && i.entityName === e.id && (i.release.packageDigest === e.active || i.upgradeFromDigests?.includes(e.active)));
     });
   }
   async json(route, options) {
@@ -119,8 +119,8 @@ class ExtensionUpdates {
     const previous=(await this.status()).records?.[id];
     if (!previous?.knownDigest || previous.knownDigest!==extension.active) throw Error('STORE_CHECK_UPDATE_FIRST');
     const envelope=await this.json(encodeURIComponent(id)+'/detail',{signal:signal||this.abort.signal});
-    const {catalog,stale}=verifyEnvelope(envelope,this.store.source,this.store.now()),item=catalog.items[0];
-    if (stale || catalog.items.length!==1 || item.kind!=='extension' || item.entityName!==id || item.id!==previous.listingId ||
+    const {catalog,stale}=verifyEnvelope(envelope,this.store.source,this.store.now()),entries=catalogEntries(catalog),item=entries[0];
+    if (stale || entries.length!==1 || !isRuntimePackage(item.kind) || item.entityName!==id || item.id!==previous.listingId ||
         Date.parse(catalog.generatedAt)<previous.time || Date.parse(catalog.generatedAt)===previous.time &&
         (item.release.artifactSha256!==previous.digest || item.release.status!==previous.status || item.release.version!==previous.version)) throw Error('STORE_INVALID_UPDATE_RECORD');
     return {catalog,item,outcome:classify(extension,item,this.store),currentVersion:extension.manifest.version};

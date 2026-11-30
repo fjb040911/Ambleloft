@@ -1,4 +1,11 @@
 {
+  "请重新启动 Ambleloft 以加载连接市场。": "Restart Ambleloft to load the connector marketplace.",
+  "返回连接列表": "Back to connections",
+  "安装连接器，在聊天中使用其他应用。": "Install connectors to use other apps in chat.",
+  "暂无可用连接器": "No connectors available",
+  "刷新目录以检查可用连接器。": "Refresh the catalog to check for connectors.",
+  "尚未安装连接器": "No connectors installed",
+  "在连接市场选择连接器，可查看用途、安装条件和试用示例。": "Choose a connector in the marketplace to see what it does, how to set it up and what to try.",
   "在 GitHub 打开": "Open on GitHub",
   "采集于": "Observed",
   "内容来源": "Content source",

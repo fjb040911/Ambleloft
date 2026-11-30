@@ -10,15 +10,21 @@ const identifier = value => typeof value === 'string' && ID.test(value);
 const fail = code => { throw Error(code); };
 function text(value, max = 20000) { if (typeof value !== 'string' || !value.trim() || value.length > max) fail('STORE_INVALID_CATALOG'); }
 function localized(value) { if (!value || typeof value !== 'object') fail('STORE_INVALID_CATALOG'); text(value.zh); text(value.en); }
+// Connector packages use the extension runtime, but have a separate signed directory.
+function isRuntimePackage(kind) { return kind === 'extension' || kind === 'connector'; }
+function catalogEntries(catalog) { return [...catalog.items, ...(catalog.connectors || [])]; }
 function validateCatalog(value) {
   if (!value || value.schemaVersion !== 1 || !identifier(value.sourceId) || !Array.isArray(value.items) || value.items.length > 200) fail('STORE_INVALID_CATALOG');
   const start = Date.parse(value.generatedAt), end = Date.parse(value.expiresAt);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 31 * 86400000) fail('STORE_INVALID_EXPIRY');
   const ids = new Set(), identities = new Set();
-  for (const item of value.items) {
-    if (!item || !identifier(item.id) || !['skill', 'extension'].includes(item.kind) || ids.has(item.id)) fail('STORE_INVALID_CATALOG');
+  const connectors = value.connectors === undefined ? [] : value.connectors;
+  if (!Array.isArray(connectors) || connectors.length + value.items.length > 200 ||
+      connectors.some(item => item?.kind !== 'connector') || value.items.some(item => item?.kind === 'connector')) fail('STORE_INVALID_CATALOG');
+  for (const item of catalogEntries(value)) {
+    if (!item || !identifier(item.id) || !(item.kind === 'skill' || isRuntimePackage(item.kind)) || ids.has(item.id)) fail('STORE_INVALID_CATALOG');
     ids.add(item.id); text(item.entityName, 120);
-    const identity = item.kind + ':' + item.entityName;
+    const identity = (isRuntimePackage(item.kind) ? 'package' : 'skill') + ':' + item.entityName;
     if (identities.has(identity)) fail('STORE_DUPLICATE_IDENTITY'); identities.add(identity);
     for (const field of ['title', 'summary', 'description', 'trialPrompt', 'runtime', 'setup']) localized(item[field]);
     text(item.publisher, 120); text(item.license, 120);
@@ -44,7 +50,7 @@ function validateCatalog(value) {
         }
       }
     }
-    if (item.upgradeFromDigests !== undefined && (item.kind !== 'extension' || !Array.isArray(item.upgradeFromDigests) ||
+    if (item.upgradeFromDigests !== undefined && (!isRuntimePackage(item.kind) || !Array.isArray(item.upgradeFromDigests) ||
         item.upgradeFromDigests.length > 32 || item.upgradeFromDigests.some(d => typeof d !== 'string' || !HEX.test(d)))) fail('STORE_INVALID_RELEASE');
     const release = item.release;
     if (!release || !/^\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?$/.test(release.version) || !['published', 'yanked', 'revoked'].includes(release.status)) fail('STORE_INVALID_RELEASE');
@@ -120,4 +126,4 @@ function inspectStoreLink(value, sources) {
   } catch { return null; }
 }
 function parseStoreLink(value, sources) { const target = inspectStoreLink(value, sources); return target && !target.code ? target : null; }
-module.exports = {signedPayload, inspectStoreLink, checkCompatibility, validateCatalog, validateSource, verifyEnvelope, hashDirectory, parseStoreLink, MAX_CATALOG, MAX_ARTIFACT};
+module.exports = {catalogEntries, isRuntimePackage, signedPayload, inspectStoreLink, checkCompatibility, validateCatalog, validateSource, verifyEnvelope, hashDirectory, parseStoreLink, MAX_CATALOG, MAX_ARTIFACT};

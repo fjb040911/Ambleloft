@@ -3,7 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {listingCategories} = require('./discovery-categories.cjs');
 const {PackageStore} = require('../extensions/packages.cjs');
-const {validateSource, verifyEnvelope, checkCompatibility, hashDirectory, MAX_CATALOG, MAX_ARTIFACT} = require('./catalog.cjs');
+const {catalogEntries, isRuntimePackage, validateSource, verifyEnvelope, checkCompatibility, hashDirectory, MAX_CATALOG, MAX_ARTIFACT} = require('./catalog.cjs');
 
 // Packaged and source builds share the pinned, public Store. An explicit local
 // configuration still overrides it; invalid overrides fail closed.
@@ -108,7 +108,7 @@ class CatalogStore {
         }
       } catch { /* unreadable packages are never safe to overwrite */ }
       const {installedDigest, installedRevision, artifactSha256, ...display} = row;
-      result.push({...display, locallyModified});
+      result.push({...display, kind: row.connector ? 'connector' : row.kind, locallyModified});
     }
     // A previous version can still have a mapping after an upgrade or rollback.
     return result.filter(row => !row.locallyModified || !result.some(other => !other.locallyModified &&
@@ -120,10 +120,14 @@ class CatalogStore {
       try { if (!this.refreshing) this.refreshing = this.refresh().finally(() => { this.refreshing = null; }); value = await this.refreshing; }
       catch (failure) { error = failure.message; }
     }
-    const items=(value?.catalog.items || []).map(item => ({...item, categories: listingCategories(item)}));
+    const entries=value ? catalogEntries(value.catalog) : [];
+    // Older signed snapshots identified connectors with a category. Preserve offline installs.
+    const items=entries.map(item=>({...item,kind:item.kind==='extension'&&item.categoryIds?.includes('connector')?'connector':item.kind,categories:listingCategories(item)}));
     if(detailId!==undefined&&(typeof detailId!=='string'||detailId.length>120))throw Error('STORE_INVALID_PAGE');
-    const result=detailId!==undefined?{items:items.filter(item=>item.id===detailId)}:page?require('./pagination.cjs').catalogPage(items,page,crypto.createHash('sha256').update(JSON.stringify(items)).digest('hex')):{items};
-    return {source: this.source ? {id: this.source.id, title: this.source.title} : null, ...result, stale: !value || value.stale || !!error, ...(error ? {error} : !this.source ? {error: 'STORE_NOT_CONFIGURED'} : {}), installed: await this.installations(), busy: [...this.busy.keys()]};
+    const result=detailId!==undefined?{items:items.filter(item=>item.id===detailId)}:page?require('./pagination.cjs').catalogPage(items,page,crypto.createHash('sha256').update(JSON.stringify(items)).digest('hex')):{items:items.filter(item=>item.kind!=='connector')};
+    const connectorIds = new Set(items.filter(item => item.kind === 'connector').map(item => item.id));
+    const installed = (await this.installations()).map(row => row.sourceId === this.source?.id && row.kind === 'extension' && (row.connector || connectorIds.has(row.listingId)) ? {...row, kind:'connector'} : row);
+    return {source: this.source ? {id: this.source.id, title: this.source.title} : null, ...result, stale: !value || value.stale || !!error, ...(error ? {error} : !this.source ? {error: 'STORE_NOT_CONFIGURED'} : {}), installed, busy: [...this.busy.keys()]};
   }
   cancel({listingId}) { const operation = this.busy.get(listingId); if (operation && !operation.committing) operation.controller.abort(); return {cancelled: !!operation && !operation.committing}; }
   async shutdown() { this.closed = true; await this.updates?.stop(); for (const operation of this.busy.values()) if (!operation.committing) operation.controller.abort(); await this.queue; }
@@ -146,7 +150,7 @@ class CatalogStore {
     const target = input.updateEntityId ? await this.updates.detail(input.updateEntityId,signal) : null;
     if (target && (target.outcome !== 'update' || target.item.id !== input.listingId || target.item.release.artifactSha256 !== input.targetDigest || !input.upgradeFromDigest)) throw Error('STORE_UPDATE_CHANGED');
     const {catalog} = target || await this.refresh(signal); expiresAt = Date.parse(catalog.expiresAt); check();
-    const item = catalog.items.find(entry => entry.id === input.listingId);
+    const item = catalogEntries(catalog).find(entry => entry.id === input.listingId);
     if (!item || item.release.status !== 'published') throw Error('STORE_RELEASE_UNAVAILABLE');
     const release = item.release; checkCompatibility(release, {version: this.hostVersion});
     const bytes = await download(new URL(release.artifactPath, this.source.baseUrl).href, Math.min(MAX_ARTIFACT, release.artifactSize), {signal, fetcher: this.fetcher}); check();
@@ -160,7 +164,7 @@ class CatalogStore {
     try {
       const file = path.join(stage, 'package.zip'); await fs.writeFile(file, bytes, {flag: 'wx'}); check();
       let entityId, installedRevision, installedDigest;
-      if (item.kind === 'extension') {
+      if (isRuntimePackage(item.kind)) {
         let accepted = false;
         await this.extensions.installPackage(file, 'archive', async revision => {
           check();
