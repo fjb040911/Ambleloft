@@ -4,7 +4,10 @@ import {CodeBlock as TraceCodeBlock,CodeBlockHeader,CodeBlockActions,CodeBlockTi
 import {Button} from './components/ui/button';
 import {t, useLanguage} from './i18n';
 import { Fragment, createContext, useContext, memo, useMemo, useRef, type ReactNode, isValidElement } from 'react';
-import ReactMarkdown, {type Components} from 'react-markdown';
+import ChatFileMenu,{ChatFileScope} from './ChatFileMenu';
+import {chatLinkPath,chatFilePath} from './chat-file-path';
+import {remarkChatFileLinks} from './chat-file-links';
+import ReactMarkdown, {defaultUrlTransform,type Components} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
@@ -36,7 +39,15 @@ const ResourceContext=createContext<MarkdownResources>({});
 // Renderer identities must survive streaming updates. Inline component functions
 // remount tables, images and links on every token (losing scroll and focus).
 const MarkdownLink:NonNullable<Components['a']>=({children,href})=>{
- const {onFileLink}=useContext(ResourceContext);
+ const {onFileLink}=useContext(ResourceContext),chat=useContext(ChatFileScope);
+ const scope=onFileLink&&chat;
+ const path=scope&&href&&chatLinkPath(href);
+ if(scope&&path){
+  const location=chatFilePath(scope.root,path,window.desktop?.platform||'',scope.remote);
+  const preview=location.relative?()=>onFileLink(encodeURI(scope.projectId?location.relative!:path).replaceAll('#','%23')):undefined;
+  const trigger=<a href={href} title={path} onClick={event=>{event.preventDefault();if(preview)preview();else scope.report(t('文件不在项目目录内'));}}>{children}</a>;
+  return <ChatFileMenu path={path} preview={scope.projectId?preview:undefined}>{trigger}</ChatFileMenu>;
+ }
  return /^https?:\/\//i.test(href||'')?<a href={href} title={href} target="_blank" rel="noopener noreferrer" onClick={event=>{if(window.desktop){event.preventDefault();void window.desktop.openLink(href!).catch(()=>{});}}}>{children}</a>:onFileLink&&href?<a href={href} title={href} onClick={event=>{event.preventDefault();onFileLink(href);}}>{children}</a>:<span title={href}>{children}</span>;
 };
 const MarkdownImage:NonNullable<Components['img']>=({alt,src})=>{
@@ -71,7 +82,9 @@ const TracePre:NonNullable<Components['pre']>=({children})=><TraceCodeBlock size
 const components:Components={pre:CodeBlock,code:MarkdownCode,a:MarkdownLink,img:MarkdownImage,table:MarkdownTable,thead:({children})=><TableHeader>{children}</TableHeader>,tbody:({children})=><TableBody>{children}</TableBody>,tr:({children})=><TableRow>{children}</TableRow>,th:({children,style})=><TableHead style={style}>{children}</TableHead>,td:({children,style})=><TableCell style={style}>{children}</TableCell>};
 const traceComponents:Components={...components,pre:TracePre};
 const MarkdownBlock=memo(function MarkdownBlock({text,trace}:{text:string;trace:boolean}){
- return <ReactMarkdown remarkPlugins={[remarkGfm,remarkMath]} rehypePlugins={[[rehypeKatex,{strict:false,trust:false}],[rehypeHighlight,{detect:false}]]} components={trace?traceComponents:components}>{text}</ReactMarkdown>;
+ const chat=useContext(ChatFileScope),{onFileLink}=useContext(ResourceContext);
+ const scope=onFileLink&&chat;
+ return <ReactMarkdown urlTransform={scope?(url,key)=>key==='href'&&(/^[a-z]:(?:[\\/]|%5c)/i.test(url)||/^file:\/\/\//i.test(url))?url:defaultUrlTransform(url):undefined} remarkPlugins={scope?[remarkGfm,remarkMath,remarkChatFileLinks]:[remarkGfm,remarkMath]} rehypePlugins={[[rehypeKatex,{strict:false,trust:false}],[rehypeHighlight,{detect:false}]]} components={trace?traceComponents:components}>{text}</ReactMarkdown>;
 });
 export default memo(function Markdown({ text, resourceUrl, onFileLink, context }: MarkdownResources & { context?:'trace'; text: string }) {
   useLanguage();

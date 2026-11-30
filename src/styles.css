@@ -314,7 +314,9 @@ main.chat-main { --dock-surface: var(--chat-canvas); background: var(--chat-canv
 .turn-navigation:is(:hover,:focus-within) .turn-page-button { opacity:.85; }
 .turn-page-button[aria-disabled=true] { opacity:.35; cursor:progress; }
 @media (prefers-reduced-motion:reduce) { .turn-tick { transition:none; } }
-.conversation-turn { scroll-margin-top: 14px; margin-bottom: 24px; }
+.conversation-turn { --turn-gap: 24px; scroll-margin-top: 14px; margin-bottom: var(--turn-gap); }
+/* A pending turn nests inside the previous scroll item until it receives an ID. */
+.conversation-pending-turn { padding-top: var(--turn-gap, 24px); }
 
 @media(max-width:900px) { .conversation-body .conversation-content { padding-left: 8px; } }
 /* Project and conversation navigation */

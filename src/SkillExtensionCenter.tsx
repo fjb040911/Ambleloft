@@ -1,3 +1,4 @@
+import {storeErrorText as errorText} from './store-error-text';
 import runtimeTranslations from '../core/catalog-store/curated-runtime.zh-CN.json';
 import {storeTrialPrompt} from './store-trial-prompt';
 import ContentSourceInfo from './ContentSourceInfo';
@@ -28,7 +29,7 @@ import LocalInstallMenu from './LocalInstallMenu';
 import SkillManager from './SkillManager';
 import ExtensionsPage from './ExtensionsPage';
 import {t,useLanguage,formatDate} from './i18n';
-import type {AgentRun,Project,StoreCategory,StoreListing} from './types';
+import type {AgentRun,Project,StoreCategory,StoreListing,ConnectorLaunch} from './types';
 import {ToggleGroup,ToggleGroupItem} from './components/ui/toggle-group';
 import {useStoreCatalog} from './useStoreCatalog';
 import LoadMore from './LoadMore';
@@ -44,13 +45,7 @@ function runtimeDescription(item:StoreListing,language:string){
 
 export type CenterRequest={serial:number;updateEntityId?:string;tab?:'discover'|'installed'|'creations';kind?:'skill'|'extension';entityId?:string;listingId?:string;sourceId?:string;manage?:boolean;openError?:'STORE_UNTRUSTED_SOURCE'};
 type UseRequest={title:string;prompt:string;skillId?:string;localOnly?:boolean};
-const errorText=(error:unknown)=>{
- const message=error instanceof Error?error.message:String(error);const code=message.match(/STORE_[A-Z_]+/)?.[0];
- const labels:Record<string,string>={STORE_EXTENSION_NOT_INSTALLED:'此扩展已卸载。',STORE_CHECK_UPDATE_FIRST:'本地版本已变化，请重新检查扩展更新。',STORE_INVALID_UPDATE_RECORD:'更新信息校验失败，请重新检查扩展更新。',STORE_UPDATE_CHANGED:'可用版本已变化，请重新检查扩展更新。',STORE_NOT_CONFIGURED:'尚未连接精选目录。已安装内容仍可管理和使用。',STORE_UNTRUSTED_SOURCE:'此链接来自尚未信任的目录，无法打开或安装。请向团队确认来源，并按测试文档配置可信目录。',STORE_DOWNLOAD_FAILED:'下载失败，请检查网络后重试。',STORE_CATALOG_EXPIRED:'目录已过期，请刷新后重试。',STORE_IDENTITY_CONFLICT:'已有同名内容。请先管理本机安装，避免覆盖已有工作。',STORE_INSTALL_BUSY:'此内容正在安装，请等待完成。',STORE_INSTALL_CANCELLED:'安装已取消，原有内容未改变。',STORE_DOWNLOAD_CANCELLED:'安装已取消，原有内容未改变。',STORE_RELEASE_UNAVAILABLE:'此发行版本已停止提供，请刷新目录。',STORE_HOST_VERSION_UNSUPPORTED:'当前应用版本不满足此内容的要求，请先更新应用。',STORE_PLATFORM_UNSUPPORTED:'此内容暂不支持当前系统或处理器。'};
- if(code)return t(labels[code]||'目录或安装包校验未通过，请刷新后重试。');
- if(/fetch failed|failed to fetch|networkerror|network request failed|ECONN|ENOTFOUND|ETIMEDOUT|ERR_CONNECTION|Download failed/i.test(message))return t('连接失败，请检查网络或测试服务连接后重试。');
- return message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/,'');
-};
+
 
 function StoreProcessPreview({steps}:{steps:NonNullable<StoreListing['previewSteps']>}){
  const language=useLanguage();const [step,setStep]=useState('0');const text=(value:{zh:string;en:string})=>language==='en'?value.en:value.zh;
@@ -65,7 +60,7 @@ function StoreProcessPreview({steps}:{steps:NonNullable<StoreListing['previewSte
  </section>;
 }
 
-export default function SkillExtensionCenter({projects,runs,request,onUse,onOpenTask,onAddProject,draftContext,onReturnToMessages}:{draftContext?:{projectId:string;prompt:string};projects:Project[];runs:AgentRun[];request?:CenterRequest;onUse(projectId:string,prompt:string,skillId?:string):void;onOpenTask(id:string):void;onAddProject():void;onReturnToMessages?():void}){
+export default function SkillExtensionCenter({projects,runs,request,onUse,onOpenTask,onAddProject,draftContext,onReturnToMessages,onConnector}:{onConnector(value:ConnectorLaunch):void;draftContext?:{projectId:string;prompt:string};projects:Project[];runs:AgentRun[];request?:CenterRequest;onUse(projectId:string,prompt:string,skillId?:string):void;onOpenTask(id:string):void;onAddProject():void;onReturnToMessages?():void}){
  const lang=useLanguage();const local=(value:{zh:string;en:string}|undefined)=>value?(lang==='en'?value.en:value.zh):'';
  const {skills,systemSkills,error:skillError}=useSkills();const {snapshot:extensions,error:extensionError}=useExtensions();
  const api=window.desktop?.store;
@@ -123,7 +118,7 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
  const creator=skills.find(skill=>skill.id===CREATOR_ID);
  const create=()=>{if(!creator?.enabled){openManaged('skill',CREATOR_ID);return;}prepareUse({title:t('用技能大师创建'),skillId:CREATOR_ID,localOnly:true,prompt:t('请用技能大师引导我创建并安装一个技能或扩展。先了解我想解决的问题，再逐步给出建议、生成和验证；需要接入工具、系统或设备时，请推荐合适的扩展方式。')});};
  const mapping=(item:StoreListing)=>catalog.installed.find(installed=>installed.listingId===item.id&&installed.sourceId===catalog.source?.id);
- const installed=(item:StoreListing)=>{const entry=mapping(item);return entry&&(entry.kind==='skill'?skills.some(skill=>skill.id===entry.entityId):extensions.installed.some(extension=>extension.manifest.id===entry.entityId))?entry:undefined;};
+ const installed=(item:StoreListing)=>{const entry=mapping(item);return entry&&entry.kind!=='connector'&&(entry.kind==='skill'?skills.some(skill=>skill.id===entry.entityId):extensions.installed.some(extension=>extension.manifest.id===entry.entityId))?entry:undefined;};
  const openManaged=(type:'skill'|'extension',id?:string)=>{managementTrigger.current=type+':'+id;setSelected(null);setManagement({kind:type,id});setTab('installed');};
  const upgradeDigest=(item:StoreListing)=>{
   const active=item.kind==='extension'&&extensions.installed.find(extension=>extension.manifest.id===item.entityName)?.active;
@@ -142,9 +137,10 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
  const installedSkills=skills.filter(skill=>!skill.builtIn);
  const visibleSkills=installedSkills.filter(skill=>matches(skill.displayName||skill.name,skill.displayDescription||skill.description,'skill'));
  const visibleBuiltins=[...skills.filter(skill=>skill.builtIn),...systemSkills].filter(skill=>matches(skill.displayName||skill.name,skill.displayDescription||skill.description,'skill'));
- const visibleExtensions=extensions.installed.filter(item=>matches(item.manifest.name,item.manifest.description||'','extension'));
+ const libraryExtensions=extensions.installed.filter(item=>!catalog.installed.some(row=>row.kind==='connector'&&row.entityId===item.manifest.id));
+ const visibleExtensions=libraryExtensions.filter(item=>matches(item.manifest.name,item.manifest.description||'','extension'));
  const matchedInstalledCount=visibleSkills.length+visibleExtensions.length;
- const installedTabCount=tab==='installed'?matchedInstalledCount:installedSkills.length+extensions.installed.length;
+ const installedTabCount=tab==='installed'?matchedInstalledCount:installedSkills.length+libraryExtensions.length;
  const [fetchedDetail,setFetchedDetail]=useState<StoreListing|null>(null),[detailLoading,setDetailLoading]=useState(false),[detailError,setDetailError]=useState(''),[detailRetry,setDetailRetry]=useState(0);
  useEffect(()=>{
   setFetchedDetail(null);setUpdateInfo(null);setDetailError('');
@@ -153,17 +149,24 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
   const load=async()=>{
    if(updateId){
     const result=await api.updateDetail({entityId:updateId});
-    if(live && result.item.id===selected){setFetchedDetail(result.item);setUpdateInfo(result);}
+    if(live && result.item.id===selected){
+     if(result.item.kind==='connector'&&selectedSource){setSelected(null);onConnector({item:result.item,sourceId:selectedSource,updateEntityId:updateId});return;}
+     setFetchedDetail(result.item);setUpdateInfo(result);}
    }else{
     const result=await api.catalog({detailId:selected});
-    if(live)setFetchedDetail(result.source?.id===selectedSource||!selectedSource?result.items.find(item=>item.id===selected)||null:null);
+    if(live){
+     const found=result.source?.id===selectedSource||!selectedSource?result.items.find(item=>item.id===selected):undefined;
+     if(found?.kind==='connector'&&result.source){setSelected(null);onConnector({item:found,sourceId:result.source.id});}
+     else setFetchedDetail(found||null);
+    }
    }
   };
   void load().catch(e=>{if(live)setDetailError(errorText(e));}).finally(()=>{if(live)setDetailLoading(false);});
   return()=>{live=false;};
  },[api,selected,selectedSource,detailRetry,updateId]);
  const detail=(fetchedDetail?.id===selected?fetchedDetail:null)||(!updateId?catalog.items.find(item=>item.id===selected&&(!selectedSource||selectedSource===catalog.source?.id)):null);
- const detailInstalled=detail&&installed(detail);
+ const mapped=detail&&installed(detail);
+ const detailInstalled=mapped&&mapped.kind!=='connector'?mapped:undefined;
  const detailUsable=detailInstalled&&(detailInstalled.kind==='skill'?skills.some(skill=>skill.id===detailInstalled.entityId&&skill.enabled):extensions.installed.some(item=>item.manifest.id===detailInstalled.entityId&&item.enabled&&item.trusted!==false));
  const promptFor=(kind:'skill'|'extension',id:string,name:string,listing?:StoreListing,sourceId?:string)=>{
   const text=listing?storeTrialPrompt(listing,sourceId,lang):t('请使用')+' '+name+' '+t('帮助我完成任务。先确认目标，再开始。');
@@ -269,13 +272,13 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
    description={detail?local(detail.summary):detailLoading?t('正在加载…'):detailError||t('当前可信目录中没有此条目。请刷新目录，或确认链接来源。')}
    onClose={()=>{setSelected(null);setUpdateId(undefined);if(updateId&&fromMessage.current)onReturnToMessages?.();fromMessage.current=false;}} returnFocus={useRequest||management?false:detailTrigger.current}
    actions={detail?<>{isInstalling(detail)&&<Button variant="outline" onClick={()=>void cancel(detail.id)}>{t('取消')}</Button>}
-    {detailInstalled&&!upgradeDigest(detail)?<><Button variant="outline" onClick={()=>openManaged(detailInstalled.kind,detailInstalled.entityId)}>{t('管理已安装内容')}</Button><Button disabled={!detailUsable} onClick={()=>prepareUse({title:local(detail.title),prompt:promptFor(detailInstalled.kind,detailInstalled.entityId,local(detail.title),detail,detailInstalled.sourceId),skillId:detailInstalled.kind==='skill'?detailInstalled.entityId:undefined})}>{t('准备试用')}<ArrowRight data-icon="inline-end"/></Button></>:addButton(detail)}</>
+    {detailInstalled&&!upgradeDigest(detail)?<><Button variant="outline" onClick={()=>openManaged(detailInstalled.kind==='skill'?'skill':'extension',detailInstalled.entityId)}>{t('管理已安装内容')}</Button><Button disabled={!detailUsable} onClick={()=>prepareUse({title:local(detail.title),prompt:promptFor(detailInstalled.kind==='skill'?'skill':'extension',detailInstalled.entityId,local(detail.title),detail,detailInstalled.sourceId),skillId:detailInstalled.kind==='skill'?detailInstalled.entityId:undefined})}>{t('准备试用')}<ArrowRight data-icon="inline-end"/></Button></>:addButton(detail)}</>
     :<Button variant="outline" disabled={!api||loading||detailLoading} onClick={()=>updateId?void api!.checkUpdates({entityId:updateId}).then(()=>setDetailRetry(value=>value+1)).catch(e=>setDetailError(errorText(e))):void reload(true).then(()=>setDetailRetry(value=>value+1))}>{t(updateId?'检查扩展更新':'刷新目录')}</Button>}>
    {detail&&<>
     {updateInfo&&<p><strong>{updateInfo.currentVersion} → {detail.release.version}</strong> · {local(detail.release.changelog)}</p>}
     {error&&<Alert variant="destructive"><AlertDescription>{errorText(error)}</AlertDescription></Alert>}
     <dl className="wf-role-definition">
-     <div><dt>{t('内容来源')}</dt><dd><ContentSourceInfo packageDigest={detail.release.packageDigest} kind={detail.kind} contentSource={detail.contentSource} repository={detail.repository} publisher={detail.publisher}/></dd></div>
+     <div><dt>{t('内容来源')}</dt><dd><ContentSourceInfo packageDigest={detail.release.packageDigest} kind={detail.kind==='skill'?'skill':'extension'} contentSource={detail.contentSource} repository={detail.repository} publisher={detail.publisher}/></dd></div>
      <div><dt>{t('从这句话开始')}</dt><dd>{storeTrialPrompt(detail,selectedSource||catalog.source?.id,lang)}</dd></div>
     </dl>
     <details className="store-release-details"><summary>{t('使用说明')}</summary>

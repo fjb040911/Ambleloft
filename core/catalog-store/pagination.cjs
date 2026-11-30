@@ -2,9 +2,9 @@ const {createHash}=require('node:crypto');
 const normalize=value=>value.normalize('NFKC').trim().toLocaleLowerCase();
 function catalogPage(items,page,revision){
  const {query='',kind='all',category='',tag='',limit=24,cursor}=page||{};
- if(typeof query!=='string'||query.length>200||!['all','skill','extension'].includes(kind)||typeof tag!=='string'||tag.length>80||typeof category!=='string'||category.length>120||!Number.isInteger(limit)||limit<1||limit>48)throw Error('STORE_INVALID_PAGE');
+ if(typeof query!=='string'||query.length>200||!['all','skill','extension','connector'].includes(kind)||typeof tag!=='string'||tag.length>80||typeof category!=='string'||category.length>120||!Number.isInteger(limit)||limit<1||limit>48)throw Error('STORE_INVALID_PAGE');
  const terms=normalize(query).split(/\s+/).filter(Boolean);
- const scoped=items.filter(item=>kind==='all'||kind===item.kind);
+ const scoped=items.filter(item=>kind==='all'?item.kind!=='connector':kind===item.kind);
  const available=new Map();
  for (const item of scoped) for (const entry of item.categories) available.set(entry.id,entry);
  const matches=scoped.filter(item=>{

@@ -2,6 +2,7 @@
 const roleCategories = require('./role-categories.json');
 const categories = new Map([
   ['business', {zh: '业务办理', en: 'Business workflows'}],
+  ['connector', {zh: '连接器', en: 'Connectors'}],
   ['equipment', {zh: '设备与工具', en: 'Devices & tools'}],
   ...roleCategories.map(({id, title}) => [id, {zh: title['zh-CN'], en: title.en}]),
   ['workflow', {zh: '工作协作', en: 'Collaboration'}],

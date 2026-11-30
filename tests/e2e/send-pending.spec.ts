@@ -6,7 +6,7 @@ async function setup(page:Page,existing=false,longHistory=false,interrupted=fals
   if(longHistory)run.messages=Array.from({length:12},(_,i)=>[{id:'u'+i,role:'user',text:'历史问题 '+i},{id:'a'+i,role:'assistant',phase:'final_answer',text:('历史回答 '+i+'\n\n').repeat(12)}]).flat();
   let listener:any;w.__calls=0;
   w.desktop={getProvider:async()=>provider,listProviders:async()=>({defaultId:'p',providers:[provider]}),getDevice:async()=>({name:'Test',memoryGB:32}),readWorkspace:async()=>({layoutMode:'classic',projects:[],tasks:[],theme:'light'}),saveWorkspace:async()=>{},listRuns:async()=>existing?[run]:[],onRun:(fn:any)=>{listener=fn;return()=>{};},onCommand:()=>()=>{},skills:{list:async()=>[]},extensions:{list:async()=>({capabilities:{},installed:[]})},
-   startRun:(input:any)=>{w.__calls++;w.__input=input;return new Promise((resolve,reject)=>{w.__reject=()=>reject(Error('测试发送失败'));w.__accept=()=>{const next={...run,status:'running',error:'',messages:[...(existing?run.messages:[]),{id:'new',role:'user',text:input.prompt}]};listener(next);resolve(next);};});},stopRun:async()=>{}
+   startRun:(input:any)=>{w.__calls++;w.__input=input;return new Promise((resolve,reject)=>{w.__reject=()=>reject(Error('测试发送失败'));w.__accept=(detailDelay=0)=>{const next={...run,status:'running',error:'',messages:[...(existing?run.messages:[]),{id:'new',role:'user',text:input.prompt}]};if(detailDelay)setTimeout(()=>listener(next),detailDelay);else listener(next);resolve(next);};});},stopRun:async()=>{}
   };
  },{existing,longHistory,interrupted});await page.goto('/');if(existing){await page.getByRole('navigation',{name:'分组导航'}).getByRole('button',{name:'任务',exact:true}).click();await page.locator('.tree-task > button:first-child').filter({hasText:'已有任务'}).click();}
 }
@@ -50,4 +50,71 @@ test('sending from older history and restoring a failed draft does not jump back
  await expect(page.getByLabel('正在发送的消息')).toBeInViewport();
  await page.evaluate(()=>(window as any).__reject());await expect(input).toHaveValue('从历史继续');
  await expect.poll(()=>viewport.evaluate(el=>el.scrollTop)).toBeGreaterThan(1000);
+});
+
+for(const reduced of [false,true])test(`send scrolls continuously through acknowledgement (reduced motion=${reduced})`,async({page})=>{
+ await page.emulateMedia({reducedMotion:reduced?'reduce':'no-preference'});
+ await setup(page,true,true);
+ const viewport=page.locator('.conversation-scroll:visible'),input=page.getByRole('textbox',{name:'继续对话'});
+ await expect.poll(()=>viewport.evaluate(el=>el.scrollTop)).toBeGreaterThan(1000);
+ await viewport.hover();await page.mouse.wheel(0,-800);
+ await expect.poll(()=>viewport.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)).toBeGreaterThan(650);
+ await input.fill('检查发送动效');
+ const initial=await viewport.evaluate(el=>{
+  const state=window as typeof window & {sendPositions:number[]};state.sendPositions=[];
+  const frame=()=>{state.sendPositions.push(el.scrollTop);if(state.sendPositions.length<100)requestAnimationFrame(frame);};
+  requestAnimationFrame(frame);return el.scrollTop;
+ });
+ await input.press('Enter');
+ await page.waitForFunction(()=>!!(window as any).__accept);
+ await page.evaluate(()=>(window as any).__accept());
+ await expect.poll(()=>viewport.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)).toBeLessThan(3);
+ const end=await viewport.evaluate(el=>el.scrollTop);
+ const positions:number[]=await page.evaluate(()=>(window as any).sendPositions);
+ const intermediate=new Set(positions.filter(y=>y>initial+3&&y<end-180));
+ if(reduced)expect(intermediate.size).toBe(0);else expect(intermediate.size).toBeGreaterThan(2);
+});
+
+test('manual scrolling during send takes precedence over the acknowledgement',async({page})=>{
+ await setup(page,true,true);
+ const viewport=page.locator('.conversation-scroll:visible'),input=page.getByRole('textbox',{name:'继续对话'});
+ await expect.poll(()=>viewport.evaluate(el=>el.scrollTop)).toBeGreaterThan(1000);
+ await viewport.hover();await page.mouse.wheel(0,-1100);
+ await expect.poll(()=>viewport.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)).toBeGreaterThan(800);
+ await input.fill('查看上一轮');await input.press('Enter');
+ await viewport.hover();await page.mouse.wheel(0,-350);
+ await expect.poll(()=>viewport.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)).toBeGreaterThan(200);
+ await page.evaluate(()=>(window as any).__accept());
+ await expect(page.getByLabel('正在发送的消息')).toHaveCount(0);
+ await expect.poll(()=>viewport.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)).toBeGreaterThan(200);
+});
+
+for(const mode of ['new','short','bottom'] as const)test(`Enter moves the bubble continuously through a receipt in a ${mode} chat`,async({page})=>{
+ await setup(page,mode!=='new',mode==='bottom');
+ const input=page.getByRole('textbox',{name:mode==='new'?'任务内容':'继续对话',exact:true});
+ const text='验证气泡连续上移';
+ await input.fill(text);
+ if(mode==='bottom')await expect.poll(()=>page.locator('.conversation-scroll:visible').evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThan(3);
+ await page.evaluate(text=>{
+  const frames:(number|null)[]=[];
+  (window as any).bubbleFrames=frames;
+  function sample(){
+   const bubble=Array.from(document.querySelectorAll('[data-slot=bubble-content]')).find(el=>el.textContent===text&&el.getClientRects().length);
+   frames.push(bubble?Math.round(bubble.getBoundingClientRect().top):null);
+   if(frames.length<120)requestAnimationFrame(sample);
+  }
+  requestAnimationFrame(sample);
+ },text);
+ await input.press('Enter');
+ await page.waitForFunction(()=>(window as any).bubbleFrames.filter((y:unknown)=>y!==null).length>=2);
+ await page.evaluate(()=>(window as any).__accept(80));
+ await expect(page.locator('[data-turn-id="new"]')).toBeVisible();
+ await page.waitForFunction(()=>document.getAnimations().every(animation=>!(animation.effect as KeyframeEffect)?.target?.matches('[data-slot=message-content]')));
+ const samples:(number|null)[]=await page.evaluate(()=>(window as any).bubbleFrames);
+ const visible=samples.slice(samples.findIndex(y=>y!==null));
+ expect(visible).not.toContain(null);
+ const positions=visible as number[];
+ expect(new Set(positions).size).toBeGreaterThan(2);
+ expect(positions[0]-positions.at(-1)!).toBeGreaterThan(15);
+ expect(positions.every((y,i)=>i===0||y<=positions[i-1]+2)).toBe(true);
 });

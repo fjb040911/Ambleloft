@@ -21,6 +21,7 @@ import { searchableRunText } from './searchable-run-text';
 import {Tooltip,TooltipTrigger,TooltipContent} from './components/ui/tooltip';
 import ExtensionCategoryIcon from './ExtensionCategoryIcon';
 import ExtensionIcon from './ExtensionIcon';
+import {rememberSendOrigin,connectSentMessage} from './send-scroll';
 import ChatComposer from './ChatComposer';
 import {SidebarProvider,SidebarTrigger,useSidebar,Sidebar,SidebarHeader,SidebarFooter,SidebarMenu,SidebarMenuItem,SidebarMenuButton} from './components/ui/sidebar';
 import ManagementDialog from './ManagementDialog';
@@ -49,6 +50,7 @@ const SkillExtensionCenter=lazy(()=>import('./SkillExtensionCenter'));
 const Workforce=lazy(()=>import('./Workforce'));
 const SettingsWorkspace=lazy(()=>import('./SettingsWorkspace'));
 const Conversation=lazy(()=>import('./Conversation'));
+import {ChatTerminalRun} from './ChatFileMenu';
 import TerminalDock from './TerminalDock';
 import { ArrowRight, Check, ChevronDown, ChevronRight, Info, Cloud, Cpu, FileText, Folder, FolderPlus, HardDrive, Laptop, LayoutGrid, Monitor, Moon, PanelRight, PanelLeft, Plus, Puzzle, Settings, ShieldCheck, Sun, Trash2, X } from 'lucide-react';
 import Modal from './Modal';
@@ -61,7 +63,7 @@ import ComposerErrorNotice from './ComposerErrorNotice';
 import {composerError} from './model-service-feedback';
 import ComposerControls, {type ComposerOptions} from './ComposerControls';
 import {isRunning,runStatus} from './run-status';
-import type { AgentRun, ProviderConfig, ProviderCatalog, Device, Page, Project, Task, Theme, Workspace } from './types';
+import type { ConnectorLaunch, AgentRun, ProviderConfig, ProviderCatalog, Device, Page, Project, Task, Theme, Workspace } from './types';
 
 const pages = [{ id: 'plugins', label: '技能与扩展', icon: Puzzle }] as const;
 
@@ -94,6 +96,7 @@ function WorkspaceApp() {
   const extensionView=extensionViews.find(view=>view.id===extensionViewId);
   useEffect(()=>{const open=(event:Event)=>{setExtensionViewId((event as CustomEvent<string>).detail);setSettingsOpen(false);messageTrigger.current=null;setMessagesOpen(false);setActiveGroup('extensions');setPage('extension-view');};window.addEventListener('extensions:open',open);return()=>window.removeEventListener('extensions:open',open);},[]);
   const [settingsOpen,setSettingsOpen]=useState(false);
+  const [connectorLaunch,setConnectorLaunch]=useState<ConnectorLaunch>();
   const [settingsSection,setSettingsSection]=useState('general');
   const [centerVisited,setCenterVisited]=useState(resumeView.page==='plugins');
   const [workforceVisited,setWorkforceVisited]=useState(resumeView.page==='workforce');
@@ -134,7 +137,7 @@ function WorkspaceApp() {
   const launchLock=useRef(false);
   const launchViewport=useRef<HTMLDivElement>(null);
   const [launchError,setLaunchError]=useState('');
-  const [pendingLaunch,setPendingLaunch]=useState<string|null>(null);
+  const [pendingLaunch,setPendingLaunch]=useState<{text:string;id:string}|null>(null);
   const currentRun = runs.find(run => run.id === runId && (!run.archivedAt||!!run.collaboration&&workforceConversation===run.id));
   const activeRun = runs.find(isRunning);
   useEffect(()=>{
@@ -378,6 +381,12 @@ function WorkspaceApp() {
       let draft=continuingDraft;
       if(!previousId&&draft){const state=await window.desktop.readWorkspace();draft=draftForSend(draft,state.tasks);setContinuingDraft(draft);if((state.revision??0)>=(workspaceRef.current.revision??0)){workspaceRef.current=state;setWorkspace(state);}}
       const run = await window.desktop.startRun({ ...(!previousId?{providerId:choice?.providerId||expertChoice?.providerId||provider?.id,model:choice?.model||expertChoice?.model||provider?.model,...composerOptions}:{}), ...options, prompt: text, projectId: projectId || null, runId: previousId,...(!previousId&&draft?{draftId:draft.id,draftRevision:draft.revision}:{} ) });
+      // Older projections omit composerRequest. Bind their returned turn to the
+      // local animation before the acknowledged transcript replaces the preview.
+      if(options?.clientMutationId){
+        const outgoingMessage=run.messages.filter(message=>message.role==='user').at(-1);
+        if(outgoingMessage&&!outgoingMessage.composerRequest)connectSentMessage(options.clientMutationId,outgoingMessage.id);
+      }
       if(previousId){
         setRuns(current=>current.some(item=>item.id===run.id)?current:[run,...current]);
         return;
@@ -412,7 +421,7 @@ function WorkspaceApp() {
     }
     if (!ready || saving || submitting || composerReceipt.pending || (!prompt.trim()&&!composerOptions.selectedSkillIds?.length&&!composerOptions.attachments?.length)) return;
     if (provider?.configured && window.desktop) {
-      if(launchLock.current||pendingLaunch!==null)return;setLaunchError('');const text=prompt.trim()?prompt:(!composerOptions.selectedSkillIds?.length&&composerOptions.attachments?.length?t('请查看所附文件。'):prompt);let requestId:string;try{requestId=composerReceipt.begin(text,composerOptions,'start');}catch{setLaunchError(t('草稿暂时无法保存，刷新前请先复制输入内容。'));return;}launchLock.current=true;setPendingLaunch(text);setPrompt('');
+      if(launchLock.current||pendingLaunch!==null)return;setLaunchError('');const text=prompt.trim()?prompt:(!composerOptions.selectedSkillIds?.length&&composerOptions.attachments?.length?t('请查看所附文件。'):prompt);let requestId:string;try{requestId=composerReceipt.begin(text,composerOptions,'start');}catch{setLaunchError(t('草稿暂时无法保存，刷新前请先复制输入内容。'));return;}launchLock.current=true;rememberSendOrigin(requestId,promptRef.current);setPendingLaunch({text,id:requestId});setPrompt('');
       try { await startAgent(text,undefined,{...composerOptions,clientMutationId:requestId}); }
       catch (error) { const message=composerError(error);setLaunchError(/CONFLICT:.*(草稿|Draft)/.test(message)?t('发送前草稿发生了变化。你的输入仍保留，请重新打开聊天后再试。'):message);await composerReceipt.uncertain();setPendingLaunch(null); }
       finally {launchLock.current=false;}return;
@@ -475,7 +484,7 @@ function WorkspaceApp() {
       {(!activityLayout||windowsDesktop)&&windowToolbar}
       {statusProject?.type==='ssh'&&<SshProjectStatus collapsible={page==='home'} key={statusProject.id} project={statusProject} connection={sshState.connections.find(c=>c.id===statusProject.connectionId)} loading={sshState.loading} error={sshState.error} edit={()=>setProjectEditor({...statusProject})} openTerminal={()=>window.dispatchEvent(new Event('terminal:open'))}/>}
       {error && <ComposerErrorNotice message={error} dismiss={()=>setError('')}/>}
-      <main id="main-content" className={(page === 'home' && (currentRun||pendingLaunch!==null)||page==='workforce'&&!!workforceConversation) ? 'chat-main' : undefined}>
+      <ChatTerminalRun.Provider value={terminalRunId}><main id="main-content" className={(page === 'home' && (currentRun||pendingLaunch!==null)||page==='workforce'&&!!workforceConversation) ? 'chat-main' : undefined}>
         {((page==='home'&&currentRun?.employee)||(page==='workforce'&&workforceConversation))&&<div className="wf-conversation-context">{page==='workforce'&&<Button variant="ghost" size="sm" onClick={()=>setWorkforceConversation(null)}><ArrowLeft data-icon="inline-start"/>{t('返回协作工作')}</Button>}{currentRun?.collaboration&&<span>{t('协作工作')} / {currentRun.collaboration.spaceName} / {t(currentRun.collaboration.mode==='work'?'协作任务':'空间讨论')}</span>}{currentRun?.employee&&<span><BriefcaseBusiness size={15}/>{currentRun.employee.name}</span>}{currentRun?.collaboration?.mode==='work'&&<span>{workspace.projects.find(p=>p.id===currentRun.projectId)?.name||t('项目不可用')}</span>}{page==='home'&&currentRun?.collaboration&&<Button variant="ghost" size="sm" onClick={()=>void openExecution(currentRun.id)}>{t('返回协作工作平台')}</Button>}</div>}
         <Suspense fallback={<p role="status">{t('正在加载任务…')}</p>}>
         {runs.filter(run=>residentRunIds.has(run.id)&&!run.summaryOnly&&(!run.archivedAt||!!run.collaboration&&workforceConversation===run.id)).map(viewRun=><div key={viewRun.id} style={{display:(page==='home'&&runId===viewRun.id||page==='workforce'&&workforceConversation===viewRun.id)?'contents':'none'}}><Conversation openReference={fileProject?(path=>{let decoded=path.split('#')[0];try{decoded=decodeURIComponent(decoded);}catch{}setFileRequest(previous=>({scope:fileScope,path:decoded,id:(previous?.id||0)+1}));setChangeView(null);setFilesOpen(true);}):undefined} openChanges={changes=>{setFilesOpen(false);setChangeView({scope:fileScope,changes});}} floatingHost={page==='home'&&runId===viewRun.id&&filesOpen&&expandedFileScope===fileScope&&!settingsOpen?fileChatHost:null} visible={(page==='home'&&runId===viewRun.id||page==='workforce'&&workforceConversation===viewRun.id)&&!settingsOpen} openFile={fileProject?openDeliveredFile:undefined} key={viewRun.id} run={viewRun} catalog={catalog} openSettings={section=>{setSettingsSection(section);navigate('settings');}} send={(text,options) => startAgent(text, viewRun.id,options)} stop={() => void stopAgent(viewRun.id)} approve={(id, decision) => approveAgent(viewRun.id, id, decision)} submitting={submitting} /></div>)}
@@ -484,7 +493,7 @@ function WorkspaceApp() {
           {pendingLaunch!==null?<MessageScrollerProvider defaultScrollPosition="start">
             <ConversationViewport busy ref={launchViewport}>
               <MessageScrollerItem messageId="first-outgoing" data-turn-id="first-outgoing" className="[content-visibility:visible]">
-                <PendingMessage attachments={composerOptions.attachments} text={pendingLaunch}/>
+                <PendingMessage attachments={composerOptions.attachments} text={pendingLaunch.text} motionId={pendingLaunch.id}/>
               </MessageScrollerItem>
             </ConversationViewport>
           </MessageScrollerProvider>:<header className="home-start-heading"><img className="home-start-mark" src="./brand/icon-128.png" alt="" aria-hidden="true"/><h1>{t(continuingDraft?"继续你的任务":"今天，想完成什么？")}</h1></header>}
@@ -505,7 +514,7 @@ function WorkspaceApp() {
         </div>}
 
         </Suspense>
-        {centerVisited&&<div style={{display:page==='plugins'?'contents':'none'}}><Suspense fallback={<p role="status">{t('正在加载…')}</p>}><SkillExtensionCenter onReturnToMessages={()=>setMessagesOpen(true)} draftContext={!runId?{projectId,prompt}:undefined} projects={workspace.projects} runs={runs} request={centerRequest} onUse={(id,text,skillId)=>{if(!runId&&projectId===id){navigate('home');setComposerOptions(current=>({...current,selectedSkillIds:[...new Set([...(current.selectedSkillIds||[]),...(skillId?[skillId]:[])])].slice(0,20)}));}else{newTask(id);setComposerOptions({permission:'default',selectedSkillIds:skillId?[skillId]:[]});}setPrompt(text);closeNarrowSidebar();requestAnimationFrame(()=>promptRef.current?.focus());}} onOpenTask={id=>{void openExecution(id);}} onAddProject={()=>void addProject()}/></Suspense></div>}
+        {centerVisited&&<div style={{display:page==='plugins'?'contents':'none'}}><Suspense fallback={<p role="status">{t('正在加载…')}</p>}><SkillExtensionCenter onConnector={value=>{setConnectorLaunch(value);setSettingsSection('apps');setSettingsOpen(true);setMessagesOpen(false);}} onReturnToMessages={()=>setMessagesOpen(true)} draftContext={!runId?{projectId,prompt}:undefined} projects={workspace.projects} runs={runs} request={centerRequest} onUse={(id,text,skillId)=>{if(!runId&&projectId===id){navigate('home');setComposerOptions(current=>({...current,selectedSkillIds:[...new Set([...(current.selectedSkillIds||[]),...(skillId?[skillId]:[])])].slice(0,20)}));}else{newTask(id);setComposerOptions({permission:'default',selectedSkillIds:skillId?[skillId]:[]});}setPrompt(text);closeNarrowSidebar();requestAnimationFrame(()=>promptRef.current?.focus());}} onOpenTask={id=>{void openExecution(id);}} onAddProject={()=>void addProject()}/></Suspense></div>}
 
         {workforceVisited&&<div style={{display:page==='workforce'&&!workforceConversation?'contents':'none'}}><Suspense fallback={<p role="status">{t('正在加载…')}</p>}><Workforce target={workforceTarget} active={page==='workforce'&&!workforceConversation&&!settingsOpen} ref={workforceRef} view={workforceView} onViewChange={setWorkforceView} onBusyChange={setWorkforceBusy} projects={workspace.projects} catalog={catalog} onAddProject={()=>void addProject()} onManageSkills={()=>openCenter({tab:'installed',kind:'skill'})} onOpenTask={id=>void openExecution(id,true)} onUse={employee=>{newTask();setEmployeeModel({id:employee.id,choice:employee.modelChoice});setChoice(employee.modelChoice?.providerId && catalog.providers.some(p=>p.id===employee.modelChoice?.providerId)?employee.modelChoice:null);setComposerOptions({permission:'default',employeeId:employee.id});setSelectedEmployeeName(employee.name);}}/></Suspense></div>}
         {page==='extension-view'&&<ExtensionWorkbench toolbar={extensionToolbar} key={extensionViewId||'empty'} item={nativeExtension} selected={extensionViewId} loading={!extensionsLoaded} error={extensionsError} visible={!settingsOpen} projects={workspace.projects} projectId={projectId} setProject={setProjectId} discover={()=>openCenter({tab:'discover'})} manage={()=>openCenter({tab:'installed'})}/>}
@@ -516,7 +525,7 @@ function WorkspaceApp() {
         {page === 'devices' && <div className="content-page"><div className="eyebrow">PERSONAL COMPUTE</div><h1>{t("工作台运行环境")}</h1><p className="page-description">{t("连接可用模型服务，在这台电脑上完成任务。")}</p><div className="device-card"><div className="device-art"><Laptop size={92} strokeWidth={0.85} /><span /></div><span className="badge green">{device?.mode === 'desktop' ? t("本机 · 已连接") : t("浏览器 · 预览模式")}</span><h2>{device?.name || t('正在读取设备…')}</h2><p>{device?.chip || t('等待设备信息')}</p><div className="device-stats"><div><Cpu size={17} /><strong>{device?.arch || '—'}</strong><span>{t("处理器架构")}</span></div><div><HardDrive size={17} /><strong>{device?.memoryGB ? `${device.memoryGB} GB` : '—'}</strong><span>{t("物理内存")}</span></div><div><Monitor size={17} /><strong>{device?.platform || '—'}</strong><span>{t("运行平台")}</span></div></div><div className="device-runtime"><span className="status-dot muted" />{provider?.configured ? t("模型服务已配置 · 服务按需启动") : t("模型服务尚未配置")}<span className="badge neutral">{provider?.configured ? t("就绪") : t("待配置")}</span></div></div></div>}
 
 
-      </main></div>
+      </main></ChatTerminalRun.Provider></div>
       <div className="file-chat-host" ref={setFileChatHost}/>
       {activeChanges&&<FileChangesPanel key={activeChanges.turnKey} changes={activeChanges} close={()=>setChangeView(null)}/>}
       {canBrowseFiles&&fileProject&&!activeChanges&&<ProjectFilePanel full={expandedFileScope===fileScope} setFull={value=>setExpandedFileScope(value?fileScope:null)} request={fileRequest?.scope===fileScope?fileRequest:null} key={fileScope} scope={fileScope} context={{projectId:fileProject.id,runId:currentRun?.id}} rootHint={fileRoot} open={filesOpen} close={()=>{setFilesOpen(false);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.toolbar-right button')?.focus());}} paused={settingsOpen}/>}
@@ -529,7 +538,7 @@ function WorkspaceApp() {
     {taskEditor && <ManagementDialog busy={managing} title={t("管理任务")} close={()=>{if(!managing)setTaskEditor(null);}}><form className="flex flex-col gap-4" onSubmit={e=>{e.preventDefault();void saveTaskEdit();}}><FieldSet disabled={managing}><FieldGroup>{managementError&&<p className="error-banner" role="alert">{managementError}</p>}<Field><FieldLabel htmlFor="project-2535">{t("任务名称")}</FieldLabel><Input id="project-2535" aria-label={t("任务名称")} required maxLength={120} value={taskEditor.title} onChange={e=>setTaskEditor({...taskEditor,title:e.target.value})}/></Field><Field><FieldLabel htmlFor="project-2708">{t("所属项目")}</FieldLabel><NativeSelect id="project-2708" aria-label={t("所属项目")} value={taskEditor.projectId||''} onChange={e=>setTaskEditor({...taskEditor,projectId:e.target.value||null})}><NativeSelectOption value="">{t("未关联项目（任务）")}</NativeSelectOption>{workspace.projects.map(p=><NativeSelectOption key={p.id} value={p.id}>{p.name}</NativeSelectOption>)}</NativeSelect></Field><FieldDescription>{t("移动后，下一次执行使用目标项目目录。已有对话内容仍保留。")}</FieldDescription>{deleteTask?<div key="archive-confirmation" className="flex flex-col gap-3"><p>{t("归档这条任务？可在设置的任务页面中还原。")}</p><Button type="button" variant="outline" onClick={()=>setDeleteTask(false)}>{t("保留任务")}</Button><Button type="button" variant="destructive" onClick={()=>void saveTaskEdit(true)}>{t("确认归档任务")}</Button></div>:<div key="task-actions" className="flex flex-wrap justify-end gap-2"><Button type="button" variant="destructive" onClick={()=>setDeleteTask(true)}>{t("归档任务")}</Button><Button  disabled={!taskEditor.title.trim()} type="submit">{t("保存修改")}</Button></div>}</FieldGroup></FieldSet></form></ManagementDialog>}
     {modal === 'help' && <AboutDialog close={() => setModal(null)}/>}
     {taskDetail && <Modal title={t(taskDetail.archivedAt?"已归档的任务草稿":"任务草稿")} close={() => { setTaskDetail(null); setModal(null); }} wide><span className="badge neutral"><FileText size={12} />{t("已保存到本地")}</span><h3 className="task-detail-title">{taskDetail.title}</h3><div className="task-prompt">{taskDetail.prompt}</div><div className="detail-row"><span>{t("模型偏好")}</span><strong>{taskDetail.modelId || t('发送时选择模型服务')}</strong></div><div className="detail-row"><span>{t("项目")}</span><strong>{workspace.projects.find(project => project.id === taskDetail.projectId)?.name || t('未关联项目')}</strong></div><div className="info-box">{t(taskDetail.archivedAt?"这份草稿已归档。还原后可继续，也可以复制为新聊天。":"草稿尚未执行。")}{provider?.configured ? t("可以继续此任务，或复制为新任务后发送。") : t("请先在设置中配置模型服务。")}</div>{modal === 'delete' ? <div className="delete-confirm"><p>{t("归档这条任务草稿？可在设置中还原。")}</p><Button variant="outline" onClick={() => setModal(null)}>{t("保留")}</Button><Button variant="destructive" disabled={saving} onClick={async () => { try { await persist(state => ({ ...state, tasks: state.tasks.map(task => task.id === taskDetail.id ? {...task,archivedAt:new Date().toISOString()} : task) })); const saved=workspaceRef.current.tasks.find(task=>task.id===taskDetail.id); if(saved)afterTaskArchived(saved,true); setTaskDetail(null); setModal(null); } catch { /* Shown by persist. */ } }}>{t("归档草稿")}</Button></div> : <div className="modal-actions"><Button variant="destructive" size="sm" onClick={() => setModal('delete')}><Trash2 size={14} />{t("归档草稿")}</Button>{taskDetail.archivedAt&&<Button variant="default" disabled={saving} onClick={async()=>{try{const id=taskDetail.id;await persist(state=>({...state,tasks:state.tasks.map(task=>task.id===id?{...task,archivedAt:null}:task)}));const restored=workspaceRef.current.tasks.find(task=>task.id===id);if(restored){setContinuingDraft(restored);setPrompt(restored.prompt);setComposerOptions({permission:'default',selectedSkillIds:restored.selectedSkillIds,employeeId:restored.employeeId});setProjectId(restored.projectId||'');setRunId(null);setTaskDetail(null);setError('');navigate('home',restored.projectId||'');}}catch{}}}>{t('还原并继续')}</Button>}<Button variant="default" disabled={!window.desktop?.patchWorkspace||!!taskDetail.archivedAt} onClick={()=>{setError('');setContinuingDraft(taskDetail);setRunId(null);setPrompt(taskDetail.prompt);setComposerOptions({permission:'default',selectedSkillIds:taskDetail.selectedSkillIds,employeeId:taskDetail.employeeId});setProjectId(taskDetail.projectId||'');setTaskDetail(null);navigate('home',taskDetail.projectId||'');}}>{t("继续此任务")}</Button><Button variant="outline" onClick={() => { setContinuingDraft(null); setRunId(null); setPrompt(taskDetail.prompt); setComposerOptions({permission:'default',selectedSkillIds:taskDetail.selectedSkillIds,employeeId:taskDetail.employeeId}); setProjectId(taskDetail.projectId || ''); setTaskDetail(null); navigate('home',taskDetail.projectId||''); }}>{t("复制到新任务")}</Button></div>}</Modal>}
-  </div>{settingsOpen&&<Suspense fallback={<p role="status">{t('正在加载…')}</p>}><SettingsWorkspace openLibrary={(kind,entityId)=>{setSettingsSection('general');openCenter({tab:'installed',kind,entityId,manage:true});}} windowsDesktop={windowsDesktop} initialSkillId={searchSkillId} section={settingsSection} setSection={setSettingsSection} workspace={workspace} save={update=>persist(state=>({...state,...update}))} back={()=>{restoreSettingsFocus.current=true;setSettingsOpen(false);}} archived={archived} restore={task=>changeArchive(task)} remove={task=>changeArchive(task,true)} catalog={catalog} refresh={refreshProviders} busy={saving||!ready}/></Suspense>}<MessageDrawer position={messagePosition} windowsDesktop={windowsDesktop} open={messagesOpen} onOpenChange={setMessagesOpen} trigger={messageTrigger}/></GlobalActionsProvider>;
+  </div>{settingsOpen&&<Suspense fallback={<p role="status">{t('正在加载…')}</p>}><SettingsWorkspace connectorLaunch={connectorLaunch} consumeConnector={()=>setConnectorLaunch(undefined)} openLibrary={(kind,entityId)=>{setSettingsSection('general');openCenter({tab:'installed',kind,entityId,manage:true});}} windowsDesktop={windowsDesktop} initialSkillId={searchSkillId} section={settingsSection} setSection={setSettingsSection} workspace={workspace} save={update=>persist(state=>({...state,...update}))} back={()=>{restoreSettingsFocus.current=true;setSettingsOpen(false);}} archived={archived} restore={task=>changeArchive(task)} remove={task=>changeArchive(task,true)} catalog={catalog} refresh={refreshProviders} busy={saving||!ready}/></Suspense>}<MessageDrawer position={messagePosition} windowsDesktop={windowsDesktop} open={messagesOpen} onOpenChange={setMessagesOpen} trigger={messageTrigger}/></GlobalActionsProvider>;
 }
 
 function Empty({ title, description, action }: { title: string; description: string; action?: ReactNode }) {

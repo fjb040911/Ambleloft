@@ -19,13 +19,13 @@ import {GlobalSidebarActions} from './GlobalActions';
 import NotificationSettingsIcon from './NotificationSettingsIcon';
 import AccountSettings from './AccountSettings';
 import {NotificationSettings} from './MessageCenter';
-import IntegrationPage from './IntegrationPage';
+import ConnectorMarket from './ConnectorMarket';
 import ExtensionCategoryIcon from './ExtensionCategoryIcon';
 import ArchivedConversations from './ArchivedConversations';
 import { t } from './i18n';
 import {useEffect,useRef,useState,useCallback} from 'react';
 import {ArrowLeft, Settings, MessageCircle, PlugZap, Puzzle, BookOpen, Compass, Database, Box, SlidersHorizontal, Cpu, Cloud, Monitor, Sun, Moon, Type, Languages, ShieldCheck, Plus} from 'lucide-react';
-import type {Workspace, ProviderConfig, ProviderCatalog} from './types';
+import type {Workspace, ProviderConfig, ProviderCatalog, ConnectorLaunch} from './types';
 import type {NavTask} from './WorkspaceNavigation';
 import ProviderSettings from './ProviderSettings';
 export const settingsGroups=[
@@ -33,7 +33,7 @@ export const settingsGroups=[
  {name:'集成',items:[{id:'apps',label:'连接',icon:PlugZap}]},
  {name:'模型服务',items:[{id:'providers',label:'模型提供商',icon:Cloud}]},
 ];
-export default function SettingsWorkspace({openLibrary,windowsDesktop=false,initialSkillId,section,setSection,workspace,save,back,archived,restore,remove,catalog,refresh,busy}:{openLibrary?(kind:'skill'|'extension',entityId?:string):void;windowsDesktop?:boolean;initialSkillId?:string;section:string;setSection(value:string):void;workspace:Workspace;save(update:Partial<Workspace>):Promise<void>;back():void;archived:NavTask[];restore(task:NavTask):Promise<void>;remove(task:NavTask):Promise<void>;catalog:ProviderCatalog;refresh():Promise<void>;busy:boolean}){
+export default function SettingsWorkspace({connectorLaunch,consumeConnector,openLibrary,windowsDesktop=false,initialSkillId,section,setSection,workspace,save,back,archived,restore,remove,catalog,refresh,busy}:{connectorLaunch?:ConnectorLaunch;consumeConnector():void;openLibrary?(kind:'skill'|'extension',entityId?:string):void;windowsDesktop?:boolean;initialSkillId?:string;section:string;setSection(value:string):void;workspace:Workspace;save(update:Partial<Workspace>):Promise<void>;back():void;archived:NavTask[];restore(task:NavTask):Promise<void>;remove(task:NavTask):Promise<void>;catalog:ProviderCatalog;refresh():Promise<void>;busy:boolean}){
  const initialExtensionId=section.startsWith('plugins:')?section.slice(8):undefined;
  if(initialExtensionId)section='plugins';
  useEffect(()=>{if(openLibrary&&(section==='plugins'||section==='skills'))openLibrary(section==='skills'?'skill':'extension',section==='skills'?initialSkillId:initialExtensionId);},[section,initialSkillId,initialExtensionId]);
@@ -74,7 +74,7 @@ export default function SettingsWorkspace({openLibrary,windowsDesktop=false,init
  </>}{error&&<Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}<Button variant="outline" disabled={pending} onClick={dismissDelete}>{t("取消")}</Button><Button variant="destructive" disabled={pending||!impact} onClick={()=>void act(async()=>{await window.desktop!.removeProvider(provider.id!,impact!.replacementId);await refresh();setDeleting(null);})}>{t("确认删除服务")}</Button></ManagementDialog>}</SettingsCard>)}</>}</>}
  {section==='storage'&&<StorageSettings/>}
  {section==='updates'&&<UpdateCard preferences/>}
- {section==='apps'&&<IntegrationPage kind="连接"/>}
+ {section==='apps'&&<ConnectorMarket launch={connectorLaunch} consume={consumeConnector}/>}
 
  </main></div>{leaveAction&&<ManagementDialog title={t('放弃未保存的修改？')} busy={false} close={()=>setLeaveAction(null)}><p>{t('离开后，本次未保存的修改将丢失。')}</p><div className="flex justify-end gap-2"><Button variant="outline" onClick={()=>setLeaveAction(null)}>{t('继续编辑')}</Button><Button variant="destructive" onClick={()=>{const proceed=leaveAction;setLeaveAction(null);proceed();}}>{t('放弃修改')}</Button></div></ManagementDialog>}</div>;
 }

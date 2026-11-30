@@ -201,8 +201,9 @@ for(const width of [1240,390]){
 }
 
 for(const width of [1240,390]){
- test(`first outgoing bubble keeps its position when accepted at ${width}px`,async({page})=>{
+ test(`first outgoing bubble keeps its position with reduced motion when accepted at ${width}px`,async({page})=>{
   await page.setViewportSize({width,height:740});
+  await page.emulateMedia({reducedMotion:'reduce'});
   let release!:()=>void;
   const loading=new Promise<void>(resolve=>{release=resolve;});
   const moduleRequested=page.waitForRequest(request=>new URL(request.url()).pathname==='/src/Conversation.tsx');

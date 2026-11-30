@@ -52,12 +52,21 @@ async function artifactAvailability(run,ids){
 }
 // Resolve message links against the host's complete run, including deliveries
 // registered during a turn that has not been committed to run.artifacts yet.
-async function downloadArtifact(run, reference, chooseDestination) {
+async function registeredFile(run, reference) {
   if (!run || run.projectId || typeof reference !== 'string' || !reference || reference.includes('\0')) {
     throw new Error('此链接未对应到当前任务的交付文件');
   }
-  const target = path.resolve(run.cwd, reference);
-  const matches = file => typeof file === 'string' && path.relative(target, path.resolve(run.cwd, file)) === '';
+  const root = await fs.realpath(run.cwd);
+  // Registrations may use the canonical workspace while a link uses the
+  // original alias (for example /private/var and /var on macOS).
+  const fromRoot = file => {
+    const absolute = path.resolve(run.cwd, file);
+    const relative = path.relative(run.cwd, absolute);
+    return relative !== '..' && !relative.startsWith('..'+path.sep) && !path.isAbsolute(relative)
+      ? path.resolve(root, relative) : absolute;
+  };
+  const target = fromRoot(reference);
+  const matches = file => typeof file === 'string' && path.relative(target, fromRoot(file)) === '';
   const registered = run.artifacts?.some(file => file.kind !== 'change' && matches(file.path))
     || run.tools?.some(tool => {
       if (tool.type !== 'deliverable' || tool.status !== 'completed') return false;
@@ -66,15 +75,23 @@ async function downloadArtifact(run, reference, chooseDestination) {
     });
   if (!registered) throw new Error('此链接未对应到当前任务的交付文件');
 
+  return verifiedFile(run.cwd, target);
+}
+
+async function downloadArtifact(run, reference, chooseDestination) {
+  return saveFileCopy(() => registeredFile(run, reference), chooseDestination);
+}
+
+async function saveFileCopy(resolveFile, chooseDestination) {
   let source, temporary;
   try {
-    const file = await verifiedFile(run.cwd, target);
+    const file = await resolveFile();
     const destination = await chooseDestination(file.name);
     if (!destination) return;
-    const verified = await verifiedFile(run.cwd, target);
+    const verified = await resolveFile();
     source = await fs.open(verified.path, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
     const opened = await source.stat();
-    const current = await fs.stat((await verifiedFile(run.cwd, target)).path);
+    const current = await fs.stat((await resolveFile()).path);
     if (!opened.isFile() || opened.dev !== current.dev || opened.ino !== current.ino) throw new Error('文件已变更，请重新下载');
     if (path.relative(verified.path, destination) === '') return;
     temporary = await fs.mkdtemp(path.join(path.dirname(destination), '.amble-download-'));
@@ -91,4 +108,4 @@ async function downloadArtifact(run, reference, chooseDestination) {
     if (temporary) await fs.rm(temporary, {recursive:true, force:true});
   }
 }
-module.exports={collectArtifacts,accessArtifact,downloadArtifact,verifiedFile,artifactAvailability};
+module.exports={collectArtifacts,accessArtifact,downloadArtifact,registeredFile,saveFileCopy,verifiedFile,artifactAvailability};

@@ -7,6 +7,7 @@ import {useDraftState,restoreComposerOptions} from './useDraftState';
 import MessageBody from './MessageBody';
 import WeKnoraAnswer from './WeKnoraAnswer';
 import {ProcessDisclosureScope} from './process-disclosure';
+import {ChatFileProvider} from './ChatFileMenu';
 import {RunDetailsContext} from './ToolText';
 import {InvestigationDetails} from './Investigation';
 import {useExpertChat,ExpertRecipient,ExpertTranscript} from './ExpertChat';
@@ -18,6 +19,7 @@ import TaskRequestSurface from './TaskRequestSurface';
 import ComposerAttachments from './ComposerAttachments';
 import {TraceDescription} from './components/ui/trace';
 import {Message,MessageContent} from './components/ui/message';
+import {beginSendScroll,rememberSendOrigin} from './send-scroll';
 import PendingMessage from './PendingMessage';
 import {unwrapInputResult} from './input-action-result';
 import {Button} from './components/ui/button';
@@ -122,6 +124,8 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const readingRecovery=useRef(readReading(run.id));
   const following=useRef(readingRecovery.current?.following!==false);
   const returnToLatestUntil=useRef(0);
+  const sendScroll=useRef<ReturnType<typeof beginSendScroll>>(undefined);
+  useLayoutEffect(()=>()=>sendScroll.current?.cancel(),[visible,run.id]);
   const answerAnchor=useRef<{id:string;offset:number|null}|null>(null);
   const cancelReturnToLatest=()=>{returnToLatestUntil.current=0;answerAnchor.current=null;};
   const visibleRef=useRef(visible);visibleRef.current=visible;
@@ -196,7 +200,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const trackScrollRef=useRef(trackScroll);trackScrollRef.current=trackScroll;
   const windowChanged=useCallback(()=>trackScrollRef.current(),[]);
   const jumpTurn=(id:string)=>{
-    cancelReturnToLatest();
+    sendScroll.current?.cancel();cancelReturnToLatest();
     readingRecovery.current=null;following.current=false;onFollowingChange(false);
     if(windowed){
       scrollToStart({behavior:'instant'});
@@ -260,6 +264,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
         if(bounds.height<viewport.clientHeight&&!longTrace)return;
         // Preserve the first visible line of a growing tool reply. Bring a
         // whole screenful delivered at once to the usual message inset.
+        sendScroll.current?.cancel();
         anchor.offset=14;
         following.current=false;onFollowingChange(false);
       }
@@ -286,11 +291,23 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     setSelectedInputs([]);await deliveries.refresh();
   };
   const sending=useRef(false);
-  const [pendingMessage,setPendingMessage]=useState<{text:string;attachments?:ComposerOptions["attachments"];ids:Set<string>}|null>(null);
+  const composerInput=useRef<HTMLTextAreaElement>(null);
+  const [pendingMessage,setPendingMessage]=useState<{id:string;text:string;attachments?:ComposerOptions["attachments"];ids:Set<string>}|null>(null);
+  const sentMessage=pendingMessage&&run.messages.find(message=>{
+    if(message.role!=='user'||pendingMessage.ids.has(message.id))return false;
+    if(message.composerRequest)return message.composerRequest.id===pendingMessage.id;
+    // Older projections only identify newly appended user turns by message ID.
+    return !message.formSubmissionId&&!message.userInputId;
+  });
+  useEffect(()=>{if(sentMessage)setPendingMessage(null);},[sentMessage]);
   useLayoutEffect(()=>{
     if(!pendingMessage||!visibleRef.current)return;
-    // Explicit sending resumes following after the pending bubble is in the DOM.
-    answerAnchor.current=null;following.current=true;onFollowingChange(true);scrollToEnd({behavior:'instant'});
+    // The receipt may replace this bubble while the viewport is still moving.
+    sendScroll.current?.cancel();
+    if(scroll.current)sendScroll.current=beginSendScroll(scroll.current,()=>{
+      following.current=false;onFollowingChange(false);
+    });
+    answerAnchor.current=null;readingRecovery.current=null;following.current=true;onFollowingChange(true);scrollToEnd({behavior:'auto'});
   },[pendingMessage,onFollowingChange,scrollToEnd]);
   const continueSelected=async()=>{if(sending.current||submitting||!selectedInputs.length)return;sending.current=true;setInputSending(true);setSendError('');try{await resumeInputs();}catch(error){setSendError((error as Error).message);await deliveries.refresh();}finally{sending.current=false;setInputSending(false);}};
   const expertChat=useExpertChat(run.conversationId,run.projectId,visible&&!embedded&&!run.collaboration);
@@ -324,23 +341,24 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       if(!visibleRef.current||version!==draftVersion.current)return;
       try{requestId=receipt.begin(text,sendOptions,supplemental?'append':'start',run.id);}
       catch{setSendError(t('草稿暂时无法保存，刷新前请先复制输入内容。'));return;}
-      setPendingMessage({text,attachments:options.attachments,ids:new Set(run.messages.map(message=>message.id))});
+      rememberSendOrigin(requestId,composerInput.current);
+      setPendingMessage({id:requestId,text,attachments:options.attachments,ids:new Set(run.messages.map(message=>message.id))});
       setPrompt('');
       if(supplemental){
         if(deliveries.snapshot?.policy.paused)await resumeInputs();
         mutation.current={text,id:requestId};
-        await inputAPI!.append({runId:run.id,clientMutationId:mutation.current.id,text});mutation.current=null;
+        await inputAPI!.append({runId:run.id,clientMutationId:mutation.current.id,text});mutation.current=null;setPendingMessage(null);
       }else {
         // Stop ends the old turn. A new prompt must carry the selected model and
         // provider through startRun, not restart the old model via the input outbox.
         if(deliveries.snapshot?.policy.paused)await resumeInputs([]);
         await send(text,{...sendOptions,clientMutationId:requestId});
+        if(reworkMode)setPendingMessage(null);
       }
       receipt.accepted();
       // The submitted draft was cleared immediately; preserve any new typing.
       if(!supplemental)setOptions(current=>({...current,attachments:[],selectedSkillIds:[],confirmProviderChange:false,confirmedProviderBaseUrl:undefined}));
-      jump();
-    }catch(error){if(requestId)await receipt.uncertain();setSendError(composerError(error));}finally{setPendingMessage(null);sending.current=false;setInputSending(false);void deliveries.refresh();}
+    }catch(error){setPendingMessage(null);if(requestId)await receipt.uncertain();setSendError(composerError(error));}finally{sending.current=false;setInputSending(false);void deliveries.refresh();}
   };
   const [requestOutcome,setRequestOutcome]=useState<{key:string;label:string}|null>(null);
   const decide = async (id:string,decision:'accept'|'decline')=>{if(approvalLock.current||!visibleRef.current||run.archivedAt||!isRunning(run)||run.status==='stopping'||!run.approvals.some(a=>a.id===id))return;approvalLock.current=true;setPending({id,decision});setApprovalError(null);try{await approve(id,decision);const fileChange=run.approvals.find(a=>a.id===id)?.method.includes('fileChange');setRequestOutcome({key:'approval:'+id,label:decision==='decline'?'已拒绝本次请求':fileChange?'已批准本次文件修改':'已批准本次命令'});}catch(e){setApprovalError({id,message:(e as Error).message});}finally{approvalLock.current=false;setPending(null);}};
@@ -374,7 +392,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const statusContent=<>
           {active&&(run.storageBackpressure||run.queued)&&<p role="status" className="text-sm text-muted-foreground">{t(run.storageBackpressure?'正在保存输出 · 暂缓接收，保存后自动继续':'排队中 · 等待执行名额或工作目录释放')}</p>}
           {(deliveries.snapshot?.requests||[]).filter(r=>!r.turnKey&&turns.length>1&&!turns.some(candidate=>candidate.user.timing?.startedAt&&candidate.user.timing.startedAt<=r.createdAt)).map(r=><div key={r.id}><p className="text-xs text-muted-foreground">{t('早期补充记录')}</p><PersistentInputRecord request={r} deliveries={deliveries.snapshot?.deliveries||[]} onOpen={openInput}/></div>)}
-          {pendingMessage&&!run.messages.some(message=>message.role==='user'&&!pendingMessage.ids.has(message.id))&&<PendingMessage attachments={pendingMessage.attachments} text={pendingMessage.text}/>}
+          {pendingMessage&&!sentMessage&&<div className={turns.length?'conversation-pending-turn':undefined}><PendingMessage motionId={pendingMessage.id} attachments={pendingMessage.attachments} text={pendingMessage.text}/></div>}
           {referenceError&&<ComposerErrorNotice message={referenceError} dismiss={()=>setReferenceError('')}/>}
           {saveNotice}
           {!run.saveIssue && historicalSaveError && <ComposerErrorNotice message={t('这次执行遇到了保存问题。请核对当前可见的记录和交付文件。')}><Button variant="ghost" onClick={()=>openSettings('storage')}>{t('管理存储空间')}</Button></ComposerErrorNotice>}
@@ -501,7 +519,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
 
       {modelPending&&<p className="m-0 px-3.5 text-xs text-muted-foreground" role="status">{t('所选模型将在下一轮生效；本轮及补充消息仍使用：')}{run.model}</p>}
       <ExpertRecipient chat={expertChat}/>
-      <ChatComposer expertMentions={expertChat.mentions} onPasteAttachments={files=>setOptions(current=>({...current,attachments:[...(current.attachments||[]),...files].filter((file,index,all)=>all.findIndex(other=>other.path===file.path)===index)}))} attachments={<ComposerAttachments value={options} onChange={setOptions} disabled={active||submitting||inputSending}/>} selectedSkillIds={options.selectedSkillIds} onSelectSkill={id=>setOptions(current=>({...current,selectedSkillIds:[...new Set([...(current.selectedSkillIds||[]),id])].slice(0,20)}))} followup keepEditable allowActiveSend={!!inputAPI} showSendLabel={!!deliveries.snapshot?.policy.paused} value={prompt} onChange={changePrompt} onSubmit={()=>void submit()} disabled={submitting||inputSending||expertChat.busy} sending={submitting||inputSending||expertChat.busy}
+      <ChatComposer inputRef={composerInput} expertMentions={expertChat.mentions} onPasteAttachments={files=>setOptions(current=>({...current,attachments:[...(current.attachments||[]),...files].filter((file,index,all)=>all.findIndex(other=>other.path===file.path)===index)}))} attachments={<ComposerAttachments value={options} onChange={setOptions} disabled={active||submitting||inputSending}/>} selectedSkillIds={options.selectedSkillIds} onSelectSkill={id=>setOptions(current=>({...current,selectedSkillIds:[...new Set([...(current.selectedSkillIds||[]),id])].slice(0,20)}))} followup keepEditable allowActiveSend={!!inputAPI} showSendLabel={!!deliveries.snapshot?.policy.paused} value={prompt} onChange={changePrompt} onSubmit={()=>void submit()} disabled={submitting||inputSending||expertChat.busy} sending={submitting||inputSending||expertChat.busy}
         label={reworkMode?t('修改要求'):t('继续对话')} placeholder={reworkMode?t('说明需要修改的内容，提交后重新执行并验收'):run.approvals.length?t('请先处理上方授权…'):t('继续这个任务…')}
         active={active} stopping={run.status==='stopping'} onStop={stop}
         canSend={!run.recordSaving&&run.status!=='stopping'&&!run.archivedAt&&(!!prompt.trim()||!!options.selectedSkillIds?.length||!!options.attachments?.length)} sendLabel={expertChat.selected?'发送给专家':reworkMode?t('提交修改要求'):t(deliveries.snapshot?.policy.paused?'发送并继续':active?'发送补充':'发送后续消息')}
@@ -585,7 +603,7 @@ function RetainedConversation(props:Omit<ComponentProps<typeof ConversationBody>
  // history for one frame. All transcript hosts share this boundary.
  if(history.input!==props.run){run=props.actionsOnly?props.run:retainRunHistory(history.value,props.run);setHistory({input:props.run,value:run});}
  if(run.originHandoff)return <InvestigationDetails id={run.originHandoff.id}/>;
- return <RunDetailsContext.Provider value={props.run.id}><RenderErrorBoundary key={props.run.id} runId={props.run.id}><ProcessDisclosureScope storageKey={'run:'+props.run.id}><MessageScrollerProvider autoScroll={props.visible!==false&&following} defaultScrollPosition={initialPosition} scrollEdgeThreshold={60} scrollPreviousItemPeek={14}><FrozenConversationBody {...props} run={run} onFollowingChange={setFollowing}/></MessageScrollerProvider></ProcessDisclosureScope></RenderErrorBoundary></RunDetailsContext.Provider>;
+ return <RunDetailsContext.Provider value={props.run.id}><RenderErrorBoundary key={props.run.id} runId={props.run.id}><ProcessDisclosureScope storageKey={'run:'+props.run.id}><MessageScrollerProvider autoScroll={props.visible!==false&&following} defaultScrollPosition={initialPosition} scrollEdgeThreshold={60} scrollPreviousItemPeek={14}><ChatFileProvider run={run} visible={props.visible!==false}><FrozenConversationBody {...props} run={run} onFollowingChange={setFollowing}/></ChatFileProvider></MessageScrollerProvider></ProcessDisclosureScope></RenderErrorBoundary></RunDetailsContext.Provider>;
 }
 
 // Keep history accumulation outside this boundary so background pagination cannot
@@ -599,7 +617,7 @@ const TurnTranscript=memo(function TurnTranscript({turn,run,requests,allRequests
  return <>
   {turn.user.modelChange&&<div className="turn-duration">{t('已切换模型：')}{turn.user.modelChange}</div>}
   {!hidePrompt&&<UserMessage message={turn.user.formSubmissionId?undefined:turn.user} context={<SkillTags snapshots={turn.user.skills}/>} text={allRequests.some(r=>r.deliveryId&&r.deliveryId===turn.user.formSubmissionId)?t('已提交补充信息'):turn.user.text}/>}
-  {turn.messages.filter(message=>isConversationMessage(message)&&!isCompletedPlan(message,turn)&&message.id!==turn.final?.id).map(message=>message.role==='user'?<UserMessage key={message.id} message={message} text={message.text}/>:<Message key={message.id} data-answer-id={message.id} role="article" aria-label={t('助手消息')}><MessageContent><MessageBody message={message}/></MessageContent></Message>)}
+  {turn.messages.filter(message=>isConversationMessage(message)&&!isCompletedPlan(message,turn)&&message.id!==turn.final?.id).map(message=>message.role==='user'?<UserMessage key={message.id} message={message} text={message.text}/>:<Message key={message.id} data-answer-id={message.id} role="article" aria-label={t('助手消息')}><MessageContent><MessageBody onFileLink={openReference} message={message}/></MessageContent></Message>)}
   <TurnProgress allRequests={allRequests} requests={requests} deliveries={deliveries} nativePending={nativePending} onOpenInput={onOpenInput} paused={paused} onToggle={onToggle} turn={turn} status={status} duration={turn.user.timing?.outcome&&!turn.active?<Duration timing={turn.user.timing}/>:null}/>
   {turn.final&&<Message data-answer-id={turn.final.id} role="article" aria-label={t('助手消息')}><MessageContent><WeKnoraAnswer tools={turn.tools} runId={run.id} answer={turn.final.text}><MessageBody message={turn.final} onFileLink={openReference}/></WeKnoraAnswer></MessageContent></Message>}
   <TurnFiles run={run} turnKey={turn.user.id} openFile={openFile} openReference={openReference} openChanges={openChanges}/>{!turn.active&&<TurnActions turn={turn} runId={run.id}/>}
