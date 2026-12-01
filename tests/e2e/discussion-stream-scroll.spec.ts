@@ -1,4 +1,4 @@
-import {test,expect} from '@playwright/test';
+import {test,expect,type Page} from '@playwright/test';
 
 for(const width of [1280,390,800])test(`streaming host follows the end without moving readers at ${width}`,async({page})=>{
  await page.setViewportSize({width:width===800?1280:width,height:850});
@@ -102,4 +102,93 @@ test('an in-flight multiline follow-up stays in place as the preceding reply gro
  await expect(page.getByLabel('讨论追问',{exact:true})).toContainText('给出预期结果');
  expect(await bubble!.evaluate(el=>el.isConnected)).toBe(true);
  expect(Math.max(...samples.map((y,i)=>y-Math.min(...samples.slice(0,i+1))))).toBeLessThanOrEqual(1);
+});
+
+async function followDiscussion(page:Page){
+ const viewport=page.locator('.qa-scroll');
+ await expect(page.locator('#wf-request-discussion')).toBeVisible();
+ // The responsive layout mounts its viewport after the tab becomes active.
+ await expect.poll(()=>viewport.evaluate(async el=>{
+  el.scrollTop=el.scrollHeight;
+  await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);
+  return el.scrollHeight-el.clientHeight-el.scrollTop;
+ })).toBeLessThan(3);
+}
+
+for(const speaker of ['host','expert'] as const)test(`visible ${speaker} answer stays in place as it grows in a narrow discussion`,async({page})=>{
+ await page.setViewportSize({width:800,height:840});
+ await page.goto('/tests/manual/project-space-qa.html');
+ await page.evaluate(speaker=>{
+  const qa=(window as any).spaceQA,r=qa.snapshot.requests.find((r:any)=>r.id==='discussion');
+  r.prompt='此前已经确认的工单规则。\n'.repeat(75);
+  r.participants=speaker==='expert'?[{employeeId:'writer',status:'running',output:''}]:[];
+  r.host=speaker==='host'?{status:'running',revision:1,steps:[]}:undefined;
+  qa.emit();
+ },speaker);
+ await page.getByRole('button',{name:/产品发布 准备新版/}).click();
+ await page.getByRole('tab',{name:'讨论',exact:true}).click();
+ await followDiscussion(page);
+ const append=async(count:number)=>page.evaluate(({speaker,count})=>{
+  const qa=(window as any).spaceQA,r=qa.snapshot.requests.find((r:any)=>r.id==='discussion');
+  const text=Array.from({length:count},(_,i)=>'验收记录第 '+i+' 段。').join('\n\n');
+  if(speaker==='host'){r.host.steps=[{id:'answer',action:'reply',text}];r.host.revision++;}
+  else r.participants[0].output=text;
+  qa.emit();
+ },{speaker,count});
+ await append(4);
+ const first=page.locator('#wf-request-discussion [data-discussion-answer] p').first();
+ await expect(first).toBeInViewport();
+ await expect.poll(async()=>first.evaluate(p=>p.getBoundingClientRect().bottom<=document.querySelector('.wf-discussion-footer')!.getBoundingClientRect().top)).toBe(true);
+ await page.waitForTimeout(320);
+ const top=await first.evaluate(p=>p.getBoundingClientRect().top);
+ await append(65);
+ await expect(page.getByText('验收记录第 64 段。')).toBeAttached();
+ await page.waitForTimeout(350);
+ expect(Math.abs(await first.evaluate(p=>p.getBoundingClientRect().top)-top)).toBeLessThan(2);
+});
+
+test('folding earlier host steps preserves the paragraph being read in a long answer',async({page})=>{
+ await page.setViewportSize({width:800,height:840});
+ await page.goto('/tests/manual/project-space-qa.html');
+ await page.evaluate(()=>{
+  const qa=(window as any).spaceQA,r=qa.snapshot.requests.find((r:any)=>r.id==='discussion');
+  r.participants=[];r.host={status:'running',revision:1,steps:[{id:'progress',action:'delegate',text:'协调记录。\n\n'.repeat(28)},
+   {id:'final',action:'reply',text:Array.from({length:80},(_,i)=>'正在阅读第 '+i+' 段。').join('\n\n')}]};qa.emit();
+ });
+ await page.getByRole('button',{name:/产品发布 准备新版/}).click();await page.getByRole('tab',{name:'讨论',exact:true}).click();
+ const p=page.getByText('正在阅读第 34 段。',{exact:true});
+ await p.evaluate(el=>el.scrollIntoView({block:'center'}));await p.hover();await page.mouse.wheel(0,-75);
+ await page.waitForTimeout(180);
+ const top=await p.evaluate(el=>el.getBoundingClientRect().top);
+ await page.evaluate(()=>{const qa=(window as any).spaceQA,h=qa.snapshot.requests.find((r:any)=>r.id==='discussion').host;h.status='completed';h.revision++;qa.emit();});
+ await expect(page.getByRole('button',{name:/查看协调过程/})).toBeVisible();
+ await page.waitForTimeout(200);
+ expect(Math.abs(await p.evaluate(el=>el.getBoundingClientRect().top)-top)).toBeLessThan(2);
+});
+
+for(const reduced of [false,true])test(`a complete discussion reply outside the reading area aligns once (reduce motion: ${reduced})`,async({page})=>{
+ await page.emulateMedia({reducedMotion:reduced?'reduce':'no-preference'});
+ await page.setViewportSize({width:800,height:840});await page.goto('/tests/manual/project-space-qa.html');
+ await page.evaluate(()=>{
+  const qa=(window as any).spaceQA,r=qa.snapshot.requests.find((r:any)=>r.id==='discussion');
+  r.prompt='之前的问题。\n'.repeat(80);r.participants=[];r.host={status:'running',revision:1,steps:[]};qa.emit();
+ });
+ await page.getByRole('button',{name:/产品发布 准备新版/}).click();await page.getByRole('tab',{name:'讨论',exact:true}).click();
+ await followDiscussion(page);
+ const result=await page.evaluate(async()=>{
+  const qa=(window as any).spaceQA,h=qa.snapshot.requests.find((r:any)=>r.id==='discussion').host;
+  h.steps=[{id:'prior',action:'delegate',text:'上一阶段的进展。\n\n'.repeat(45)},{id:'answer',action:'reply',text:'最终结论。\n\n'.repeat(60)}];h.revision++;qa.emit();
+  const samples:number[]=[];const start=performance.now();
+  while(performance.now()-start<550){
+   await new Promise(requestAnimationFrame);
+   const p=document.querySelector('[data-discussion-answer="answer"] p');
+   if(p)samples.push(p.getBoundingClientRect().top);
+  }
+  return {samples,footer:document.querySelector('.wf-discussion-footer')!.getBoundingClientRect().top};
+ });
+ expect(result.samples.at(-1)!).toBeLessThan(result.footer-48);
+ expect(result.samples.at(-1)!).toBeGreaterThan(0);
+ const distinct=new Set(result.samples.map(Math.round));
+ if(reduced)expect(distinct.size).toBe(1);
+ else expect(distinct.size).toBeGreaterThan(3);
 });

@@ -921,7 +921,7 @@ test('a long direct reply keeps its opening in view through completion and delay
   const offset=()=>answer.evaluate(el=>el.getBoundingClientRect().top-el.closest('.conversation-scroll')!.getBoundingClientRect().top);
   await expect(answer).toContainText('### 阅读起点');
   const initial=await offset();
-  expect(initial).toBeGreaterThanOrEqual(-1);expect(initial).toBeLessThan(40);
+  expect(initial).toBeGreaterThanOrEqual(-1);expect(initial).toBeLessThan(await page.locator('.conversation-scroll').evaluate(el=>el.clientHeight-48));
   await page.evaluate(()=>{const w=window as any;w.__demoRun.messages.at(-1).phase='final_answer';w.__demoRun.status='completed';w.__emit();});
   release();
   await expect(answer.getByRole('heading',{name:'阅读起点'})).toBeVisible();
@@ -2219,4 +2219,85 @@ test('latest execution message sweeps once across text appends and hands off to 
  await page.evaluate(()=>{const w=window as any;w.__demoRun.status='interrupted';w.__emit();});
  await expect(owner).toHaveCount(0);
  await page.locator('.turn-progress-toggle').click();await expect(page.locator('.process-panel')).toBeVisible();await expect(owner).toHaveCount(0);
+});
+
+test('a selected paragraph in a long streamed answer survives completion at the same position',async({page})=>{
+ await prepare(page,'');
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;r.status='running';r.approvals=[];
+  r.messages=[r.messages[0],{id:'trace',kind:'reasoning',role:'assistant',text:'思考完成'},
+   {id:'live-answer',role:'assistant',agentRole:'conversation',phase:'commentary',text:Array.from({length:65},(_,i)=>'阅读段落 '+i).join('\n\n')}];
+  w.__emit();
+ });
+ const answer=page.locator('[data-answer-id="live-answer"]'),viewport=page.locator('.conversation-scroll');
+ await expect(answer.locator('p')).toHaveCount(65);
+ await viewport.hover();await page.mouse.wheel(0,680);
+ await expect.poll(()=>viewport.evaluate(el=>el.scrollTop)).toBeGreaterThan(300);
+ const before=await answer.evaluate(el=>{
+  const rect=el.closest('.conversation-scroll')!.getBoundingClientRect();
+  const p=[...el.querySelectorAll('p')].find(p=>p.getBoundingClientRect().top>rect.top+32)!;
+  getSelection()!.selectAllChildren(p);
+  return {text:p.textContent,top:p.getBoundingClientRect().top};
+ });
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;r.messages.at(-1).phase='final_answer';
+  r.status='completed';w.__emit();
+ });
+ await expect(page.locator('.turn-progress-toggle')).toContainText('本轮已结束');
+ const paragraph=answer.getByText(before.text!,{exact:true});
+ await expect.poll(()=>paragraph.evaluate(el=>el.getBoundingClientRect().top)).toBeCloseTo(before.top,0);
+ expect(await page.evaluate(()=>getSelection()?.toString())).toBe(before.text);
+});
+
+for(const reduced of [false,true])test(`one-shot answer outside the viewport aligns once (reduced motion: ${reduced})`,async({page})=>{
+ await page.emulateMedia({reducedMotion:reduced?'reduce':'no-preference'});
+ await prepare(page,'');
+ await page.evaluate(()=>{const w=window as any,r=w.__demoRun;r.status='running';r.approvals=[];r.messages=[r.messages[0]];w.__emit();});
+ await expect(page.locator('[data-answer-id]')).toHaveCount(0);
+ const samples=await page.evaluate(async()=>{
+  const w=window as any,r=w.__demoRun;
+  // The provider publishes its accumulated progress and complete answer together.
+  r.messages.push({id:'before-final',role:'assistant',agentRole:'conversation',phase:'commentary',text:'此前的进展。\n\n'.repeat(55)},
+   {id:'single-final',role:'assistant',phase:'final_answer',text:'最终结论。\n\n'.repeat(90)});
+  w.__emit();
+  const points:number[]=[];const start=performance.now();
+  while(performance.now()-start<600){
+   await new Promise(requestAnimationFrame);
+   const el=document.querySelector('[data-answer-id="single-final"]');
+   if(el)points.push(el.getBoundingClientRect().top-el.closest('.conversation-scroll')!.getBoundingClientRect().top);
+  }
+  return points;
+ });
+ expect(Math.abs(samples.at(-1)!-14)).toBeLessThanOrEqual(1);
+ const intermediate=samples.filter(x=>x>16&&x<samples[0]-2);
+ if(reduced)expect(intermediate).toHaveLength(0);
+ else expect(new Set(intermediate).size).toBeGreaterThan(2);
+});
+
+test('a newly appended turn releases its prompt anchor when the long answer becomes readable',async({page})=>{
+ await page.setViewportSize({width:800,height:840});
+ await prepare(page,'较早的回答。\n\n'.repeat(85));
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;r.status='running';r.approvals=[];
+  r.messages.push({id:'next-question',role:'user',text:'请展开说明。'});w.__emit();
+ });
+ const turn=page.locator('[data-turn-id="next-question"]');
+ await expect(turn.getByText('请展开说明。')).toBeInViewport();
+ const points=await turn.evaluate(async el=>{
+  const w=window as any,r=w.__demoRun,view=el.closest('.conversation-scroll')!;
+  const message={id:'whole-answer',role:'assistant',agentRole:'conversation',phase:'commentary',text:'长回复中的一段。\n\n'.repeat(90)};
+  r.messages.push(message);w.__emit();
+  const points:number[]=[];
+  const start=performance.now();
+  while(performance.now()-start<550){
+   await new Promise(requestAnimationFrame);
+   const article=el.querySelector('[data-answer-id="whole-answer"]');
+   if(!article)continue;
+   points.push(article.getBoundingClientRect().top-view.getBoundingClientRect().top);
+   if(points.length===5){message.phase='final_answer';r.status='completed';w.__emit();}
+  }
+  return points;
+ });
+ expect(points.length).toBeGreaterThan(5);
+ expect(Math.max(...points)-Math.min(...points)).toBeLessThan(2);
 });
