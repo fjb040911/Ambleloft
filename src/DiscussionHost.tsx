@@ -29,7 +29,7 @@ export function DiscussionFollowups({request,pending}:{request:SpaceRequest;pend
   <UserMessage motionId={f.id} text={f.text}/>
   {f.state!=='sending'&&<Message role="region" className="wf-response wf-host-response" aria-label={L('主持人追问回复','Host follow-up response')}>
    <MessageContent><MessageHeader>{L('主持人','Host')}</MessageHeader>
-   {f.reply&&<Markdown text={f.reply}/>}
+   {f.reply&&<div data-discussion-answer={f.id}><Markdown text={f.reply}/></div>}
    {['queued','processing'].includes(f.state)&&<p role="status" className="wf-muted">{L('主持人正在处理这条消息，专家继续工作。','The host is processing this message while experts keep working.')}</p>}
    {f.state==='superseded'&&<p className="wf-muted">{L('已处理重新发送的消息。','The resent message has been processed.')}</p>}
    {f.error&&<Alert variant="destructive"><AlertDescription>{f.error}</AlertDescription></Alert>}
@@ -85,7 +85,7 @@ export function DiscussionHostReply({requestId,host,participants,children}:{requ
   {activity?.reasoningCleared&&<small>{L('本轮思考记录已清理','Reasoning for this turn was cleared')}</small>}
   {activity?.reasoning&&!thinking&&<div className="wf-host-trace"><ThinkingWindow key={activity.id} text={activity.reasoning} title={L('查看模型思考','View model reasoning')} live={false} disclosure={{open:reasoningOpen,onOpenChange:setReasoningOpen}}/></div>}
   {!live&&host.steps.length>1&&<ChatDisclosure className="wf-host-trace" open={stepsOpen} onOpenChange={setStepsOpen} heading={<>{L('查看协调过程','View coordination steps')} · {host.steps.length-1}</>}>{stepsOpen&&host.steps.slice(0,-1).map(s=><div key={s.id}><Markdown text={s.text}/></div>)}</ChatDisclosure>}
-  {(live?host.steps:host.steps.slice(-1)).map(step=><div key={step.id} ref={step===lastStep?stepSweep:undefined}><Markdown text={step.text}/></div>)}
+  {(live?host.steps:host.steps.slice(-1)).map(step=><div key={step.id} data-discussion-answer={step===lastStep&&step.text&&(step.action==='reply'||!live)?step.id:undefined} ref={step===lastStep?stepSweep:undefined}><Markdown text={step.text}/></div>)}
   {live&&<LiveTraceActivity activityId={activity?.id} highlight={!showStepSweep&&host.status!=='stopping'} waiting hasProgress={host.steps.length>0} label={phaseLabel}>
    {thinking&&activity?.reasoning?<ThinkingWindow sweepKey={activity.id} text={activity.reasoning} title="思考中" live disclosure={{open:reasoningOpen,onOpenChange:setReasoningOpen}}/>:null}
   </LiveTraceActivity>}

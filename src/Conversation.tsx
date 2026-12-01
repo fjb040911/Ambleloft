@@ -19,6 +19,7 @@ import TaskRequestSurface from './TaskRequestSurface';
 import ComposerAttachments from './ComposerAttachments';
 import {TraceDescription} from './components/ui/trace';
 import {Message,MessageContent} from './components/ui/message';
+import {answerScrollMotion} from './answer-scroll-motion';
 import {beginSendScroll,rememberSendOrigin} from './send-scroll';
 import PendingMessage from './PendingMessage';
 import {unwrapInputResult} from './input-action-result';
@@ -127,7 +128,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const returnToLatestUntil=useRef(0);
   const sendScroll=useRef<ReturnType<typeof beginSendScroll>>(undefined);
   useLayoutEffect(()=>()=>sendScroll.current?.cancel(),[visible,run.id]);
-  const answerAnchor=useRef<{id:string;offset:number|null}|null>(null);
+  const answerAnchor=useRef<{id:string;offset:number|null;motion?:ReturnType<typeof answerScrollMotion>}|null>(null);
   const pendingScrollId=useRef<string|undefined>(undefined);
   const pendingAlignment=useRef<AbortController|null>(null);
   const cancelReturnToLatest=()=>{pendingAlignment.current?.abort();returnToLatestUntil.current=0;answerAnchor.current=null;};
@@ -240,10 +241,13 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const latestMessage=latestTurn?.messages.at(-1);
   const answer=latestTurn?.final ?? (latestMessage?.role==='assistant'&&!latestMessage.kind&&!latestMessage.inputRecord?latestMessage:undefined);
   const answerId=answer?.id;
-  const previousAnswer=useRef(answerId);
+  const previousAnswer=useRef({answerId,turnId:latestTurnId});
   useLayoutEffect(()=>{
-    const fresh=previousAnswer.current!==answerId;
-    previousAnswer.current=answerId;
+    // Loading a page of completed history also changes the last answer ID.
+    // Only the turn already on screen, or a live turn, can start this motion.
+    const previous=previousAnswer.current;
+    const fresh=previous.answerId!==answerId&&(previous.turnId===latestTurnId||latestTurn?.active);
+    previousAnswer.current={answerId,turnId:latestTurnId};
     if(answerAnchor.current?.id!==answerId||!visible)answerAnchor.current=null;
     const viewport=scroll.current;
     if(!answerId||!visible||!viewport?.clientHeight)return;
@@ -253,34 +257,52 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     const article=viewport.querySelector<HTMLElement>(`[data-answer-id="${CSS.escape(answerId)}"]`);
     const content=article?.closest('[data-slot="message-scroller-content"]');
     if(!article||!content)return;
+    let frameId=0;
     const align=()=>{
       if(answerAnchor.current!==anchor||!article.isConnected)return;
       const bounds=article.getBoundingClientRect(),frame=viewport.getBoundingClientRect();
       const offset=bounds.top-frame.top;
       if(anchor.offset===null){
         if(!following.current)return;
+        const selection=window.getSelection();
+        if(selection&&!selection.isCollapsed&&viewport.contains(selection.anchorNode))return;
         const distanceToEnd=viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight;
-        // Stop following before the next bottom alignment would hide the
-        // opening. Short status updates can continue following normally.
         const longTrace=article.classList.contains('process-milestone')&&
-          bounds.height>=viewport.clientHeight/3&&offset-distanceToEnd<=14;
-        if(bounds.height<viewport.clientHeight&&!longTrace)return;
-        // Preserve the first visible line of a growing tool reply. Bring a
-        // whole screenful delivered at once to the usual message inset.
+          bounds.height>=viewport.clientHeight/3&&offset-distanceToEnd<=previousTurnPeek;
+        const completed=!!latestTurn?.final&&!latestTurn.active;
+        if(!completed&&bounds.height<viewport.clientHeight&&!longTrace)return;
         sendScroll.current?.cancel();
-        anchor.offset=14;
+        // Release the scroller's sticky user-message anchor at the current
+        // position, or its next resize will pull the answer back to the prompt.
+        const row=article.closest<HTMLElement>('[data-turn-id]');
+        if(row?.dataset.turnId){
+          const inset=parseFloat(getComputedStyle(content).paddingBlockStart)||0;
+          scrollToMessage(row.dataset.turnId,{align:'start',scrollMargin:row.getBoundingClientRect().top-frame.top-inset,behavior:'instant'});
+        }
+        // Keep an already readable opening exactly where it appeared. Only
+        // bring it into view when the reader is still following the answer.
+        anchor.motion=answerScrollMotion(offset,bounds.height,viewport.clientHeight);
+        anchor.offset=offset;
         following.current=false;onFollowingChange(false);
       }
-      const delta=offset-anchor.offset;
-      if(Math.abs(delta)>0.5)viewport.scrollTop+=delta;
+      let target=anchor.offset;
+      if(anchor.motion){
+        const sample=anchor.motion(performance.now());
+        target=anchor.offset=sample.offset;
+        if(!sample.moving)delete anchor.motion;
+        else if(!frameId)frameId=requestAnimationFrame(()=>{frameId=0;align();});
+      }
+      const delta=offset-target;
+      if(Math.abs(delta)>0.5)viewport.scrollTo({top:viewport.scrollTop+delta,behavior:'instant'});
       savedTop.current=viewport.scrollTop;
     };
     align();
     const observer=new ResizeObserver(align);
     observer.observe(content);
     observer.observe(article);
-    return ()=>observer.disconnect();
-  },[answerId,latestTurn?.final?.id,latestTurn?.active,windowed,floatingHost,visible,onFollowingChange]);
+    observer.observe(viewport);
+    return ()=>{observer.disconnect();cancelAnimationFrame(frameId);};
+  },[answerId,latestTurnId,latestTurn?.final?.id,latestTurn?.active,windowed,floatingHost,visible,onFollowingChange,scrollToMessage]);
   const deliveries=useInputDeliveries(run.id);
   const [inputSelection,setInputSelection]=useState<{id:string;key:number}>();
   const openInput=useCallback((id:string)=>{setInputSelection({id,key:Date.now()});onOpenInput?.(id);},[onOpenInput]);
@@ -640,17 +662,92 @@ const FrozenConversationBody=memo(ConversationBody,(previous,next)=>previous.run
 
 function sameItems(a:readonly unknown[]|undefined,b:readonly unknown[]|undefined){return a===b||(a?.length||0)===(b?.length||0)&&(a||[]).every((item,index)=>item===b?.[index]);}
 function sameTurn(a:ConversationTurn,b:ConversationTurn){return a.user===b.user&&a.final===b.final&&a.active===b.active&&a.startingSubagents===b.startingSubagents&&a.outcome===b.outcome&&a.plan===b.plan&&a.model===b.model&&sameItems(a.messages,b.messages)&&sameItems(a.tools,b.tools)&&sameItems(a.artifacts,b.artifacts);}
+// React can move a keyed article when its process folds. Chromium clears the
+// selection on a DOM move, even when both text nodes keep their identity.
+function captureAnswerSelection(article:HTMLElement){
+ const body=article.querySelector<HTMLElement>('.markdown,.trace-markdown')||article;
+ const selection=window.getSelection();
+ if(!selection||selection.isCollapsed||!body.contains(selection.anchorNode)||!body.contains(selection.focusNode))return;
+ function endpoint(node:Node,offset:number){
+  const range=document.createRange();
+  range.selectNodeContents(body);
+  range.setEnd(node,offset);
+  return {node,offset,textOffset:range.toString().length};
+ }
+ return {anchor:endpoint(selection.anchorNode!,selection.anchorOffset),focus:endpoint(selection.focusNode!,selection.focusOffset)};
+}
+
+function restoreAnswerSelection(article:HTMLElement,saved:ReturnType<typeof captureAnswerSelection>){
+ if(!saved)return;
+ const body=article.querySelector<HTMLElement>('.markdown,.trace-markdown')||article;
+ function resolve(point:NonNullable<typeof saved>['anchor']):[Node,number]{
+  if(body.contains(point.node)){
+   const length=point.node.nodeType===Node.TEXT_NODE?point.node.textContent!.length:point.node.childNodes.length;
+   if(point.offset<=length)return [point.node,point.offset];
+  }
+  let remaining=point.textOffset;
+  const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
+  while(walker.nextNode()){
+   const length=walker.currentNode.textContent!.length;
+   if(remaining<=length)return [walker.currentNode,remaining];
+   remaining-=length;
+  }
+  return [body,body.childNodes.length];
+ }
+ window.getSelection()?.setBaseAndExtent(...resolve(saved.anchor),...resolve(saved.focus));
+}
+
+type AnswerLayoutProps={turn:ConversationTurn;children:ReactNode};
+class AnswerLayout extends Component<AnswerLayoutProps>{
+ private element:HTMLDivElement|null=null;
+ private setElement=(element:HTMLDivElement|null)=>{this.element=element;};
+ getSnapshotBeforeUpdate(previous:AnswerLayoutProps){
+  const {turn}=this.props,answer=turn.final;
+  if(!answer||(previous.turn.final?.id===answer.id&&previous.turn.active===turn.active))return null;
+  const viewport=this.element?.closest<HTMLElement>('.conversation-scroll');
+  const selector=`[data-answer-id="${CSS.escape(answer.id)}"]`;
+  const old=this.element?.querySelector<HTMLElement>(selector);
+  if(!old||!viewport?.clientHeight)return null;
+  const bounds=old.getBoundingClientRect(),view=viewport.getBoundingClientRect();
+  if(bounds.bottom<=view.top||bounds.top>=view.bottom)return null;
+  // The legacy process renderer may hand this message to the final renderer.
+  // Match the visible paragraph when wrapping differs between the two layouts.
+  const blocks=Array.from(old.querySelectorAll<HTMLElement>(':is(.markdown,.trace-markdown) > *'));
+  const index=bounds.top>=view.top?-1:blocks.findIndex(block=>block.getBoundingClientRect().bottom>view.top);
+  const anchor=blocks[index]||old;
+  return {viewport,selector,index,offset:anchor.getBoundingClientRect().top-view.top,selection:captureAnswerSelection(old)};
+ }
+ componentDidUpdate(_previous:AnswerLayoutProps,_state:unknown,saved:ReturnType<AnswerLayout['getSnapshotBeforeUpdate']>){
+  if(!saved)return;
+  const answer=this.element?.querySelector<HTMLElement>(saved.selector);
+  if(!answer)return;
+  restoreAnswerSelection(answer,saved.selection);
+  const anchor=answer.querySelectorAll<HTMLElement>(':is(.markdown,.trace-markdown) > *')[saved.index]||answer;
+  const delta=anchor.getBoundingClientRect().top-saved.viewport.getBoundingClientRect().top-saved.offset;
+  // Near the top there may be too little scroll range to absorb a folded
+  // trace. Retain just that visible space above the answer in this session.
+  if(this.element&&delta < -saved.viewport.scrollTop-.5){
+   this.element.style.paddingBlockStart=((parseFloat(this.element.style.paddingBlockStart)||0)-delta-saved.viewport.scrollTop)+'px';
+  }
+  if(Math.abs(delta)>.5)saved.viewport.scrollTop+=delta;
+ }
+ render(){return <div className="turn-response" ref={this.setElement}>{this.props.children}</div>;}
+}
+
 type TurnTranscriptProps={turn:ConversationTurn;run:AgentRun;requests:import('./types').PersistentInputRequest[];allRequests:import('./types').PersistentInputRequest[];deliveries:import('./types').InputDelivery[];nativePending:string[];onOpenInput(id:string):void;onToggle():void;paused:boolean;status:string;hidePrompt:boolean;language:string;openFile?(file:import('./types').DeliveredFile):void;openReference?(path:string):void;openChanges(changes:import('./types').TurnFileChanges):void};
 const TurnTranscript=memo(function TurnTranscript({turn,run,requests,allRequests,deliveries,nativePending,onOpenInput,onToggle,paused,status,hidePrompt,openFile,openReference,openChanges}:TurnTranscriptProps){
+ const response=(message:ConversationTurn['user'],final:boolean)=><Message key={message.id} data-answer-id={message.id} role="article" aria-label={t('助手消息')}><MessageContent><WeKnoraAnswer tools={final?turn.tools:[]} runId={run.id} answer={message.text}><MessageBody message={message} onFileLink={openReference}/></WeKnoraAnswer></MessageContent></Message>;
  return <>
   {turn.user.modelChange&&<div className="turn-duration">{t('已切换模型：')}{turn.user.modelChange}</div>}
   {!hidePrompt&&<UserMessage message={turn.user.formSubmissionId?undefined:turn.user} context={<SkillTags snapshots={turn.user.skills}/>} text={allRequests.some(r=>r.deliveryId&&r.deliveryId===turn.user.formSubmissionId)?t('已提交补充信息'):turn.user.text}/>}
-  <div className="turn-response">
-   {turn.messages.filter(message=>isConversationMessage(message)&&!isCompletedPlan(message,turn)&&message.id!==turn.final?.id).map(message=>message.role==='user'?<UserMessage key={message.id} message={message} text={message.text}/>:<Message key={message.id} data-answer-id={message.id} role="article" aria-label={t('助手消息')}><MessageContent><MessageBody onFileLink={openReference} message={message}/></MessageContent></Message>)}
-   <TurnProgress allRequests={allRequests} requests={requests} deliveries={deliveries} nativePending={nativePending} onOpenInput={onOpenInput} paused={paused} onToggle={onToggle} turn={turn} status={status} duration={turn.user.timing?.outcome&&!turn.active?<Duration timing={turn.user.timing}/>:null}/>
-   {turn.final&&<Message data-answer-id={turn.final.id} role="article" aria-label={t('助手消息')}><MessageContent><WeKnoraAnswer tools={turn.tools} runId={run.id} answer={turn.final.text}><MessageBody message={turn.final} onFileLink={openReference}/></WeKnoraAnswer></MessageContent></Message>}
+  <AnswerLayout turn={turn}>
+   {[
+    ...turn.messages.filter(message=>isConversationMessage(message)&&!isCompletedPlan(message,turn)&&message.id!==turn.final?.id).map(message=>message.role==='user'?<UserMessage key={message.id} message={message} text={message.text}/>:response(message,false)),
+    <TurnProgress key="turn-progress" allRequests={allRequests} requests={requests} deliveries={deliveries} nativePending={nativePending} onOpenInput={onOpenInput} paused={paused} onToggle={onToggle} turn={turn} status={status} duration={turn.user.timing?.outcome&&!turn.active?<Duration timing={turn.user.timing}/>:null}/>,
+    turn.final&&response(turn.final,true),
+   ]}
    <TurnFiles run={run} turnKey={turn.user.id} openFile={openFile} openReference={openReference} openChanges={openChanges}/>{!turn.active&&<TurnActions turn={turn} runId={run.id}/>}
-  </div>
+  </AnswerLayout>
  </>;
 },(a,b)=>a.turn===b.turn&&a.paused===b.paused&&a.status===b.status&&a.hidePrompt===b.hidePrompt&&a.language===b.language&&a.run.id===b.run.id&&a.run.cwd===b.run.cwd&&a.run.archivedAt===b.run.archivedAt&&sameItems(a.run.fileChanges,b.run.fileChanges)&&sameItems(a.requests,b.requests)&&sameItems(a.allRequests,b.allRequests)&&sameItems(a.deliveries,b.deliveries)&&sameItems(a.nativePending,b.nativePending)&&a.onOpenInput===b.onOpenInput&&a.onToggle===b.onToggle&&a.openFile===b.openFile&&a.openReference===b.openReference&&a.openChanges===b.openChanges);
 

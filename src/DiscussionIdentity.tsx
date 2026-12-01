@@ -26,7 +26,7 @@ export function ExpertOutputPreview({participant:p}:{participant:SpaceParticipan
  const starting=!p.runId&&['preparing','started'].includes(p.status);
  const awaiting=['preparing','started','running'].includes(p.status);
  return <div className="wf-output">
-  {p.output&&<Markdown text={p.output}/>}
+  {p.output&&<div data-discussion-answer={p.employeeId}><Markdown text={p.output}/></div>}
   {awaiting&&<LiveTraceActivity label={starting?L('正在启动专家','Starting experts'):L('等待专家回复…','Waiting for the expert…')}/>}
   {!p.output&&['completed','failed','error','interrupted'].includes(p.status)&&<p>{L('本次未产生回复。','No response was produced.')}</p>}
   {p.outputTruncated&&<p>{L('仅显示回复预览，打开执行记录可查看全文。','Response preview. Open the execution record for the full text.')}</p>}
