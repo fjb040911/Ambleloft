@@ -3,7 +3,7 @@ const {compileCondition}=require('./condition.cjs');const {failure}=require('./h
 const codeOf=e=>e.code||String(e.message).split(':')[0];
 function redactInput(value){if(Array.isArray(value))return value.map(redactInput);if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,/secret|token|password|credential|authorization|api.?key/i.test(k)?'[redacted]':redactInput(v)]));return value;}
 class OperationRouter{
- constructor({service,confirm,workspace,publishWorkspace,openConversation}){Object.assign(this,{service,confirm,workspace,publishWorkspace,openConversation});this.pending=new Set();}
+ constructor({service,confirm,workspace,publishWorkspace,openConversation,prepareOperation}){Object.assign(this,{service,confirm,workspace,publishWorkspace,openConversation,prepareOperation});this.pending=new Set();}
  item(id){const item=this.service.items.find(i=>i.kind==='package'&&i.manifest.operations?.some(op=>op.id===id));if(!item)throw failure('NOT_FOUND','Operation not found');if(!item.enabled||!item.trusted||item.pending)throw failure('FORBIDDEN','Extension unavailable');return item;}
  async check(binding){const {context,operation,input,item}=binding;await context.validate?.();if(context.signal?.aborted)throw failure('CANCELLED','Cancelled');const current=this.item(operation.id);if(current.generation!==item.generation||current.active!==item.active)throw failure('FORBIDDEN','Extension changed');
   if(!operation.exposeTo.includes(context.caller)||context.extensionId&&context.extensionId!==item.id)throw failure('FORBIDDEN','Operation is not exposed');
@@ -36,6 +36,8 @@ class OperationRouter{
     if(answer.remember===true&&eligible&&!context.form&&!context.message)await this.service.database.call('writeSetting',{key,value:true});
    }
    await this.check(binding);
+   const preparation=this.prepareOperation?.(binding);
+   if(preparation){await preparation;await this.check(binding);}
    const value=await this.service.hosts.invoke(item.id,operationId,input,{signal:abort.signal,caller:context.caller,form:context.form,message:context.message,projectId:binding.projectId,timeout:operation.timeoutMs,guard:()=>this.check(binding),onDispatch:async()=>{await context.onDispatch?.();binding.started=true;},resources:(method,params)=>this.resource(binding,method,params)});
    await this.check(binding);return {ok:true,value};
   }catch(error){const code=require('./errors.cjs').publicCode({code:codeOf(error)});return {ok:false,error:{code,message:code==='INTERNAL'?'Operation failed':code,requestId,effectStatus:binding?.started?'unknown':'notStarted'}};}

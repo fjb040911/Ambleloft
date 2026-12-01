@@ -9,7 +9,10 @@ export function useComposerReceipt(scope:string,restore:(receipt:ComposerReceipt
  });
  const currentScope=useRef(scope);currentScope.current=scope;
  const active=useMemo(()=>({current:record}),[scope]);active.current=record;
- const live=useMemo(()=>({current:false}),[scope]),callbacks=useMemo(()=>({current:{restore,onAccepted}}),[scope]);callbacks.current={restore,onAccepted};
+ // A normal acknowledgement may commit in a React transition. Keep its ID
+ // while the pending UI is visible so only recovered or uncertain sends poll.
+ const localRequest=useMemo<{id?:string}>(()=>({}),[scope]);
+ const callbacks=useMemo(()=>({current:{restore,onAccepted}}),[scope]);callbacks.current={restore,onAccepted};
  const check=async(r:ComposerReceipt)=>{
   if(!window.desktop?.composerSendStatus)return 'unknown';
   const result=await window.desktop.composerSendStatus({clientMutationId:r.id,runId:r.runId,kind:r.kind});
@@ -19,15 +22,16 @@ export function useComposerReceipt(scope:string,restore:(receipt:ComposerReceipt
   return result.state;
  };
  useEffect(()=>{
-  if(record?.state!=='sending'||live.current)return;
+  if(record?.state!=='sending'||localRequest.id===record.id)return;
   let closed=false,timer:ReturnType<typeof setTimeout>;
   const poll=async()=>{try{await check(record);}catch{/* Unknown delivery is never retried automatically. */}if(!closed)timer=setTimeout(poll,1000);};
   void poll();return()=>{closed=true;clearTimeout(timer);};
  },[record]);
- return {pending:record?.state==='sending',error,record,
-  begin(text:string,options:ComposerOptions,kind:'start'|'append'|'discussion',runId?:string,restoreDraft=true){const previous=active.current;const retry=previous?.state==='failed'&&previous.text===text&&previous.kind===kind&&previous.runId===runId&&optionsKey(previous.options)===optionsKey(options);const next:ComposerReceipt={id:retry?previous.id:crypto.randomUUID(),text,options,kind,runId,restoreDraft,state:'sending'};writeDraft(scope+':receipt',next);live.current=true;active.current=next;setRecord(next);return next.id;},
-  accepted(){live.current=false;const r=active.current;if(r){active.current={...r,state:'accepted'};setRecord(active.current);}},
-  async uncertain(){live.current=false;const r=active.current;if(!r)return;if(!window.desktop?.composerSendStatus){active.current={...r,state:'failed'};setRecord(active.current);callbacks.current.restore(r);return;}try{await check(r);}catch{}// Keep a new identity for the effect dependency when a failed reply needs polling.
+ const pending=record?.state==='sending';
+ return {pending,reconciling:pending&&localRequest.id!==record.id,error,record,
+  begin(text:string,options:ComposerOptions,kind:'start'|'append'|'discussion',runId?:string,restoreDraft=true){const previous=active.current;const retry=previous?.state==='failed'&&previous.text===text&&previous.kind===kind&&previous.runId===runId&&optionsKey(previous.options)===optionsKey(options);const next:ComposerReceipt={id:retry?previous.id:crypto.randomUUID(),text,options,kind,runId,restoreDraft,state:'sending'};writeDraft(scope+':receipt',next);localRequest.id=next.id;active.current=next;setRecord(next);return next.id;},
+  accepted(){const r=active.current;if(r){active.current={...r,state:'accepted'};setRecord(active.current);}},
+  async uncertain(){localRequest.id=undefined;const r=active.current;if(!r)return;if(!window.desktop?.composerSendStatus){active.current={...r,state:'failed'};setRecord(active.current);callbacks.current.restore(r);return;}try{await check(r);}catch{}// Keep a new identity for the effect dependency when a failed reply needs polling.
    if(active.current?.state==='sending')setRecord({...r});
   },
  };

@@ -317,6 +317,11 @@ main.chat-main { --dock-surface: var(--chat-canvas); background: var(--chat-canv
 .conversation-turn { --turn-gap: 24px; scroll-margin-top: 14px; margin-bottom: var(--turn-gap); }
 /* A pending turn nests inside the previous scroll item until it receives an ID. */
 .conversation-pending-turn { padding-top: var(--turn-gap, 24px); }
+.conversation-pending-turn .pending-message { display: flow-root; margin-bottom: 0; }
+/* Give sending, the first progress rows and a short reply the same minimum space. */
+.conversation-scroll .pending-message::after,
+.conversation-scroll .turn-response { display: flow-root; min-block-size: 5rem; }
+.conversation-scroll .pending-message::after { content: ""; }
 
 @media(max-width:900px) { .conversation-body .conversation-content { padding-left: 8px; } }
 /* Project and conversation navigation */

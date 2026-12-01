@@ -1,9 +1,9 @@
 import {test,expect,type Page} from '@playwright/test';
-async function setup(page:Page,existing=false,longHistory=false,interrupted=false){
+async function setup(page:Page,existing=false,longHistory:boolean|number=false,interrupted=false){
  await page.addInitScript(({existing,longHistory,interrupted})=>{
   const w=window as any,provider={id:'p',name:'Fixture',configured:true,model:'fixture',models:['fixture'],baseUrl:'http://localhost/v1'};
   const run={id:'run',title:'已有任务',providerId:'p',model:'fixture',baseUrl:provider.baseUrl,status:interrupted?'interrupted':'completed',error:interrupted?'已停止，请核实结果后继续。':'',createdAt:new Date().toISOString(),messages:[{id:'u',role:'user',text:'之前的问题'},{id:'a',role:'assistant',phase:'final_answer',text:'之前的回复'}],tools:[],approvals:[],questions:[]};
-  if(longHistory)run.messages=Array.from({length:12},(_,i)=>[{id:'u'+i,role:'user',text:'历史问题 '+i},{id:'a'+i,role:'assistant',phase:'final_answer',text:('历史回答 '+i+'\n\n').repeat(12)}]).flat();
+  if(longHistory)run.messages=Array.from({length:typeof longHistory==='number'?longHistory:12},(_,i)=>[{id:'u'+i,role:'user',text:'历史问题 '+i},{id:'a'+i,role:'assistant',phase:'final_answer',text:('历史回答 '+i+'\n\n').repeat(12)}]).flat();
   let listener:any;w.__calls=0;
   w.desktop={getProvider:async()=>provider,listProviders:async()=>({defaultId:'p',providers:[provider]}),getDevice:async()=>({name:'Test',memoryGB:32}),readWorkspace:async()=>({layoutMode:'classic',projects:[],tasks:[],theme:'light'}),saveWorkspace:async()=>{},listRuns:async()=>existing?[run]:[],onRun:(fn:any)=>{listener=fn;return()=>{};},onCommand:()=>()=>{},skills:{list:async()=>[]},extensions:{list:async()=>({capabilities:{},installed:[]})},
    startRun:(input:any)=>{w.__calls++;w.__input=input;return new Promise((resolve,reject)=>{w.__reject=()=>reject(Error('测试发送失败'));w.__accept=(detailDelay=0)=>{const next={...run,status:'running',error:'',messages:[...(existing?run.messages:[]),{id:'new',role:'user',text:input.prompt}]};if(detailDelay)setTimeout(()=>listener(next),detailDelay);else listener(next);resolve(next);};});},stopRun:async()=>{}
@@ -25,6 +25,22 @@ test('follow-up clears immediately and failure preserves both submitted and newl
 });
 test('acknowledged follow-up replaces the placeholder once and retains the next draft',async({page})=>{
  await setup(page,true);await page.emulateMedia({reducedMotion:'reduce'});await page.evaluate(()=>document.documentElement.dataset.theme='dark');const input=page.locator('.followup textarea');await input.fill('继续分析');await input.press('Enter');await expect(page.getByLabel('正在发送的消息')).toBeVisible();await input.fill('下一条草稿');await page.screenshot({path:'test-results/followup-sending-dark.png',animations:'disabled'});await page.evaluate(()=>(window as any).__accept());await expect(page.getByLabel('正在发送的消息')).toHaveCount(0);await expect(page.getByLabel('你的消息',{exact:true})).toHaveCount(2);await expect(input).toHaveValue('下一条草稿');
+});
+
+test('the send icon stays busy until the acknowledged follow-up is visible',async({page})=>{
+ await setup(page,true);
+ const input=page.getByRole('textbox',{name:'继续对话'});
+ const busyButton=page.getByRole('button',{name:'正在发送…',exact:true});
+ await input.fill('检查回执交接');await input.press('Enter');
+ await expect(busyButton).toBeVisible();
+ const bounds=await busyButton.boundingBox();
+ await page.evaluate(()=>(window as any).__accept(400));
+ await input.fill('下一条草稿');await input.press('Enter');
+ await expect(busyButton).toBeDisabled();
+ await expect(input).toHaveValue('下一条草稿');
+ await expect(page.getByRole('button',{name:'停止',exact:true})).toBeVisible();
+ expect(await page.getByRole('button',{name:'停止',exact:true}).boundingBox()).toEqual(bounds);
+ expect(await page.evaluate(()=>(window as any).__calls)).toBe(1);
 });
 
 for(const interrupted of [false,true])test(`long conversation stays at the latest message during send and acknowledgement (interrupted=${interrupted})`,async({page})=>{
@@ -117,4 +133,63 @@ for(const mode of ['new','short','bottom'] as const)test(`Enter moves the bubble
  expect(new Set(positions).size).toBeGreaterThan(2);
  expect(positions[0]-positions.at(-1)!).toBeGreaterThan(15);
  expect(positions.every((y,i)=>i===0||y<=positions[i-1]+2)).toBe(true);
+});
+
+for(const scenario of [
+ {name:'one line',text:'单行续聊'},
+ {name:'explicit newlines',text:Array.from({length:18},(_,i)=>'第 '+(i+1)+' 行').join('\n')},
+ {name:'taller than the viewport',text:Array.from({length:38},(_,i)=>'超长消息第 '+(i+1)+' 行').join('\n'),width:760,tall:true},
+ {name:'windowed history',text:Array.from({length:34},(_,i)=>'分行续聊 '+i).join('\n'),width:760,tall:true,historyTurns:32},
+ {name:'wrapped at narrow width',text:'这段消息会随窗口宽度自动换行。'.repeat(12),width:720},
+ {name:'after an interruption',text:'请继续上一轮\n并整理结论',interrupted:true},
+])test(`settled bubble stays in place through a late receipt: ${scenario.name}`,async({page})=>{
+ await setup(page,true,scenario.historyTurns||true,scenario.interrupted);
+ if(scenario.width)await page.setViewportSize({width:scenario.width,height:740});
+ const input=page.getByRole('textbox',{name:'继续对话'});
+ const viewport=page.locator('.conversation-scroll:visible');
+ await expect(input).toBeVisible();
+ await input.fill(scenario.text);
+ await input.press('Enter');
+ const pending=page.getByLabel('正在发送的消息');
+ await expect(pending).toContainText(scenario.text);
+ await expect(pending.getByRole('status')).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'正在发送…',exact:true}).locator('[data-slot=spinner]')).toBeVisible();
+ await expect(page.getByText('正在确认发送结果…',{exact:true})).toHaveCount(0);
+ if(scenario.tall){
+  const bubble=pending.locator('[data-slot=bubble-content]');
+  const frame=(await viewport.boundingBox())!;
+  await expect.poll(async()=>(await bubble.boundingBox())!.y-frame.y).toBeLessThan(55);
+  expect((await bubble.boundingBox())!.y).toBeGreaterThanOrEqual(frame.y);
+ }else{
+  await expect.poll(()=>viewport.evaluate(el=>Math.abs(el.scrollHeight-el.scrollTop-el.clientHeight))).toBeLessThan(1);
+ }
+ await page.waitForFunction(()=>!document.getAnimations().some(a=>(a.effect as KeyframeEffect)?.target?.matches('[data-slot=message-content]')));
+ const positions=await page.evaluate(async text=>{
+  const frames:(number|null)[]=[];
+  let savedFrames=0;
+  const pending=document.querySelector<HTMLElement>('.pending-message [data-slot=bubble-content]')!;
+  let top=pending.getBoundingClientRect().top;
+  let still=0;
+  for(let i=0;i<120&&still<4;i++){
+   await new Promise(requestAnimationFrame);
+   const next=pending.getBoundingClientRect().top;
+   still=next===top?still+1:0;
+   top=next;
+  }
+  if(still<4)throw Error('Outgoing message did not settle');
+  frames.push(top);
+  (window as any).__accept(80);
+  while(savedFrames<4&&frames.length<150){
+   await new Promise(requestAnimationFrame);
+   const bubbles=[...document.querySelectorAll<HTMLElement>('[data-slot=bubble-content]')].filter(el=>el.textContent===text&&el.getClientRects().length);
+   frames.push(bubbles.length===1?bubbles[0].getBoundingClientRect().top:null);
+   if(bubbles[0]?.closest('[data-turn-id="new"]'))savedFrames++;
+  }
+  return {frames,savedFrames};
+ },scenario.text);
+ expect(positions.savedFrames).toBe(4);
+ expect(positions.frames).not.toContain(null);
+ const ys=positions.frames as number[];
+ expect(Math.max(...ys)-Math.min(...ys)).toBeLessThanOrEqual(1);
+ await expect(input).toHaveValue('');
 });

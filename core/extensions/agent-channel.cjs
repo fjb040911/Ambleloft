@@ -1,7 +1,7 @@
 // One ephemeral, authenticated MCP endpoint per host-owned execution context.
 const http=require('node:http');const {randomBytes,timingSafeEqual}=require('node:crypto');
 const {uiDataSchema}=require('../ui/data-schema.cjs');
-const TOOLS=[{name:'extension_list_operations',description:'List authorized extension operations for this task project.',inputSchema:{type:'object',properties:{},additionalProperties:false}},{name:'extension_invoke_operation',description:'Invoke an operation returned by extension_list_operations. Host authorization and confirmation always apply. Never retry an unknown outcome automatically.',inputSchema:{type:'object',properties:{operationId:{type:'string'},input:{type:'object'}},required:['operationId','input'],additionalProperties:false}}];
+const TOOLS=[{name:'extension_list_operations',description:'Read the current authorized operations for installed extensions and connectors in this task. Use this to answer capability questions, including after an upgrade. Use view=summary for a compact capability overview. Listing operations does not execute them.',inputSchema:{type:'object',properties:{view:{type:'string',enum:['summary']}},additionalProperties:false}},{name:'extension_invoke_operation',description:'Invoke an operation returned by extension_list_operations. Host authorization and confirmation always apply. Never retry an unknown outcome automatically.',inputSchema:{type:'object',properties:{operationId:{type:'string'},input:{type:'object'}},required:['operationId','input'],additionalProperties:false}}];
 async function createAgentChannel({list,invoke,tools,resource,skillCatalog,forms,skills,ui,inputs,remote,creation,collaboration}){
  const token=randomBytes(32).toString('hex'),controllers=new Set();let closed=false,paused=false;
  const server=http.createServer(async(req,res)=>{
@@ -41,7 +41,10 @@ async function createAgentChannel({list,invoke,tools,resource,skillCatalog,forms
     else if(forms&&m.params.name==='forms_read_submission'&&typeof args.submissionId==='string'&&Object.keys(args).length===1)value=await forms.read(args.submissionId);
     else if(forms&&m.params.name==='forms_list')value=await forms.list();
     else if(forms&&m.params.name==='forms_present'&&typeof args.key==='string')value=await forms.present(args);
-    else if(list&&m.params.name===TOOLS[0].name&&Object.keys(args).length===0)value=await list(abort.signal);
+    else if(list&&m.params.name===TOOLS[0].name&&(Object.keys(args).length===0||(args.view==='summary'&&Object.keys(args).length===1))){
+     const operations=await list(abort.signal);
+     value=args.view==='summary'?operations.map(({id,title,effect})=>({id,title,effect})):operations;
+    }
     else if(invoke&&m.params.name===TOOLS[1].name&&typeof args.operationId==='string'&&args.input&&typeof args.input==='object'&&!Array.isArray(args.input)&&Object.keys(args).every(k=>['operationId','input'].includes(k)))value=await invoke(args.operationId,args.input,abort.signal);
     else if(tools&&(await tools(abort.signal)).some(t=>t.name===m.params.name)&&args&&typeof args==='object'&&!Array.isArray(args)){direct=true;value=await invoke(m.params.name,args,abort.signal);}
     else throw Error('Invalid tool arguments');

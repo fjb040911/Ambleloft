@@ -179,3 +179,26 @@ test('retry a failed reply in place while keeping the conversation and draft',as
  await expect(composer).toHaveValue('尚未发送');
  expect(await page.evaluate(()=>(window as any).spaceQA.calls.filter((c:any)=>c.action==='host').length)).toBe(1);
 });
+
+test('a multiline expert message keeps its bubble and roster through the send receipt',async({page})=>{
+ await prepare(page);
+ const input=page.getByLabel('这次想推进什么？');
+ await input.fill('讨论工单');await input.press('Enter');
+ await expect(page.getByRole('combobox',{name:'谁来使用？'})).toBeVisible();
+ await page.setViewportSize({width:800,height:850});
+ await page.evaluate(()=>{
+  const api=window.desktop!.spaces!,start=api.start;
+  api.start=async args=>{
+   await new Promise<void>(resolve=>{document.addEventListener('accept-expert-round',()=>resolve(),{once:true});});
+   return start(args);
+  };
+ });
+ const text='@文案员工 请检查说明\n列出三个例子\n给出修改建议';
+ await input.fill(text);await input.press('Enter');
+ const pending=page.getByLabel('正在发送的消息',{exact:true});
+ await expect(pending.getByRole('navigation',{name:'本轮专家进展'})).toContainText('文案员工');
+ const bubble=await pending.locator('[data-slot=bubble-content]').elementHandle();
+ await page.evaluate(()=>document.dispatchEvent(new Event('accept-expert-round')));
+ await expect(pending).toHaveCount(0);
+ expect(await bubble!.evaluate(el=>el.isConnected&&el.closest('.wf-request')?.querySelector('.wf-discussion-roster')?.textContent?.includes('文案员工'))).toBe(true);
+});

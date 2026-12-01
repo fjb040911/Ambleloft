@@ -198,7 +198,27 @@ app.whenReady().then(async () => {
   const {PageHost}=require('./extensions/page-host.cjs');
   pageHost=new PageHost({electron:require('electron'),registry:windows,service:services.extensions,workspace:store,locale:app.getLocale(),external:async(owner,url)=>{try{const target=new URL(url);if(!['https:','http:'].includes(target.protocol)||target.username||target.password)return;const answer=await hostDialog('showMessageBox',owner,{type:'question',message:'在系统浏览器打开链接？',detail:target.href,buttons:['取消','打开'],defaultId:0,cancelId:0});if(answer.response===1)await shell.openExternal(target.href);}catch{}}});
   const {OperationRouter}=require('../core/extensions/operations.cjs');
+  const easyeda=new (require('./extensions/easyeda-bridge.cjs').EasyedaBridge)(dataRoot,(url,options)=>require('electron').net.fetch(url,options));
+  app.once('will-quit',()=>easyeda.stop());
+  async function managedEasyeda(generation){
+    const rows=await catalogService.mappings();
+    const item=extensionService().items.find(row=>row.id==='amble.easyeda');
+    return !!(item?.enabled&&item.trusted&&!item.pending&&item.generation===generation&&rows.some(row=>!row.pending&&
+      row.sourceId==='curated'&&row.listingId===item.id&&row.entityId===item.id&&row.installedRevision===item.active));
+  }
+  ipcMain.handle('extensions:easyeda',async(event,input)=>{
+    authorize(event);
+    if(!await managedEasyeda(input?.generation))throw Error('CONNECTOR_UNAVAILABLE');
+    if(input.action==='status')return easyeda.status();
+    if(input.action==='verify')return easyeda.verify(input);
+    if(input.action!=='connect')throw Error('INVALID_ARGUMENT');
+    await easyeda.ensure();
+    if(!await managedEasyeda(input.generation))throw Error('CONNECTOR_UNAVAILABLE');
+    return easyeda.status();
+  });
   const operationRouter=new OperationRouter({service:services.extensions,workspace:store,
+   prepareOperation:({operation,item})=>operation.id==='amble.easyeda.windows'
+     ? managedEasyeda(item.generation).then(managed=>managed&&easyeda.ensure()) : undefined,
    confirm:(binding,payload)=>{const owner=binding.context.owner;if(!owner||owner.window.isDestroyed())throw Object.assign(Error('INTERACTION_REQUIRED'),{code:'INTERACTION_REQUIRED'});return pageHost.interactions.request(owner,payload,binding.abort.signal);},
    publishWorkspace:state=>windows.broadcast(profileId,'workspace:event',state),
    openConversation:async(context,ref)=>{const owner=context.owner;if(!owner||owner.window.isDestroyed())throw Object.assign(Error('INTERACTION_REQUIRED'),{code:'INTERACTION_REQUIRED'});owner.window.webContents.send('extension:open-conversation',ref);owner.window.focus();}
@@ -222,7 +242,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('task-app:close',(event,input)=>taskApps.close(authorize(event),input.sessionId));
   ipcMain.handle('task-app:rpc',(event,input)=>taskApps.rpc(authorize(event),input.sessionId,input.message));
   services.extensions.options.invalidatePages=id=>{operationRouter.invalidate(id);pageHost.invalidate(id);taskApps.invalidate(id);};
-  services.extensions.options.pageChanged=async(id,action)=>{if(catalogService?.updates && ['commit','remove'].includes(action))await catalogService.updates.notify(id,null).catch(()=>{});operationRouter.invalidate(id);pageHost.changed(id,action);taskApps.invalidate(id);if(['commit','remove'].includes(action)||action==='enable'&&!services.extensions.items.find(item=>item.id===id)?.enabled)await inputRequests.invalidateOrigin('extension:'+id);};
+  services.extensions.options.pageChanged=async(id,action)=>{
+    if(id==='amble.easyeda'&&(['commit','remove'].includes(action)||action==='enable'&&!services.extensions.items.find(item=>item.id===id)?.enabled))easyeda.stop();
+    if(catalogService?.updates && ['commit','remove'].includes(action))await catalogService.updates.notify(id,null).catch(()=>{});operationRouter.invalidate(id);pageHost.changed(id,action);taskApps.invalidate(id);if(['commit','remove'].includes(action)||action==='enable'&&!services.extensions.items.find(item=>item.id===id)?.enabled)await inputRequests.invalidateOrigin('extension:'+id);};
   services.extensions.options.publish=()=>windows.broadcast(profileId,'extensions:event');
   terminals = new (require('./terminal.cjs').TerminalService)({onExit:(owner,session)=>{if(!owner.window.isDestroyed())owner.window.webContents.send('terminal:exit',session);},spawnRemote:(context,size)=>ssh.pty(context.connectionId,context.cwd,size,context.environment),resolveContext:async input=>{
     const project = input.projectId ? (await store.read()).projects.find(p=>p.id===input.projectId) : null;
