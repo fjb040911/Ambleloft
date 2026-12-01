@@ -18,12 +18,16 @@ import {revealContribution} from './DiscussionIdentity';
 import UserMessage from './UserMessage';
 import type {DiscussionHost,SpaceRequest} from './workforce-types';
 
-export function DiscussionFollowups({request}:{request:SpaceRequest}){
+export function DiscussionFollowups({request,pending}:{request:SpaceRequest;pending?:{id:string;text:string}}){
  const L=useCopy();
  const labels:Record<string,string>={pending:L('等待投递','Awaiting delivery'),queued:L('等待投递','Awaiting delivery'),dispatching:L('正在投递','Sending'),delivered:L('已送达，等待应用确认','Delivered; awaiting application'),applied:L('专家已确认应用','Expert confirmed application'),unknown:L('投递结果待核实','Delivery outcome unknown'),unconfirmed:L('专家尚未确认应用','Application not confirmed'),failed:L('未能送达','Delivery failed'),interrupted:L('已停止','Stopped')};
- return <>{request.followups?.map(f=><div key={f.id} id={'wf-followup-'+f.id} className="flex min-w-0 flex-col gap-3" aria-label={L('讨论追问','Discussion follow-up')}>
+ const saved=request.followups||[];
+ const followups=pending&&!saved.some(f=>f.id===pending.id)
+  ? [...saved,{id:pending.id,text:pending.text,state:'sending',deliveries:[],reply:'',error:''}]
+  : saved;
+ return <>{followups.map(f=><div key={f.id} id={'wf-followup-'+f.id} className="flex min-w-0 flex-col gap-3" aria-label={f.state==='sending'?L('正在发送的消息','Sending message'):L('讨论追问','Discussion follow-up')}>
   <UserMessage motionId={f.id} text={f.text}/>
-  <Message role="region" className="wf-response wf-host-response" aria-label={L('主持人追问回复','Host follow-up response')}>
+  {f.state!=='sending'&&<Message role="region" className="wf-response wf-host-response" aria-label={L('主持人追问回复','Host follow-up response')}>
    <MessageContent><MessageHeader>{L('主持人','Host')}</MessageHeader>
    {f.reply&&<Markdown text={f.reply}/>}
    {['queued','processing'].includes(f.state)&&<p role="status" className="wf-muted">{L('主持人正在处理这条消息，专家继续工作。','The host is processing this message while experts keep working.')}</p>}
@@ -31,7 +35,7 @@ export function DiscussionFollowups({request}:{request:SpaceRequest}){
    {f.error&&<Alert variant="destructive"><AlertDescription>{f.error}</AlertDescription></Alert>}
    {f.state==='interrupted'&&<p className="wf-muted">{L('消息已保留，处理已停止。','Message preserved; processing stopped.')}</p>}
    {f.deliveries.length>0&&<ul className="m-0 list-none p-0 text-sm text-muted-foreground">{f.deliveries.map(d=><li key={d.id}>{request.participants.find(p=>p.employeeId===d.employeeId)?.role?.name||request.participants.find(p=>p.employeeId===d.employeeId)?.contribution?.author.name||d.employeeId} · {labels[d.state]||d.state}</li>)}</ul>}
-  </MessageContent></Message>
+  </MessageContent></Message>}
  </div>)}</>;
 }
 

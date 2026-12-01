@@ -26,6 +26,14 @@ export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivEl
  const observer=useRef<ResizeObserver|null>(null);
  const [revision,measure]=useState(0);
  const [range,setRange]=useState<Range|null>(null);
+ const previousIds=useRef(ids);
+ useLayoutEffect(()=>{previousIds.current=ids;},[ids]);
+ // Replace a pending bubble with its measured row in the same commit. Even
+ // one frame of estimated height can clamp scrollTop for a multiline prompt.
+ if(range&&range.end===previousIds.current.length&&ids.length===range.end+1&&
+    ids[range.end-1]===previousIds.current.at(-1)){
+  setRange({...range,end:ids.length});
+ }
  const renderedRange=useRef(range);renderedRange.current=range;
  const target=useRef<{id:string;offset:number}|null>(null);
  const layout=useMemo(()=>{

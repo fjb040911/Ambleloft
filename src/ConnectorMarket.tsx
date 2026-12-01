@@ -5,6 +5,7 @@ import {Button} from './components/ui/button';
 import {Input} from './components/ui/input';
 import {Alert, AlertDescription} from './components/ui/alert';
 import {Card, CardHeader, CardTitle, CardDescription, CardFooter} from './components/ui/card';
+import EasyedaSetup from './EasyedaSetup';
 import ExtensionsPage from './ExtensionsPage';
 import CatalogDetailDialog from './CatalogDetailDialog';
 import {IntegrationEmpty, IntegrationEntry} from './IntegrationPage';
@@ -39,10 +40,11 @@ export default function ConnectorMarket({launch,consume}:{launch?:ConnectorLaunc
   setBusy(true);setError('');
   try{
    const result=await api.install({listingId:item.id,sourceId:linked?.sourceId||catalog.source.id,upgradeFromDigest:upgradeDigest(item),...(linked?.updateEntityId?{updateEntityId:linked.updateEntityId,targetDigest:item.release.artifactSha256}:{})});
-   if(!result.cancelled){extensionsChanged();setLinked(undefined);setSelected(undefined);setQuery('');setTab('installed');await reload();}
+   if(!result.cancelled){extensionsChanged();setLinked(undefined);setSelected(undefined);setQuery('');setTab('installed');if(item.entityName==='amble.easyeda')setManaged(item.entityName);await reload();}
   }catch(err){setError(String(err instanceof Error?err.message:err));}finally{setBusy(false);}
  }
- if(managed)return <ExtensionsPage key={managed} initialId={managed} initialTab="details" mode="detail" backLabel="返回连接列表" onClose={()=>{setManaged(undefined);setTab('installed');}}/>;
+ const managedItem=installed.find(ext=>ext.manifest.id===managed);
+ if(managed)return <ExtensionsPage connectionSetup={managedItem?.manifest.id==='amble.easyeda'&&managedItem.enabled&&managedItem.trusted&&managedItem.generation!==undefined?<EasyedaSetup key={managedItem.generation} generation={managedItem.generation}/>:undefined} key={managed} initialId={managed} initialTab="details" mode="detail" backLabel="返回连接列表" onClose={()=>{setManaged(undefined);setTab('installed');}}/>;
  return <section className="integration-page">
   <header className="integration-heading"><div><h1>{t('连接')}</h1><p>{t('安装连接器，在聊天中使用其他应用。')}</p></div></header>
   <Tabs value={tab} onValueChange={value=>{setTab(String(value));setQuery('');setSelected(undefined);}} className="gap-5">
@@ -58,7 +60,7 @@ export default function ConnectorMarket({launch,consume}:{launch?:ConnectorLaunc
   </Tabs>
   {detail&&<CatalogDetailDialog title={local(detail.title)} description={local(detail.summary)} pending={busy} onClose={()=>{setLinked(undefined);setSelected(undefined);}} actions={findInstalled(detail)&&!upgradeDigest(detail)?<Button onClick={()=>{setSelected(undefined);setLinked(undefined);setManaged(detail.entityName); }}>{t('管理已安装内容')}</Button>:<Button disabled={busy||catalog.stale||detail.release.status!=='published'} onClick={()=>void install(detail)}>{t(busy?'添加中':upgradeDigest(detail)?'更新':'安装')}</Button>}>
     {error&&<Alert variant="destructive"><AlertDescription>{storeErrorText(error)}</AlertDescription></Alert>}
-    <dl className="wf-role-definition">{([['用途',detail.description],['运行环境与要求',detail.runtime],['使用前准备',detail.setup],['从这句话开始',detail.trialPrompt]] as const).map(([key,value])=><div key={key}><dt>{t(key)}</dt><dd>{local(value)}</dd></div>)}</dl>
+    <dl className="wf-role-definition">{([['用途',detail.description],['运行环境与要求',detail.runtime],['使用前准备',detail.setup],['从这句话开始',detail.trialPrompt]] as const).map(([key,value])=><div key={key}><dt>{t(key)}</dt><dd>{detail.entityName==='amble.easyeda'&&key==='使用前准备'?(lang==='en'?'Install this connector, then follow the setup in Connections. Ambleloft starts the local bridge.':'安装后按连接设置引导操作，Ambleloft 会启动本机桥接服务。'):local(value)}</dd></div>)}</dl>
   </CatalogDetailDialog>}
  </section>;
 }

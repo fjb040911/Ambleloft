@@ -22,15 +22,9 @@ export async function showExtensionEntries(page) {
 
 export async function installExtension(page, {development = false} = {}) {
   await page.getByRole('button', {name: '从本地安装', exact: true}).click();
-  const dialog = page.getByRole('dialog', {name: '从本地安装', exact: true});
-  if (development) {
-    await dialog.getByRole('button', {name: '更多安装方式', exact: true}).click();
-    await page.getByRole('menuitem', {name: '加载开发目录', exact: true}).click();
-  } else {
-    await dialog.getByRole('button', {name: '安装扩展', exact: true}).click();
-  }
-  await expect(dialog.getByRole('button', {name: '安装扩展', exact: true})).toBeEnabled();
-  await dialog.getByRole('button', {name: '返回已安装', exact: true}).click();
+  const menu = page.getByRole('menu', {name: '从本地安装'});
+  await menu.getByRole('menuitem', {name: development ? '加载扩展开发目录' : /扩展安装包/}).click();
+  await expect(menu).toBeHidden();
 }
 
 export async function manageExtension(page, name) {

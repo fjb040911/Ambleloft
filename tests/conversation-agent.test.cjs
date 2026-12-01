@@ -245,3 +245,17 @@ test('discussion round measures host response, earliest actual expert start, and
  assert.equal(discussionTiming(round,[]).workerStartedMs,undefined);
  assert.equal(discussionTiming(round,[]).durationMs,undefined);
 });
+
+test('a direct question about an open project reaches discovery even after a stale conversational reply',async()=>{
+ const f=fixture(async()=>({action:'reply',reply:'Only the old read operations are available.'}));
+ f.runtime.extensionRouter={};
+ f.context.run.messages[0].text='Ambleloft-QA 这个项目打开，你可以做哪些操作';
+ f.context.run.messages.unshift({id:'previous',role:'assistant',text:'The 0.1.0 connector can only read schematics.'});
+ assert.equal(await f.runtime.conversation.prepare(f.context),true);
+ assert.equal(f.run.messages.some(m=>m.id==='conversation:root'),false);
+ const followup=await f.runtime.conversation.route(f.context,input('operations','What operations can you perform?'));
+ assert.equal(followup.action,'execute');
+ assert.equal(followup.reply,'');
+ const historical=await f.runtime.conversation.route(f.context,input('history','上次做了哪些操作？'));
+ assert.equal(historical.action,'reply');
+});

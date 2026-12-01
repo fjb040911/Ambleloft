@@ -1,0 +1,44 @@
+name: Retain recent release installers
+on:
+  release:
+    types: [published]
+  workflow_run:
+    workflows: [Publish Windows update]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List installers without deleting them
+        type: boolean
+        default: true
+permissions:
+  contents: write
+concurrency:
+  group: release-installer-retention
+  cancel-in-progress: false
+jobs:
+  prune:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify retention policy
+        run: node --test tests/release-retention.test.cjs
+      - name: Clean older installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        shell: bash
+        run: |
+          if [[ "$DRY_RUN" == true ]]; then
+            node scripts/prune-release-installers.cjs --dry-run
+          else
+            node scripts/prune-release-installers.cjs
+          fi

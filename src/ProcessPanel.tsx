@@ -28,6 +28,7 @@ function TurnProgressContent({turn,status,duration,onToggle,paused=false,...inpu
  const hasFailure=turn.outcome==='failed'||turn.tools.some(tool=>tool.status==='failed');
  const defaultExpanded=turn.active||turn.outcome==='failed';
  const [chosenExpanded,setExpanded]=useProcessDisclosure('turn-progress',defaultExpanded);
+ const historyToggled=useRef(false);
  const previousState=useRef({active:turn.active,outcome:turn.outcome});
  const transitioned=previousState.current.active!==turn.active||previousState.current.outcome!==turn.outcome;
  // Apply the end-of-turn fold in the same render: a long replay should only
@@ -45,7 +46,7 @@ function TurnProgressContent({turn,status,duration,onToggle,paused=false,...inpu
  const summary=turn.active?status:turn.outcome==='completed'?'本轮已结束':turn.outcome==='failed'?'执行失败':'已中断';
  const agents=turn.tools.filter(tool=>tool.type==='analysis');
  return <Trace className="turn-progress my-2">
-  <TraceCollapsible open={expanded} onOpenChange={open=>{onToggle();setExpanded(open);}}>
+  <TraceCollapsible open={expanded} onOpenChange={open=>{onToggle();if(!turn.active)historyToggled.current=true;setExpanded(open);}}>
    <TraceCollapsibleTrigger className="turn-progress-toggle">
     <TraceLine status={hasFailure?'error':turn.active&&!paused?'running':undefined}>
      {compact ? (duration || <TraceTitle>{t(summary)}</TraceTitle>) : <><TraceIcon><Brain/></TraceIcon><TraceTitle>{t(summary)}</TraceTitle></>}
@@ -57,7 +58,8 @@ function TurnProgressContent({turn,status,duration,onToggle,paused=false,...inpu
      {!compact&&!turn.active&&agents.length>0&&<TraceDescription>{agents.length} {t('子代理')}</TraceDescription>}
     </TraceLine>
    </TraceCollapsibleTrigger>
-   <TraceCollapsibleContent>{expanded&&<ProcessPanel turn={turn} paused={paused} {...inputs}/>}</TraceCollapsibleContent>
+   {/* Fold before painting the final reply. Manual history toggles keep their transition. */}
+   {(turn.active||expanded||historyToggled.current)&&<TraceCollapsibleContent>{expanded&&<ProcessPanel turn={turn} paused={paused} {...inputs}/>}</TraceCollapsibleContent>}
   </TraceCollapsible>
   {!expanded&&<PendingProcessInputs turn={turn} {...inputs}/>}
   {!expanded&&(!compact||!turn.final)&&agents.map(tool=><AnalysisTask key={tool.id} tool={tool}/>)}

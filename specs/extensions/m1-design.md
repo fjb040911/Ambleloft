@@ -96,6 +96,8 @@ GrantService 保存 `(profile, extension, capability, projectId)`，扩展 scope
 
 优先使用固定版本的 dynamicTools，不在 chat-bridge 拼接私有工具执行循环。新线程声明两个宿主内置工具 `extension_list_operations` 与 `extension_invoke_operation`：list 仅返回当前项目、信任、授权与 agent exposure 满足的操作描述及 schema；invoke 接收 operationId 与 input，内部二次校验具体 schema。工具外层 schema 固定，输入业务字段由宿主检查，不宣称提供方已为每个业务操作做结构化约束。
 
+当用户询问「这个项目打开后，你可以做哪些操作」，对话 Agent 将问题交给执行 Agent。执行 Agent 在本轮读取已授权操作目录。若答案取决于编辑器当前打开的文档，可通过只读接口确认目标，再分别说明当前文档可用的操作、切换文档后可用的操作，以及需要确认的操作。询问能力本身不授权试改、导出或其他有副作用的操作。历史对话用于回顾过去的操作；连接器升级后，以本轮查询为准。
+
 工具调用以 request 所在 rpc/context 绑定 run/thread/turn/project，模型提供的 profileId/windowId 不参与身份判断；cross-project 调用首版拒绝，要求切换对应项目执行。page-only 不出现在目录且不可通过 invoke 猜测调用。启停/撤权在下一次查询和调用立即生效，无需重建线程。
 
 新引擎线程以固定两工具开始；resume 不传 dynamicTools（该版本没有此字段）。开发前必须用隔离本地 fixture 验证工具在恢复线程中仍可调用、旧线程如何加入口、experimentalApi 握手和两种模型协议适配。若旧线程无法增加动态工具，候选为宿主内部 MCP 分发适配，沿用固定工具但连接按执行上下文隔离；这不等于开放清单 MCP binding。不得静默清空历史或自动替换引擎版本来“解决”。该探针为任务 A0 阻塞项，决定方案后补录协议契约。

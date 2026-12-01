@@ -1,15 +1,21 @@
 // Give only an outgoing message native smooth scrolling. Layout corrections from
 // the message scroller use "auto" and inherit the same behavior until it settles.
-export function beginSendScroll(viewport:HTMLElement, onInterrupt:()=>void) {
+export function beginSendScroll(viewport:HTMLElement, onInterrupt:()=>void, growingTranscript?:HTMLElement) {
   const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
   if(reducedMotion.matches||!viewport.clientHeight||viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<1)return;
   const previous=viewport.style.scrollBehavior;
-  viewport.style.scrollBehavior='smooth';
+  if(!growingTranscript)viewport.style.scrollBehavior='smooth';
+  const initialGap=viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop;
+  const started=performance.now();
+  let frame=0;
+  let observer:ResizeObserver|undefined;
   const events=new AbortController();
   const finish=()=>{
     if(events.signal.aborted)return;
     events.abort();
     window.clearTimeout(timeout);
+    cancelAnimationFrame(frame);
+    observer?.disconnect();
     viewport.style.scrollBehavior=previous;
   };
   const stop=()=>{
@@ -23,13 +29,27 @@ export function beginSendScroll(viewport:HTMLElement, onInterrupt:()=>void) {
   viewport.addEventListener('keydown',event=>{
     if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))interrupt();
   },options);
-  viewport.addEventListener('scrollend',()=>{
+  if(!growingTranscript)viewport.addEventListener('scrollend',()=>{
     if(viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<2)finish();
   },options);
   reducedMotion.addEventListener('change',interrupt,options);
   // A removed pending bubble can eliminate the target before scrollend fires.
   const timeout=window.setTimeout(finish,1000);
-  return {active:()=>!events.signal.aborted,cancel:stop};
+  // A streaming reply above a follow-up can grow while it is moving. Animate
+  // the remaining gap so new lines cannot push the bubble back down.
+  const alignFollowup=()=>{
+    const progress=Math.min(1,(performance.now()-started)/travelMs);
+    const gap=initialGap*(1-progress)**3;
+    viewport.scrollTo({top:viewport.scrollHeight-viewport.clientHeight-gap,behavior:'instant'});
+    if(progress===1)finish();
+  };
+  if(growingTranscript){
+    const tick=()=>{alignFollowup();if(!events.signal.aborted)frame=requestAnimationFrame(tick);};
+    frame=requestAnimationFrame(tick);
+    observer=new ResizeObserver(alignFollowup);
+    observer.observe(growingTranscript);
+  }
+  return {active:()=>!events.signal.aborted,cancel:stop,alignFollowup:growingTranscript?alignFollowup:undefined};
 }
 
 type OutgoingMotion = {origin: number; firstFrame?: number; distance?: number};

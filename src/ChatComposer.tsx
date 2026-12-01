@@ -30,6 +30,7 @@ export default function ChatComposer({value,onChange,onSubmit,disabled,sending=f
   }catch(error){if(mounted.current)setPasteError(t((error as Error).message));}
   finally{pasteBusy.current=false;if(mounted.current)setPasting(false);}
  };
+ const sendButtonText=saveDraft?t('保存草稿'):showSendLabel?sendLabel:undefined;
  const showStop=active&&(!allowActiveSend||!canSend||disabled||stopping);
  return <form className={`@container/composer composer${followup?' followup':''}`} aria-busy={disabled} onSubmit={e=>{e.preventDefault();if(active&&!allowActiveSend){setDraftNotice(true);return;}if(!disabled&&!pasteBusy.current&&canSend)onSubmit();}}>
   <InputGroup className="rounded-2xl border-(--composer-outline) bg-(--composer-fill) transition-[color,box-shadow] duration-200 has-[[data-slot=input-group-control]:focus-visible]:ring-ring/30 dark:bg-(--composer-fill) has-disabled:bg-(--composer-fill) dark:has-disabled:bg-(--composer-fill) has-[textarea:enabled]:opacity-100">
@@ -40,7 +41,10 @@ export default function ChatComposer({value,onChange,onSubmit,disabled,sending=f
    <InputGroupAddon align="block-end" className="composer-bottom">{controls}
     {showStop?<InputGroupButton className="ml-auto shrink-0 rounded-full" size="icon-sm" variant="default" aria-label={t('停止')} title={t(stopping?'正在停止':'停止')} onClick={onStop} disabled={stopping}><>{sending?<Spinner aria-hidden="true" className="size-3.5 motion-reduce:animate-none"/>:<Square className="size-3" fill="currentColor" aria-hidden="true"/>}</></InputGroupButton>
      :null}
-    {!showStop&&<InputGroupButton className="ml-auto shrink-0 rounded-full" size={saveDraft||showSendLabel?"sm":"icon-sm"} variant="default" type="submit" aria-busy={sending} aria-label={sending?t('正在发送…'):sendLabel} title={sending?t('正在发送…'):sendLabel} disabled={!canSend||disabled||pasting}>{sending?<Spinner aria-hidden="true" className="size-3.5 motion-reduce:animate-none"/>:saveDraft?<><Save data-icon="inline-start"/>{t("保存草稿")}</>:showSendLabel?<><ArrowUp data-icon="inline-start"/>{sendLabel}</>:<ArrowUp size={17}/>}</InputGroupButton>}
+    {!showStop&&<InputGroupButton className="ml-auto shrink-0 rounded-full" size={sendButtonText?"sm":"icon-sm"} variant="default" type="submit" aria-busy={sending} aria-label={sending?t('正在发送…'):sendLabel} title={sending?t('正在发送…'):sendLabel} disabled={sending||!canSend||disabled||pasting}>
+      {sending?<Spinner aria-hidden="true" data-icon={sendButtonText?'inline-start':undefined} className="size-3.5 motion-reduce:animate-none"/>:saveDraft?<Save data-icon="inline-start"/>:<ArrowUp size={17} data-icon={sendButtonText?'inline-start':undefined}/>}
+      {sendButtonText}
+    </InputGroupButton>}
    </InputGroupAddon>
   </InputGroup>
   {mentions.menu}
