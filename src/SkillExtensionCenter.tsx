@@ -4,10 +4,11 @@ import {storeTrialPrompt} from './store-trial-prompt';
 import ContentSourceInfo from './ContentSourceInfo';
 import CatalogDetailsButton from './CatalogDetailsButton';
 import CatalogTagFilters from './CatalogTagFilters';
+import StoreCardFilters from './StoreCardFilters';
 import InstalledToolCard,{ToolCardHeader} from './InstalledToolCard';
 import {Collapsible,CollapsibleTrigger,CollapsibleContent} from './components/ui/collapsible';
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {ArrowLeft,ArrowRight,ChevronDown,BookOpen,Info,Check,FolderOpen,Package,RefreshCw,Search,Settings2,Sparkles,WandSparkles} from 'lucide-react';
+import {ArrowLeft,ArrowRight,ChevronDown,BookOpen,Check,FolderOpen,Package,RefreshCw,Search,Settings2,Sparkles,WandSparkles} from 'lucide-react';
 import {Button} from './components/ui/button';
 import {Badge} from './components/ui/badge';
 import {Card,CardFooter} from './components/ui/card';
@@ -29,7 +30,7 @@ import LocalInstallMenu from './LocalInstallMenu';
 import SkillManager from './SkillManager';
 import ExtensionsPage from './ExtensionsPage';
 import {t,useLanguage,formatDate} from './i18n';
-import type {AgentRun,Project,StoreCategory,StoreListing,ConnectorLaunch} from './types';
+import type {AgentRun,Project,StoreCategory,StoreListing,ConnectorLaunch,Skill,ExtensionSnapshot} from './types';
 import {ToggleGroup,ToggleGroupItem} from './components/ui/toggle-group';
 import {useStoreCatalog} from './useStoreCatalog';
 import LoadMore from './LoadMore';
@@ -117,6 +118,27 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
  const prepareUse=(input:UseRequest)=>{const next={...input,localOnly:input.localOnly||!input.skillId||catalog.installed.some(item=>item.kind==='skill'&&item.entityId===input.skillId)};setSelected(null);setUseRequest(next);setDraft(draftContext?.prompt.trim()?(draftContext.prompt.includes(next.prompt)?draftContext.prompt:draftContext.prompt+'\n\n'+next.prompt):next.prompt);setProjectId(projects.find(project=>project.id===draftContext?.projectId&&(!next.localOnly||project.type!=='ssh'))?.id||projects.find(project=>!next.localOnly||project.type!=='ssh')?.id||'');};
  const creator=skills.find(skill=>skill.id===CREATOR_ID);
  const create=()=>{if(!creator?.enabled){openManaged('skill',CREATOR_ID);return;}prepareUse({title:t('用技能大师创建'),skillId:CREATOR_ID,localOnly:true,prompt:t('请用技能大师引导我创建并安装一个技能或扩展。先了解我想解决的问题，再逐步给出建议、生成和验证；需要接入工具、系统或设备时，请推荐合适的扩展方式。')});};
+ const installationByEntity=useMemo(()=>new Map(catalog.installed.map(row=>[row.kind+':'+row.entityId,row])),[catalog.installed]);
+ function catalogOrigin(kind:'skill'|'extension',id:string) {
+  const row=installationByEntity.get(kind+':'+id);
+  if (!row) return null;
+  const channel=catalog.source?.id===row.sourceId ? catalog.source.title : row.sourceId;
+  return <ContentSourceInfo compact {...row.origin} fallback={channel}/>;
+ }
+ function skillOrigin(skill:Skill) {
+  if (skill.builtIn) return <ContentSourceInfo compact fallback="Ambleloft"/>;
+  if (skill.provenance?.kind==='github') return <ContentSourceInfo compact repository={{url:skill.provenance.repository}} fallback={t('未记录内容来源')}/>;
+  const mapped=catalogOrigin('skill',skill.id);
+  if (mapped) return mapped;
+  const fixed=skill.fixedRelease;
+  if (fixed && fixed.sourceId!=='import') return <ContentSourceInfo compact packageDigest={fixed.packageDigest}
+   fallback={catalog.source?.id===fixed.sourceId ? catalog.source.title : fixed.sourceId}/>;
+  return <ContentSourceInfo compact fallback={t(skill.sourcePath||fixed?'本地导入':'未记录内容来源')}/>;
+ }
+ function extensionOrigin(item:ExtensionSnapshot['installed'][number]) {
+  return catalogOrigin('extension',item.manifest.id) ?? <ContentSourceInfo compact packageDigest={item.active}
+   fallback={t(item.sourceMode==='directory'?'本地开发目录':item.sourceMode==='archive'?'扩展安装包':'未记录内容来源')}/>;
+ }
  const mapping=(item:StoreListing)=>catalog.installed.find(installed=>installed.listingId===item.id&&installed.sourceId===catalog.source?.id);
  const installed=(item:StoreListing)=>{const entry=mapping(item);return entry&&entry.kind!=='connector'&&(entry.kind==='skill'?skills.some(skill=>skill.id===entry.entityId):extensions.installed.some(extension=>extension.manifest.id===entry.entityId))?entry:undefined;};
  const openManaged=(type:'skill'|'extension',id?:string)=>{managementTrigger.current=type+':'+id;setSelected(null);setManagement({kind:type,id});setTab('installed');};
@@ -189,7 +211,7 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
  const addButton=(item:StoreListing,compact=false)=>{
   const added=!!installed(item),upgradable=!!upgradeDigest(item),working=isInstalling(item);
   const label=working?t('添加中'):upgradable?(lang==='en'?'Update':'更新'):added?t('已安装'):t('添加');
-  return <Button variant={compact?'outline':'default'} size={compact?'sm':'default'} className={compact?'min-h-9':undefined}
+  return <Button variant={compact?'outline':'default'} size={compact?'sm':'default'}
     disabled={(added&&!upgradable)||working||!api||!catalog.source||(updateId?updateInfo?.outcome!=='update':catalog.stale)||!!busy||item.release.status!=='published'}
     aria-label={label+(lang==='en'?': ':'：')+local(item.title)} onClick={()=>void install(item)}>
     {working&&<Spinner data-icon="inline-start"/>}{label}{!compact&&!working&&<ArrowRight data-icon="inline-end"/>}
@@ -199,19 +221,19 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
   const status=item.release.status==='revoked'?'风险公告':item.release.status==='yanked'?'已停止分发':installed(item)?'已安装':undefined;
   return <Card key={item.id} className="store-card">
    <ToolCardHeader Icon={item.kind==='skill'?BookOpen:Package}
-    title={<button type="button" className="store-title-link" onClick={event=>inspect(item,event.currentTarget)}>{local(item.title)}</button>}
+    title={<Button variant="link" className="store-title-link block h-auto max-w-full whitespace-normal p-0 text-start text-base leading-snug text-inherit" onClick={event=>inspect(item,event.currentTarget)}>{local(item.title)}</Button>}
     details={<div className="store-card-labels">
      {status&&<span className="store-state">{t(status)}</span>}
      <Badge variant="outline">{t(item.kind==='skill'?'技能':'扩展')}</Badge>
     </div>}>
     {local(item.summary)}
    </ToolCardHeader>
+   <StoreCardFilters
+    options={item.categories?.length ? item.categories.map(entry=>({id:entry.id,label:local(entry.title)})) : item.tags.map(label=>({id:label,label}))}
+    selected={item.categories?.length ? category : tag}
+    onChange={item.categories?.length ? chooseCategory : setTag}/>
    <CardFooter className="mt-auto grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-border">
-    <div className="store-card-meta">
-     <div className="store-card-tags" aria-label={t('分类与标签')}>
-      {item.categories?.map(entry=><Button key={entry.id} variant="secondary" size="sm" aria-pressed={category===entry.id} onClick={()=>chooseCategory(category===entry.id?'':entry.id)}>{local(entry.title)}</Button>)}
-      {!item.categories?.length&&item.tags.slice(0,3).map(label=><Button key={label} variant="outline" size="sm" aria-pressed={tag===label} onClick={()=>setTag(tag===label?'':label)}>{label}</Button>)}
-     </div>
+    <div className="store-card-meta min-w-0 flex items-center">
      <ContentSourceInfo compact contentSource={item.contentSource} repository={item.repository} packageDigest={item.release.packageDigest}/>
     </div>
     <div className="store-card-actions">
@@ -220,7 +242,7 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
    </CardFooter>
   </Card>;
  };
- return <div className="store-page"><section className="skill-extension-center" data-discover={tab==='discover'||undefined} aria-label={t('技能与扩展')}>
+ return <div className="store-page"><section className="skill-extension-center" data-catalog-list={!management&&tab!=='creations'||undefined} aria-label={t('技能与扩展')}>
   {management?.kind==='extension'&&management.id?<nav className="extension-library-path" aria-label={t('技能与扩展')}>
    <Button variant="ghost" size="sm" aria-label={t('返回已安装')} onClick={()=>managementGuard.current?managementGuard.current():closeManagement()}><ArrowLeft data-icon="inline-start"/>{t('已安装')}</Button>
    <span aria-hidden="true">/</span><span aria-current="page">{t('扩展详情')}</span>
@@ -257,12 +279,12 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
 
     {(!!visibleSkills.length||!!visibleExtensions.length)&&<div className="store-results"><span role="status">{t('已显示 {count} 项，共 {total} 项').replace('{count}',String(Math.min(localLimit,matchedInstalledCount))).replace('{total}',String(matchedInstalledCount))}</span>{terms||kind!=='all'?<Button variant="ghost" size="sm" onClick={clear}>{t('清除筛选')}</Button>:null}</div>}
     {(!!visibleSkills.length||!!visibleExtensions.length)&&<h2>{t('已安装的技能与扩展')}</h2>}
-    <div className="store-installed-list">
-     {visibleSkills.slice(0,localLimit).map(skill=><InstalledToolCard id={'skill:'+skill.id} key={'skill:'+skill.id} Icon={BookOpen} title={skill.displayName||skill.name} description={skill.displayDescription||skill.description} onDetails={()=>openManaged('skill',skill.id)} metadata={<><Badge variant="outline">{t('技能')}</Badge><span>{t(skill.builtIn?'应用内置':'本机安装')}</span><span>{t(skill.enabled?'已启用':'已停用')}</span></>}><Button variant="ghost" size="icon" title={t('查看详情')} aria-haspopup="dialog" aria-label={t('查看详情')+' '+(skill.displayName||skill.name)} onClick={()=>openManaged('skill',skill.id)}><Info/></Button><Button variant="outline" disabled={!skill.enabled} onClick={()=>skill.id===CREATOR_ID?create():void useInstalled('skill',skill.id,skill.displayName||skill.name)}>{t('在聊天中使用')}<ArrowRight data-icon="inline-end"/></Button></InstalledToolCard>)}
-     {visibleExtensions.slice(0,Math.max(0,localLimit-visibleSkills.length)).map(item=><InstalledToolCard id={'extension:'+item.manifest.id} key={'extension:'+item.manifest.id} Icon={Package} title={item.manifest.name} description={item.manifest.description} onDetails={()=>openManaged('extension',item.manifest.id)} metadata={<><Badge variant="outline">{t('扩展')}</Badge><span>{item.manifest.version}</span><span>{t(statusFor(item))}</span></>}>{item.sourceMode==='archive'&&<Button variant="ghost" size="sm" disabled={checking} onClick={()=>{if(available[item.manifest.id]){fromMessage.current=false;setUpdateId(item.manifest.id);setSelected(available[item.manifest.id]);}else void checkInstalled(item.manifest.id);}}>{t(available[item.manifest.id]?'查看更新':'在精选 Store 检查更新')}</Button>}{item.enabled&&!item.diagnostic&&(item.trusted||item.kind!=='package')&&<Button variant="ghost" size="icon" aria-label={t('管理')+' '+item.manifest.name} onClick={()=>openManaged('extension',item.manifest.id)}><Settings2/></Button>}{!item.enabled||item.diagnostic||!item.trusted&&item.kind==='package'?<Button variant="outline" onClick={()=>openManaged('extension',item.manifest.id)}>{t('设置与权限')}<ArrowRight data-icon="inline-end"/></Button>:item.home?<Button variant="outline" onClick={()=>openExtensionView(item.manifest.id)}>{t('打开扩展')}<ArrowRight data-icon="inline-end"/></Button>:<Button variant="outline" onClick={()=>void useInstalled('extension',item.manifest.id,item.manifest.name)}>{t('在聊天中使用')}<ArrowRight data-icon="inline-end"/></Button>}</InstalledToolCard>)}
+    <div className="store-grid">
+     {visibleSkills.slice(0,localLimit).map(skill=><InstalledToolCard id={'skill:'+skill.id} key={'skill:'+skill.id} source={skillOrigin(skill)} Icon={BookOpen} title={skill.displayName||skill.name} description={skill.displayDescription||skill.description} onDetails={()=>openManaged('skill',skill.id)} metadata={<><Badge variant="outline">{t('技能')}</Badge><span>{t(skill.builtIn?'应用内置':'本机安装')}</span><span>{t(skill.enabled?'已启用':'已停用')}</span></>}><Button variant="ghost" size="sm" aria-haspopup="dialog" aria-label={t('查看详情')+' '+(skill.displayName||skill.name)} onClick={()=>openManaged('skill',skill.id)}>{t('详情')}</Button><Button variant="outline" size="sm" disabled={!skill.enabled} onClick={()=>skill.id===CREATOR_ID?create():void useInstalled('skill',skill.id,skill.displayName||skill.name)}>{t('在聊天中使用')}</Button></InstalledToolCard>)}
+     {visibleExtensions.slice(0,Math.max(0,localLimit-visibleSkills.length)).map(item=><InstalledToolCard id={'extension:'+item.manifest.id} key={'extension:'+item.manifest.id} source={extensionOrigin(item)} Icon={Package} title={item.manifest.name} description={item.manifest.description} onDetails={()=>openManaged('extension',item.manifest.id)} metadata={<><Badge variant="outline">{t('扩展')}</Badge><span>{item.manifest.version}</span><span>{t(statusFor(item))}</span></>}>{item.sourceMode==='archive'&&<Button variant="ghost" size="sm" disabled={checking} onClick={()=>{if(available[item.manifest.id]){fromMessage.current=false;setUpdateId(item.manifest.id);setSelected(available[item.manifest.id]);}else void checkInstalled(item.manifest.id);}}>{t(available[item.manifest.id]?'查看更新':'在精选 Store 检查更新')}</Button>}{item.enabled&&!item.diagnostic&&(item.trusted||item.kind!=='package')&&<Button variant="ghost" size="sm" aria-label={t('管理')+' '+item.manifest.name} onClick={()=>openManaged('extension',item.manifest.id)}>{t('管理')}</Button>}{!item.enabled||item.diagnostic||!item.trusted&&item.kind==='package'?<Button variant="outline" size="sm" onClick={()=>openManaged('extension',item.manifest.id)}>{t('设置与权限')}</Button>:item.home?<Button variant="outline" size="sm" onClick={()=>openExtensionView(item.manifest.id)}>{t('打开扩展')}</Button>:<Button variant="outline" size="sm" onClick={()=>void useInstalled('extension',item.manifest.id,item.manifest.name)}>{t('在聊天中使用')}</Button>}</InstalledToolCard>)}
     </div>{!visibleSkills.length&&!visibleExtensions.length&&!visibleBuiltins.length&&empty(t('没有匹配的已安装内容'),t('在发现中选择工具，或导入你自己的技能与扩展。'))}
     <LoadMore hasMore={localLimit<matchedInstalledCount} onLoad={()=>setLocalLimit(value=>value+24)}/>
-    {!!visibleBuiltins.length&&<Collapsible key={terms?'search':'browse'} defaultOpen={!!terms}><CollapsibleTrigger render={<Button variant="ghost" className="group"/>}>{t('系统内置')} · {visibleBuiltins.length}<ChevronDown data-icon="inline-end" className="group-data-panel-open:rotate-180"/></CollapsibleTrigger><CollapsibleContent><section aria-label={t('系统内置')} className="flex flex-col gap-3"><p className="store-footnote">{t('随应用提供，无需安装；在对应场景自动使用。')}</p><div className="store-installed-list">{visibleBuiltins.slice(0,builtinLimit).map(skill=><InstalledToolCard id={'skill:'+skill.id} key={skill.id} Icon={BookOpen} title={skill.displayName||skill.name} description={skill.displayDescription||skill.description} onDetails={()=>openManaged('skill',skill.id)} metadata={<><Badge variant="outline">{t('内置 · 只读')}</Badge><span>{t(skill.builtIn?.hostManaged?'空间讨论与任务创建':skill.builtIn?.key==='skill-master'?'技能与扩展创建':'聊天中的信息补充')}</span><span>{t(skill.enabled?'已启用':'已停用')}</span></>}><Button variant="outline" aria-label={t('查看详情')+' '+(skill.displayName||skill.name)} onClick={()=>openManaged('skill',skill.id)}>{t('查看详情')}</Button></InstalledToolCard>)}<LoadMore hasMore={builtinLimit<visibleBuiltins.length} onLoad={()=>setBuiltinLimit(value=>value+24)}/></div></section></CollapsibleContent></Collapsible>}
+    {!!visibleBuiltins.length&&<Collapsible key={terms?'search':'browse'} defaultOpen={!!terms}><CollapsibleTrigger render={<Button variant="ghost" className="group"/>}>{t('系统内置')} · {visibleBuiltins.length}<ChevronDown data-icon="inline-end" className="group-data-panel-open:rotate-180"/></CollapsibleTrigger><CollapsibleContent><section aria-label={t('系统内置')} className="flex flex-col gap-3"><p className="store-footnote">{t('随应用提供，无需安装；在对应场景自动使用。')}</p><div className="store-grid">{visibleBuiltins.slice(0,builtinLimit).map(skill=><InstalledToolCard id={'skill:'+skill.id} key={skill.id} source={skillOrigin(skill)} Icon={BookOpen} title={skill.displayName||skill.name} description={skill.displayDescription||skill.description} onDetails={()=>openManaged('skill',skill.id)} metadata={<><Badge variant="outline">{t('内置 · 只读')}</Badge><span>{t(skill.builtIn?.hostManaged?'空间讨论与任务创建':skill.builtIn?.key==='skill-master'?'技能与扩展创建':'聊天中的信息补充')}</span><span>{t(skill.enabled?'已启用':'已停用')}</span></>}><Button variant="ghost" size="sm" aria-haspopup="dialog" aria-label={t('查看详情')+' '+(skill.displayName||skill.name)} onClick={()=>openManaged('skill',skill.id)}>{t('详情')}</Button></InstalledToolCard>)}<LoadMore hasMore={builtinLimit<visibleBuiltins.length} onLoad={()=>setBuiltinLimit(value=>value+24)}/></div></section></CollapsibleContent></Collapsible>}
    </TabsContent>
    <TabsContent value="creations" className="store-tab-content"><section className="store-create-banner"><WandSparkles aria-hidden="true"/><div><h2>{t('从想法到自己的工具')}</h2><p>{t('告诉技能大师你的需求，提供接口或工具文档，一起生成、验证、安装和试用。')}</p><small>{t('当前请在本地项目创建。远端产物需导入本机后安装。')}</small></div></section>{creationError&&<Alert variant="destructive"><AlertDescription>{creationError}</AlertDescription></Alert>}{creationLoading?<Skeleton className="h-24 w-full"/>:creations.length?<div className="store-installed-list">{creations.map(item=><InstalledToolCard key={item.runId} Icon={FolderOpen} title={item.title||t('创建技能 / 扩展')} description={item.nextStep||item.summary} metadata={<><Badge variant="outline">{t(item.kind==='skill'?'技能':'扩展')}</Badge><span>{t(item.trial==='confirmed'?'已试用确认':({brief:'了解需求',building:'生成与验证',ready:'文件已检查，待安装',installed:'已安装，待试用'}[item.stage]))}</span></>}><Button variant="outline" onClick={()=>onOpenTask(item.runId)}>{t('回到创建任务')}<ArrowRight data-icon="inline-end"/></Button></InstalledToolCard>)}</div>:empty(t('还没有创建记录'),t('从一个本地项目开始，由技能大师逐步协助你完成。'))}<LoadMore hasMore={creationLimit<runIds.length} loading={creationLoading} error={creationError} onLoad={()=>setCreationLimit(value=>value+24)}/></TabsContent>
   </Tabs>}

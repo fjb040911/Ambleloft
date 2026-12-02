@@ -24,6 +24,29 @@ async function openCenter(page:Page,language='zh-CN',longDescriptions=false){
  },{language,longDescriptions});
  await page.goto('/');await page.locator('.activity-rail').getByRole('button',{name:language==='en'?'Extensions':'扩展',exact:true}).click();await page.getByRole('button',{name:language==='en'?'Skills & extensions':'技能与扩展',exact:true}).click();
 }
+test('installed cards show saved catalog attribution and direct GitHub imports',async({page})=>{
+ await openCenter(page,'en');
+ const center=page.locator('.skill-extension-center');
+ await expect(center.locator('.store-installed-row')).toHaveCount(24);
+ await page.evaluate(()=>{
+  const api=(window as any).desktop;
+  const skills=api.skills.list;
+  api.skills.list=async()=>{
+   const items=await skills();
+   return items.map((item:any,index:number)=>index===1 ? {...item,provenance:{kind:'github',repository:'https://github.com/example/direct'}} : item);
+  };
+  const read=api.store.catalog;
+  api.store.catalog=async(input:any)=>({...await read(input),installed:[{
+   entityId:'s0',kind:'skill',listingId:'outside-current-page',sourceId:'curated',
+   origin:{repository:{url:'https://github.com/example/catalogued'},publisher:'Team'},
+  }]});
+  window.dispatchEvent(new Event('skills-changed'));
+ });
+ await expect(center.locator('[data-tool-id="skill:s0"] [data-slot=card-footer]')).toContainText('example/catalogued');
+ await expect(center.locator('[data-tool-id="skill:s1"] [data-slot=card-footer]')).toContainText('example/direct');
+ await expect(center.locator('[data-tool-id="skill:s2"] [data-slot=card-footer]')).toContainText('Content source not recorded');
+});
+
 test('catalog loads bounded pages, retries in place, filters globally and opens unlisted details',async({page})=>{
  await openCenter(page);const center=page.locator('.skill-extension-center');
  await expect(center.locator('.store-installed-row')).toHaveCount(24);
@@ -80,6 +103,35 @@ test('a single discovery result keeps the role library column width across pane 
    const padding=columns===1?16:32;
    expect(layout.cardWidth).toBeCloseTo((width-padding*2-gap*(columns-1))/columns,0);
   }
+ }
+});
+
+test('installed and discovery cards share spacing at desktop and compact pane widths',async({page})=>{
+ await openCenter(page);
+ const pane=page.locator('.store-page');
+ for(const width of [960,680,540]){
+  await pane.evaluate((node,w)=>{node.style.width=w+'px';},width);
+  const metrics=async(selector:string)=>{
+   const card=page.locator(selector).first();
+   await expect(card).toBeVisible();
+   return card.evaluate(node=>{
+    const header=node.querySelector('[data-slot=card-header]')!;
+    const footer=node.querySelector('[data-slot=card-footer]')!;
+    const action=footer.querySelector('button:last-child')!;
+    return {
+     columns:getComputedStyle(node.parentElement!).gridTemplateColumns,
+     gridGap:getComputedStyle(node.parentElement!).gap,
+     headerPadding:getComputedStyle(header).paddingInlineStart,
+     footerPadding:getComputedStyle(footer).padding,
+     iconWidth:node.querySelector('.store-kind-icon')!.getBoundingClientRect().width,
+     actionHeight:action.getBoundingClientRect().height,
+    };
+   });
+  };
+  const installed=await metrics('.store-installed-row');
+  await page.getByRole('tab',{name:'发现',exact:true}).click();
+  expect(await metrics('.store-card')).toEqual(installed);
+  await page.getByRole('tab',{name:/^已安装/}).click();
  }
 });
 
@@ -312,4 +364,45 @@ test('skill details distinguish the original authoring source from the installat
  await open(4);
  await expect(dialog.getByText('发布方 · Ambleloft')).toBeVisible();
  await expect(dialog.getByText(/开发者/)).toHaveCount(0);
+});
+
+test('card filters stay in one row and expose extra categories and legacy tags from the keyboard',async({page})=>{
+ await openCenter(page,'en');
+ await page.evaluate(()=>{
+  const w=window as any, read=w.storePage;
+  w.storePage=async(items:any[],input:any)=>{
+   const samples=items.slice(0,2).map((item,index)=>index===0
+    ? {...item,categoryIds:['business','content','analysis','engineering']}
+    : {...item,tags:['one','two','three','a-very-long-legacy-tag-'.repeat(3)]});
+   const result=await read(samples,input);
+   return {...result,items:result.items.map((item:any)=>item.id==='tool-1'?{...item,categories:[]}:item)};
+  };
+ });
+ await page.getByRole('tab',{name:'Discover',exact:true}).click();
+ const pane=page.locator('.store-page'),cards=page.locator('.store-card');
+ await pane.evaluate(el=>{el.style.width='980px';});
+ await expect(cards).toHaveCount(2);
+ const first=cards.first(),filters=first.locator('[data-slot=toggle-group-item]');
+ await expect(filters).toHaveCount(2);
+ const more=first.getByRole('button',{name:'Show 2 more categories or tags'});
+ await more.focus();await more.press('Enter');
+ const popup=page.getByRole('dialog',{name:'Categories and tags'});
+ await expect(popup.getByRole('button')).toHaveCount(2);
+ await page.keyboard.press('Escape');await expect(more).toBeFocused();
+ const footers=await cards.locator('[data-slot=card-footer]').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().top));
+ expect(Math.abs(footers[0]-footers[1])).toBeLessThan(1);
+ await pane.evaluate(el=>{el.style.width='600px';});
+ await expect(filters).toHaveCount(1);
+ const compactMore=first.getByRole('button',{name:'Show 3 more categories or tags'});
+ await compactMore.press('Enter');
+ const choice=popup.getByRole('button').last(),label=await choice.innerText();
+ await choice.press('Enter');
+ await expect(cards).toHaveCount(1);
+ await expect(filters.first()).toHaveText(label);
+ await expect(filters.first()).toHaveAttribute('aria-pressed','true');
+ await filters.first().click();await expect(cards).toHaveCount(2);
+ await cards.nth(1).getByRole('button',{name:'Show 3 more categories or tags'}).click();
+ await popup.getByRole('button',{name:/very-long-legacy/}).click();
+ await expect(cards).toHaveCount(1);
+ await expect(cards.first().locator('[data-slot=toggle-group-item]').first()).toHaveAttribute('aria-pressed','true');
 });

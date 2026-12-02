@@ -272,3 +272,24 @@ test('content origin is optional for earlier releases and independent of the sig
  assert.throws(()=>verify({contentSource:github}),/STORE_INVALID_CATALOG/);
  assert.throws(()=>verify({contentSource:{...native,developer:' '}}),/STORE_INVALID_CATALOG/);
 });
+
+test('installed origin survives cache removal and older mappings resolve from the signed release outside the result page', async t => {
+  const f = await fixture(t);
+  f.item.repository = {url: 'https://github.com/example/research', directory: 'skills/research', commit: 'b'.repeat(40)};
+  f.item.contentSource = {kind: 'github'};
+  f.responses.envelope = sign(f.catalog);
+  await f.store.install(f.input, f.confirm);
+  const read = () => f.store.catalog({localOnly: true, page: {query: 'no such listing'}});
+  const stored = await f.store.mappings();
+  assert.equal(stored[0].origin.repository.url, f.item.repository.url);
+
+  const {origin, ...older} = stored[0];
+  await f.store.saveMapping(older);
+  const legacy = await read();
+  assert.equal(legacy.items.length, 0);
+  assert.deepEqual(legacy.installed[0].origin, origin);
+  await f.store.saveMapping(stored[0]);
+  f.responses.offline = true;
+  await fs.unlink(path.join(f.store.root, 'catalog.json'));
+  assert.deepEqual((await read()).installed[0].origin, origin);
+});
