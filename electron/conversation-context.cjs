@@ -38,7 +38,7 @@ function snapshot(run, turnKey, {initial = false, inputId, config, envelope} = {
     const m = messages[i], id = m.userInputId || m.formSubmissionId;
     if (m.role === 'user' && ids.has(id)) originals.set(id, m);
   }
-  const task = {status:run.status, queued:!!run.queued,
+  const task = {status:run.status, queued:!!run.queued, ...(run.queueReason?{queueReason:run.queueReason.kind}:{}), ...(run.observing?{observing:true}:{}),
     objective:!initial && root ? root.text : undefined,
     history:recentHistory(messages, m => m === root || ids.has(m.userInputId || m.formSubmissionId) || (m.inputDeliveryState && m.inputDeliveryState !== 'delivered') || (inputId && m.userInputId === inputId), 6400, 1600),
     plans:plan ? [{explanation:plan.explanation?.slice(0,320), steps:plan.steps?.slice(0,24).map(s=>({step:s.step?.slice(0,200),status:s.status}))}] : [],
@@ -72,7 +72,7 @@ function workerHandoff(run, turnKey) {
       u.action === 'execute' && ['delivered','applied'].includes(u.state)).map(u => u.inputId));
     for (let i = index + 1; i < end; i++) {
       const m = messages[i];
-      if (exclude(m) || m.kind === 'reasoning' || (m.role !== 'user' && m.agentRole !== 'conversation')) continue;
+      if (exclude(m) || m.kind === 'reasoning' || (m.role !== 'user' && m.agentRole !== 'conversation' && m.id!=='observation:'+m.turnKey)) continue;
       if (index >= 0 && (steered.has(m.userInputId) || m.formSubmissionId && m.inputDeliveryState === 'delivered')) continue;
       const text = m.text;
       if (text) history.push({role:m.role,text});

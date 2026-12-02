@@ -8,6 +8,7 @@ import {Button} from './components/ui/button';
 import {Popover,PopoverTrigger,PopoverContent,PopoverTitle} from './components/ui/popover';
 import {DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuGroup,DropdownMenuItem} from './components/ui/dropdown-menu';
 import {useCopy} from './WorkforceInputs';
+import {workerStatus} from './worker-status';
 import LiveTraceActivity from './LiveTraceActivity';
 import Markdown from './Markdown';
 import type {SpaceParticipant,SpaceRequest} from './workforce-types';
@@ -17,7 +18,7 @@ export const speakerName=(p:SpaceParticipant,fallback?:string)=>p.contribution?.
 export const contributionAnchor=(r:SpaceRequest,p:SpaceParticipant)=>`wf-contribution-${encodeURIComponent(r.id)}-${encodeURIComponent(p.employeeId)}`;
 export function DiscussionStatus({participant,run}:{participant:SpaceParticipant;run?:AgentRun}){
  const L=useCopy(),status=run?.status||participant.status;
- const [label,Icon]=status==='completed'?[L('已完成','Completed'),Check]:['failed','error'].includes(status)?[L('失败','Failed'),TriangleAlert]:status==='interrupted'?[L('已停止','Stopped'),Pause]:status==='waiting'?[L('等待处理','Needs input'),Pause]:status==='stopping'?[L('正在停止','Stopping'),LoaderCircle]:run?.queued?[L('排队中','Queued'),Clock]:status==='running'?[L('分析中','Analyzing'),LoaderCircle]:['preparing','started'].includes(status)?[L('准备中','Preparing'),Clock]:[L('状态未知','Unknown status'),Clock];
+ const [label,Icon]=status==='completed'?[L('已完成','Completed'),Check]:['failed','error'].includes(status)?[L('失败','Failed'),TriangleAlert]:status==='interrupted'?[L('已停止','Stopped'),Pause]:status==='waiting'?[L('等待处理','Needs input'),Pause]:status==='stopping'?[L('正在停止','Stopping'),LoaderCircle]:run&&(run.queued||run.observing||run.storageBackpressure)?[workerStatus(run),Clock]:status==='running'?[L('分析中','Analyzing'),LoaderCircle]:['preparing','started'].includes(status)?[L('准备中','Preparing'),Clock]:[L('状态未知','Unknown status'),Clock];
  return <Badge variant={['failed','error'].includes(status)?'destructive':'secondary'} className="wf-discussion-status"><Icon aria-hidden="true"/>{label}</Badge>;
 }
 // A participant can arrive before its run ID or the first transcript page.

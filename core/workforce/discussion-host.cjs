@@ -11,22 +11,25 @@ const {normalizeDynamic}=require('../inputs/runtime-definition.cjs');
 const {id,text}=require('./contract.cjs');
 const {createContribution}=require('./discussion-contract.cjs');
 const rules=readFileSync(join(__dirname,'skills/discussion-host/SKILL.md'),'utf8')+'\n'+require('../models/task-priorities.cjs').taskPriorities;
-const ruleVersion='discussion-host-v10';
+const ruleVersion='discussion-host-v11';
 const discussionPlans=require('./discussion-plans.cjs');
 const live=new Set(['preparing','started','running','waiting','stopping']);
 const str={type:'string',maxLength:8000};
 const array=(items,maxItems)=>({type:'array',items,maxItems});
 const object=properties=>({type:'object',additionalProperties:false,required:Object.keys(properties),properties});
 const itemSchema=object({id:{type:'string',minLength:1,maxLength:100},kind:{enum:['decision','proposal','question','verification']},text:str,sourceIds:array({type:'string'},20)});
-const schema=object({action:{enum:['reply','ask','delegate','ready','plan','new-plan','restart-guide','status']},message:str,brief:object({goal:str,items:array(itemSchema,40)}),questions:array(object({label:str,help:str,type:{enum:['textarea','select']},options:array(object({label:str,value:{type:'string',maxLength:100}}),7),defaultValue:{type:'string',maxLength:2000}}),1),delegates:array(object({employeeId:{type:'string'},instruction:str,reason:str}),2)});
+const schema=object({action:{enum:['reply','ask','delegate','ready','plan','new-plan','restart-guide','status']},message:str,brief:object({goal:str,items:array(itemSchema,40)}),questions:array(object({label:str,help:str,type:{enum:['textarea','select']},options:array(object({label:str,value:{type:'string',maxLength:100}}),7),defaultValue:{type:'string',maxLength:2000}}),1),delegates:{type:'array',items:object({employeeId:{type:'string'},instruction:str,reason:str})}});
 const restartSchema={...schema,properties:{...schema.properties,action:{enum:['restart-guide']},questions:{...schema.properties.questions,maxItems:0},delegates:{...schema.properties.delegates,maxItems:0}}};
 const explanationSchema={...schema,properties:{...schema.properties,action:{enum:['reply']},questions:{...schema.properties.questions,maxItems:0},delegates:{...schema.properties.delegates,maxItems:0}}};
 const validate=new Ajv({strict:false}).compile(schema),validateExplanation=new Ajv({strict:false}).compile(explanationSchema),validateRestart=new Ajv({strict:false}).compile(restartSchema);
 // Put reference constraints inside the inference contract, so invalid citations
 // receive the provider's single bounded repair before any state is applied.
 function supportsDecision(source){return source.kind==='user'&&source.followupAction!=='reply';}
-function schemaForSources(sources,intent){
+function schemaForSources(sources,intent,availableExperts){
  const bound=structuredClone(intent==='explain-node'?explanationSchema:intent==='restart-guide'?restartSchema:schema);
+ if(availableExperts&&bound.properties.delegates.maxItems!==0){
+  bound.properties.delegates.maxItems=availableExperts.length;
+ }
  const items=bound.properties.brief.properties.items;
  const ids=[...new Set(sources.map(source=>source.id))];
  items.items.properties.text={...str,pattern:'\\S'};
@@ -193,7 +196,10 @@ async function coordinate({request,space,resumePass=0},input,hostContext,signal)
  if(request.host.baseUrl && request.host.baseUrl!==config.baseUrl)throw Error('模型服务地址已变更，请重新确认。');
  await update(r=>{r.host.status='running';r.host.model=config.model||input.model||null;r.host.providerId=config.id||input.providerId||null;});
  const used=new Set(request.participants.map(p=>p.employeeId));
- for(let pass=resumePass;pass<5;pass++){
+ // Each successful delegation consumes at least one previously unused member.
+ // One final synthesis pass remains after the roster is exhausted.
+ for(let pass=resumePass;;pass++){
+  const availableExperts=roster.filter(member=>!used.has(member.id)).map(member=>member.id);
   signal.throwIfAborted();
   await this.settleDiscussionFollowups(request.id,signal);
   // A follow-up can resume an expert while the coordinator was synthesizing.
@@ -236,7 +242,7 @@ async function coordinate({request,space,resumePass=0},input,hostContext,signal)
   let output;
   try{
    await update(r=>{r.host.activity=latestProgress;});
-   output=await abortable((this.generateDiscussionHost||generate)(config,{prompt:rules+'\n'+require('./task-guide.cjs').rules+(request.intent==='restart-guide'?'\nThe user clicked Restart guide. Return restart-guide. Preserve history, ask one short question about the new goal in message. Empty questions and delegates. Do not reuse unconfirmed old scope.':'')+(request.intent==='explain-node'?'\nREAD-ONLY NODE EXPLANATION: Explain the selected node from taskContext: responsibility, prerequisites, handoffs and acceptance method. Return action reply, empty questions and delegates. Missing facts may be described as unknown; never require forms, relationship confirmation, planning, editing or execution to provide this explanation. Do not claim to have modified anything.':''),input:{locale:input.locale==='zh-CN'?'zh-CN':'en',purpose:space.purpose,projectContext:space.projectContext||{roles:[],relations:[]},knownBindings:require('./relation-guide.cjs').knownBindings(snapshot,space),roster,projects,sources,documents,selectedSkills,brief:current.host.brief,taskContext,latestUserRequest:request.prompt,taskUpdates:require('./discussion-live.cjs').requirements(current),usedExperts:[...used],remainingDelegations:pass===4?0:4-used.size},outputSchema:schemaForSources(sources,request.intent),budgetProfile:'discussion-host',retryInterruptedStream:true,retryOutputLimit:true,repairInvalidOutput:true,timeoutMs:deadline.timeoutMs},callSignal,onProgress),callSignal);}
+   output=await abortable((this.generateDiscussionHost||generate)(config,{prompt:rules+'\n'+require('./task-guide.cjs').rules+(request.intent==='restart-guide'?'\nThe user clicked Restart guide. Return restart-guide. Preserve history, ask one short question about the new goal in message. Empty questions and delegates. Do not reuse unconfirmed old scope.':'')+(request.intent==='explain-node'?'\nREAD-ONLY NODE EXPLANATION: Explain the selected node from taskContext: responsibility, prerequisites, handoffs and acceptance method. Return action reply, empty questions and delegates. Missing facts may be described as unknown; never require forms, relationship confirmation, planning, editing or execution to provide this explanation. Do not claim to have modified anything.':''),input:{locale:input.locale==='zh-CN'?'zh-CN':'en',purpose:space.purpose,projectContext:space.projectContext||{roles:[],relations:[]},knownBindings:require('./relation-guide.cjs').knownBindings(snapshot,space),roster,projects,sources,documents,selectedSkills,brief:current.host.brief,taskContext,latestUserRequest:request.prompt,taskUpdates:require('./discussion-live.cjs').requirements(current),usedExperts:[...used],remainingDelegations:availableExperts.length},outputSchema:schemaForSources(sources,request.intent,availableExperts),budgetProfile:'discussion-host',retryInterruptedStream:true,retryOutputLimit:true,repairInvalidOutput:true,timeoutMs:deadline.timeoutMs},callSignal,onProgress),callSignal);}
   catch(e){if(modelController.signal.aborted&&!signal.aborted){pass--;continue;}if(e.code==='INCOMPLETE_STREAM')e.hostRetryPass=pass;throw e;}
   finally{
    accepting=false;deadline.dispose();latestProgress.finishedAt=new Date().toISOString();
@@ -245,7 +251,7 @@ async function coordinate({request,space,resumePass=0},input,hostContext,signal)
   }
   if(request.intent==='explain-node'&&!validateExplanation(output))throw Error('节点解释未完成，计划未修改。请重试。 / Explanation incomplete; the plan was not changed. Please retry.');
   if(request.intent==='restart-guide'&&!validateRestart(output))throw Error('重新引导未完成，请重试 / Could not restart the guide; please retry');
-  const result=checked(output,sources,roster,used,pass===4?0:4-used.size);
+  const result=checked(output,sources,roster,used,availableExperts.length);
   // Reject an extra top-level task before creating a draft or calling task inference.
   if(['new-plan','restart-guide'].includes(result.action)&&taskContext.topicTaskUnfinished){
    result.action='reply';result.questions=[];result.delegates=[];

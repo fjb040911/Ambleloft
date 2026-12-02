@@ -93,6 +93,7 @@ if(process.isMainFrame)contextBridge.exposeInMainWorld('desktop', {
   testProvider: id => ipcRenderer.invoke('provider:test', id),
   editRun: input => ipcRenderer.invoke('agent:edit', input),
   exportRunDiagnostics: input => ipcRenderer.invoke('agent:export-diagnostics', input),
+  createProjectWorktree: id => ipcRenderer.invoke('project:create-worktree',id),
   openProject: id => ipcRenderer.invoke('project:open', id),
   getRunRequestState: input => ipcRenderer.invoke('agent:request-state',input),
   getMessageText: input => ipcRenderer.invoke('agent:message-text',input),

@@ -51,7 +51,7 @@ export interface AgentRun {
   taskApps?:TaskApp[];
   conversationId?:string;draftId?:string;
   fileChanges?:TurnFileChanges[];
-  queued?:boolean;
+  queued?:boolean;observing?:boolean;queueReason?:{kind:'storage'|'workspace';tasks:string[]};
   recordSaving?:boolean;
   saveIssue?:{kind:'space'|'permission'|'queue'|'write';outcome:string;code?:string};
   storageBackpressure?:boolean;
@@ -148,6 +148,7 @@ declare global {
       saveProvider(input: ProviderInput): Promise<ProviderConfig>;
       testProvider(id?:string): Promise<{ message: string;capability?:{model:string;protocol:'chat'|'responses';mode:'schema'|'json'|'prompt';streaming:boolean;verifiedAt:number} }>;
       editRun(input: {id: string; title?: string; projectId?: string | null; remove?: boolean; archived?:boolean}): Promise<AgentRun[]>;
+      createProjectWorktree?(id:string):Promise<string>;
       openProject(id: string): Promise<void>;
       getRunRequestState?(input:{id:string}):Promise<{id:string;status:string;approval:boolean;input:boolean}>;
       getMessageText?(input:{id:string;messageId:string;offset?:number;limit?:number}):Promise<{text:string;offset:number;total:number;version:string}>;

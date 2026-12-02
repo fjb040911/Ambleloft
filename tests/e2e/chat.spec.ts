@@ -1254,7 +1254,9 @@ test('queued execution follows application language',async({page})=>{
  await prepare(page);
  await page.getByRole('button',{name:'设置',exact:true}).click();await page.getByLabel('界面语言').selectOption('en');await page.getByRole('button',{name:'Back to app',exact:true}).click();
  await page.evaluate(()=>{const run=(window as any).__demoRun;run.status='preparing';run.queued=true;run.approvals=[];(window as any).__emit();});
- await expect(page.getByText('Queued · Waiting for an available execution slot or working directory',{exact:true})).toHaveText('Queued · Waiting for an available execution slot or working directory');
+ await expect(page.locator('p[role=status]').filter({hasText:/^Queued$/})).toBeVisible();
+ await page.evaluate(()=>{const w=window as any;w.__demoRun.queueReason={kind:'workspace',tasks:['Build package']};w.__emit();});
+ await expect(page.getByText('Queued · Waiting for the working directory · Build package',{exact:true})).toBeVisible();
 });
 
 test('project execution status and empty description are translated',async({page})=>{

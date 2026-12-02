@@ -1,7 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),{randomUUID}=require('node:crypto');
 const {Database}=require('../electron/database.cjs'),{SpaceService}=require('../core/workforce/spaces.cjs');
-async function fixture(t){const root=await fs.mkdtemp(path.join(os.tmpdir(),'amble-plans-')),db=new Database(root);await db.call('ready');await fs.mkdir(path.join(root,'a'));await fs.mkdir(path.join(root,'b'));
- const projects=[{id:'a',path:path.join(root,'a')},{id:'b',path:path.join(root,'b')},{id:'alias',path:path.join(root,'a')}],runtime={runs:[],async start(input,context){const run={id:randomUUID(),status:'running',projectId:input.projectId,employee:{id:input.employeeId},cwd:projects.find(p=>p.id===input.projectId)?.path,workEvidence:[{output:await require('../core/workforce/evidence.cjs').capture(projects.find(p=>p.id===input.projectId)?.path||root)}],collaboration:context.collaboration,messages:[],tools:[]};this.runs.push(run);return run;},async switchPermission(input){const run=this.runs.find(r=>r.id===input.runId);run.permission=input.permission;return {state:'applied',effective:input.permission};},async stop(id){this.runs.find(r=>r.id===id).status='interrupted';}};
+async function fixture(t,{distinctAlias=false}={}){const root=await fs.mkdtemp(path.join(os.tmpdir(),'amble-plans-')),db=new Database(root);await db.call('ready');await fs.mkdir(path.join(root,'a'));await fs.mkdir(path.join(root,'b'));
+ if(distinctAlias)await fs.mkdir(path.join(root,'alias'));
+ const projects=[{id:'a',path:path.join(root,'a')},{id:'b',path:path.join(root,'b')},{id:'alias',path:path.join(root,distinctAlias?'alias':'a')}],runtime={runs:[],async start(input,context){const run={id:randomUUID(),status:'running',projectId:input.projectId,employee:{id:input.employeeId},cwd:projects.find(p=>p.id===input.projectId)?.path,workEvidence:[{output:await require('../core/workforce/evidence.cjs').capture(projects.find(p=>p.id===input.projectId)?.path||root)}],collaboration:context.collaboration,messages:[],tools:[]};this.runs.push(run);return run;},async switchPermission(input){const run=this.runs.find(r=>r.id===input.runId);run.permission=input.permission;return {state:'applied',effective:input.permission};},async stop(id){this.runs.find(r=>r.id===id).status='interrupted';}};
  const service=new SpaceService({directory:root,database:db,workspace:{read:async()=>({projects})},workforce:{read:async()=>({employees:[{id:'one'},{id:'two'}]})},runtime});await service.initialize();clearInterval(service.plans.timer);
  const space=await service.save({value:{name:'Multi-repo',purpose:'Verify delivery',projectIds:['a','b','alias'],members:['one','two'].map(employeeId=>({employeeId,assignment:'Design and build',projectIds:['a','b','alias']}))}});
  t.after(async()=>{await service.shutdown();await db.close();await fs.rm(root,{recursive:true,force:true});});return {service,db,runtime,space};}
@@ -231,4 +232,15 @@ test('automatic review reserves the shared directory until evidence has been che
  assert.equal(f.runtime.runs.length,1);assert.deepEqual(await f.service.plans.eligible(plan.id),[]);
  release({results:[{id:'criteria',outcome:'pass',reason:'Contains required content',evidence:['output:0']}]});await f.service.plans.automationJobs.get(plan.id)?.promise;
  assert.equal((await f.service.read()).plans[0].packages[0].status,'accepted');await f.service.plans.pulse(plan.id);assert.equal(f.runtime.runs.length,2);
+});
+
+test('one dispatch admits all three ready workspaces while a dependent node waits for acceptance',async t=>{
+ const f=await fixture(t,{distinctAlias:true});
+ const plan=await f.service.savePlan({spaceId:f.space.id,value:{name:'Parallel work',goal:'Independent repository checks',packages:[
+  unit('first','a'),unit('second','b'),unit('third','alias'),unit('verify','a',['first','second','third'])
+ ]}});
+ await control(f.service,plan,'start');
+ assert.deepEqual(f.runtime.runs.map(r=>r.projectId).sort(),['a','alias','b']);
+ assert.ok(f.runtime.runs.every(r=>r.status==='running'));
+ assert.equal((await f.service.read()).plans[0].packages[3].attempts.length,0);
 });

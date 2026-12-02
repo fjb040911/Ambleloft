@@ -588,6 +588,11 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('workspace:read', async (event) => { authorize(event); const state=await store.read(); nativeTheme.themeSource=state.theme; return state; });
   const publishWorkspace=state=>{nativeTheme.themeSource=state.theme;services.extensions.options.locale=state.language&&state.language!=='system'?state.language:app.getLocale();services.skills.locale=services.extensions.options.locale;extensionHosts.setLocale(services.extensions.options.locale);windows.broadcast(profileId,'forms:event');windows.broadcast(profileId,'skills:event');windows.broadcast(profileId,'extensions:event');windows.broadcast(profileId,'messages:event');windows.broadcast(profileId,'workspace:event',state);taskApps.contextChanged();return state;};
+  ipcMain.handle('project:create-worktree',async(event,id)=>{
+    authorize(event);checkRuntime();
+    const result=await require('./project-worktree.cjs').createProjectWorktree(runtime,id);
+    publishWorkspace(result.workspace);return result.id;
+  });
   ipcMain.handle('workspace:save',()=>{throw new Error('UNSUPPORTED: 请刷新应用，工作台已改用资源级保存');});
   ipcMain.handle('workspace:patch',async(event,input)=>{
     authorize(event);

@@ -211,7 +211,7 @@ class SpaceService {
     const space=this.writable(state,input.spaceId);
     const prompt=text(input.prompt,'任务内容',20000),mode=input.mode;
     if(input.permission!==undefined&&!['default','full'].includes(input.permission))throw Error('权限模式无效');
-    if(!['discussion','work'].includes(mode)||!Array.isArray(input.employeeIds)||!input.employeeIds.length||input.employeeIds.length>8||new Set(input.employeeIds).size!==input.employeeIds.length)throw Error('请选择 1–8 位员工');
+    if(!['discussion','work'].includes(mode)||!Array.isArray(input.employeeIds)||!input.employeeIds.length||input.employeeIds.length>space.members.length||new Set(input.employeeIds).size!==input.employeeIds.length)throw Error('请选择本空间中的员工，每位员工只能选择一次');
     if(mode==='work'&&(input.employeeIds.length!==1||!space.projectIds.includes(input.projectId)))throw Error('施工任务请选择一位负责人和一个关联项目');
     const members=input.employeeIds.map(employeeId=>space.members.find(m=>m.employeeId===employeeId));
     if(members.some(m=>!m||mode==='work'&&!m.projectIds.includes(input.projectId)))throw Error('员工未获分配此项目');
