@@ -25,10 +25,10 @@ const methods={
    while(true){
     const r=(await this.snapshot({output:'status',requestIds:[input.requestId]})).requests.find(r=>r.id===input.requestId);if(this.closing||!r||r.liveStopped)throw Error('讨论权限切换已停止');
     const targets=r.participants.filter(p=>p.runId&&live.has(p.status)&&!done.has(p.runId));
-    for(const p of targets){done.add(p.runId);const result=await this.runtime.switchPermission({runId:p.runId,permission:input.permission,confirmed:input.confirmed});results.push(result);if(result.state!=='applied')throw Error(result.error||'专家权限未确认生效');}
+    for(const p of targets){done.add(p.runId);const result=await this.runtime.switchPermission({runId:p.runId,permission:input.permission,confirmed:input.confirmed});results.push(result);if(!['applied','configured'].includes(result.state))throw Error(result.error||'专家权限未确认生效');}
     if(targets.length)continue;
     if(r.participants.some(p=>!p.runId&&live.has(p.status))){if(Date.now()>deadline)throw Error('专家启动尚未完成，权限未确认生效');await delay(25);continue;}
-    await this.change(s=>{const r=s.requests.find(r=>r.id===input.requestId);if(r.liveStopped)throw Error('讨论已停止');Object.assign(r.permissionChange,{state:results.length?'applied':'configured',effective:results.length?input.permission:null,finishedAt:new Date().toISOString()});});break;
+    await this.change(s=>{const r=s.requests.find(r=>r.id===input.requestId);if(r.liveStopped)throw Error('讨论已停止');const applied=results.length&&results.every(result=>result.state==='applied');Object.assign(r.permissionChange,{runIds:[...done],state:applied?'applied':'configured',effective:applied?input.permission:null,finishedAt:new Date().toISOString()});});break;
    }
   }catch(e){
    if(record){await this.change(s=>{const r=s.requests.find(r=>r.id===input.requestId);if(r?.permissionChange?.id===record.id)Object.assign(r.permissionChange,{state:'failed',effective:null,error:(results.some(result=>result.state==='applied')?'部分专家已切换，本轮已停止 / Some experts changed permissions; this round was stopped: ':'')+e.message});});await this.stopDiscussionHost({requestId:input.requestId,skipPermissionWait:true});}

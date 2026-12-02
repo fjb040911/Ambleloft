@@ -36,7 +36,10 @@ class ConversationAgent {
   try{
    const input={initial,userMessage:text,projectContext:context.projectDescription||'',role:context.employee?{name:context.employee.name,responsibilities:context.employee.responsibilities,methods:context.employee.methods,deliverables:context.employee.deliverables}:null};
    input.task=snapshot(context.run,context.turnKey,{initial,inputId,config,envelope:{input,prompt:instructions,outputSchema}});
-   const result=await abortable(this.infer(config,{prompt:instructions,outputSchema,
+   const observation=initial&&context.observationEligible&&require('./worker-admission.cjs').blocking(this.runtime,context);
+   const probe=require('./observation-worker.cjs');
+   const schema=observation?{...outputSchema,properties:{...outputSchema.properties,probes:probe.probesSchema},required:[...outputSchema.required,'probes']}:outputSchema;
+   const result=await abortable(this.infer(config,{prompt:observation?instructions+'\n'+probe.planning+' Include probes only for execute, otherwise return an empty array.':instructions,outputSchema:schema,
     input,
     timeoutMs:this.timeoutMs,budgetProfile:'conversation-router',retryOutputLimit:true,repairInvalidOutput:true,
     observeUsage:require('../core/project-insights/usage.cjs').observer(this.runtime.database,{projectId:context.run.projectId,runId:context.run.id,turnId:context.turnKey,providerId:context.config.id,model:context.config.model,purpose:'development',origin:'conversation-agent'})
@@ -49,6 +52,7 @@ class ConversationAgent {
       asksCurrentOperations(text)){
     return {action:'execute',reply:''};
    }
+   if(observation){context.observationClassified=true;context.observationPlan=probe.valid(result.probes)?result.probes:null;}
    return {...result,reply:redact(result.reply,context.config.apiKey)};
   }catch(error){
    if(context.done||context.cancelled||controller.signal.aborted)throw Object.assign(Error('CANCELLED'),{code:'CANCELLED'});

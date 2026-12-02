@@ -81,9 +81,9 @@ test('queued work stores the selected model without starting early and applies i
  const configs=(id='a',model='old')=>({id,model,baseUrl:'https://a.invalid/v1',executable:process.execPath});
  runtime=new AgentRuntime({directory,provider:{secret:async(id,model)=>configs(id,model)},workspace:{read:async()=>({projects:[]})},publish(){},rpcFactory:options=>({closed:false,send(){},close(){this.closed=true;},async call(method,args){calls.push({method,args});if(method==='thread/start'||method==='thread/resume')return {thread:{id:'queued-thread'},model:args.model,modelProvider:'atelier'};if(method==='turn/start')return {turn:{id:'queued-turn'}};return {};}})});
  t.after(async()=>{await runtime.shutdown();await fs.rm(directory,{recursive:true,force:true});});
- await runtime.init();runtime.maxConcurrent=0;const run=await runtime.start({prompt:'Keep queued task',providerId:'a',model:'old'});const context=runtime.active;
+ await runtime.init();runtime.storagePressure=true;runtime.updateStoragePressure=()=>{};const run=await runtime.start({prompt:'Keep queued task',providerId:'a',model:'old'});const context=runtime.active;
  const result=await runtime.switchModel({runId:run.id,providerId:'a',model:'new'});assert.equal(result.state,'configured');assert.equal(result.effective,null);assert.equal(calls.length,0);assert.equal(context.run.status,'preparing');
- runtime.maxConcurrent=1;runtime.drain();const deadline=Date.now()+3000;while(context.run.modelChange.state!=='applied'&&Date.now()<deadline)await new Promise(r=>setTimeout(r,10));
+ runtime.storagePressure=false;runtime.drain();const deadline=Date.now()+3000;while(context.run.modelChange.state!=='applied'&&Date.now()<deadline)await new Promise(r=>setTimeout(r,10));
  assert.equal(context.run.modelChange.state,'applied',context.run.error);assert.equal(context.run.model,'new');assert.equal(calls.find(c=>c.method==='thread/start').args.model,'new');assert.equal(context.run.messages.filter(m=>m.role==='user').length,1);
 });
 

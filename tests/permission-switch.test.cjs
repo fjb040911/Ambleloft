@@ -117,3 +117,22 @@ test('restart marks an unfinished permission switch failed and holds the existin
  const runtime=new AgentRuntime({directory,publish(){}});let paused=false;runtime.chatInputs={pause:async id=>{assert.equal(id,'run');paused=true;}};
  await runtime.init();assert.equal(paused,true);assert.equal(runtime.runs[0].permissionChange.state,'failed');assert.equal(runtime.runs[0].status,'interrupted');assert.equal(runtime.contexts.size,0);
 });
+
+test('queued permissions stay configured until the admitted engine confirms its sandbox',async()=>{
+ const f=fixture({children:false});Object.assign(f.context,{launched:false,rpc:null});Object.assign(f.run,{queued:true,status:'preparing',turnId:null,threadId:null});
+ const record=await f.runtime.switchPermission({runId:f.run.id,permission:'full',confirmed:true});
+ assert.equal(record.state,'configured');assert.equal(record.effective,null);assert.equal(f.run.permission,'default');
+ f.context.config={model:'test'};f.context.skills={};f.context.rpc={
+  send(){},async call(method,params){
+   if(method==='thread/start'){
+    assert.equal(params.sandbox,'danger-full-access');
+    return {thread:{id:'new'},sandbox:{type:'dangerFullAccess'},approvalPolicy:'never'};
+   }
+   if(method==='turn/start')return {turn:{id:'new-turn'}};
+   return {};
+  }
+ };
+ f.context.launched=true;f.run.queued=false;
+ await f.runtime.execute(f.context);
+ assert.equal(f.run.permission,'full');assert.equal(f.run.permissionChange.state,'applied');assert.equal(f.run.permissionChange.effective,'full');
+});

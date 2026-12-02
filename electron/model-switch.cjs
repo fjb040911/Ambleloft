@@ -24,10 +24,11 @@ async function switchModel(input){
  if(queued.done||queued.cancelled||this.closing)throw Error('本轮已结束，请为下一轮选择模型');
  confirmCrossing(run,config,input);
  const previous={providerId:run.providerId,model:run.model};
- if(!queued.launched && (queued.run.queued || queued.routingInitialMessage)){
+ if(!queued.launched && (queued.run.queued || queued.observer || queued.routingInitialMessage)){
   if(queued.permissionTransition)throw Error('执行设置正在切换，请等待结果');
   if(run.collaboration)await this.spaces?.authorizeRun(run);
-  if(!queued.launched&&!queued.done&&!queued.cancelled&&(queued.run.queued||queued.routingInitialMessage)){
+  if(!queued.launched&&!queued.done&&!queued.cancelled&&(queued.run.queued||queued.observer||queued.routingInitialMessage)){
+   require('./worker-admission.cjs').abandonObservation(queued);
    if(queued.remoteProject)config.remoteOnly=true;
    const record={id:randomUUID(),turnKey:queued.turnKey,requested:choice(config),previous,state:'configured',effective:null,startedAt:new Date().toISOString()};
    queued.pendingModelConfig=config;queued.pendingModelChange=record;this.conversation.stop(queued);delete queued.conversationAbort;queued.config=config;queued.usingProviderId=config.id;delete run.followDefaultProvider;run.modelChange=record;

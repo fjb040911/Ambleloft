@@ -33,6 +33,7 @@ import {turnGap,useTurnWindow} from './useTurnWindow';
 import {captureTurnScrollAnchor,restoreTurnScrollAnchor} from './turn-scroll-anchor';
 import SupplementalInputDock from './SupplementalInputDock';
 import {PersistentInputRecord} from './InputProcessRecord';
+import {workerStatus} from './worker-status';
 import { t, useLanguage } from './i18n';
 import { Component, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { ChevronUp } from 'lucide-react';
@@ -104,7 +105,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const changeModel=async(next:ComposerOptions)=>{if(modelBusy)return;setModelBusy(true);try{const result=await window.desktop!.switchRunModel!({runId:run.id,providerId:next.providerId!,model:next.model!,confirmProviderChange:next.confirmProviderChange,confirmedProviderBaseUrl:next.confirmedProviderBaseUrl});if(result.state==='failed')return;if(!['applied','configured'].includes(result.state))throw Error(result.error||'模型未确认生效');setOptions(current=>({...current,model:next.model,providerId:next.providerId}));}finally{setModelBusy(false);}};
   const [permissionBusy,setPermissionBusy]=useState(false);
   useEffect(()=>{setOptions(current=>({...current,permission:run.permission||'default'}));},[run.id,run.permission]);
-  const changePermission=async(permission:'default'|'full')=>{if(permissionBusy)return;setPermissionBusy(true);try{const result=await window.desktop!.switchRunPermission!({runId:run.id,permission,confirmed:permission==='full'});if(result.state!=='applied')throw Error(result.error||'权限未确认生效');setOptions(current=>({...current,permission}));}finally{setPermissionBusy(false);}};
+  const changePermission=async(permission:'default'|'full')=>{if(permissionBusy)return;setPermissionBusy(true);try{const result=await window.desktop!.switchRunPermission!({runId:run.id,permission,confirmed:permission==='full'});if(!['applied','configured'].includes(result.state))throw Error(result.error||'权限未确认生效');setOptions(current=>({...current,permission}));}finally{setPermissionBusy(false);}};
   const [sendError,setSendError]=useState('');
   const sendNotice=sendError&&<ComposerErrorNotice message={sendError} dismiss={()=>setSendError('')}/>;
   const [referenceError,setReferenceError]=useState('');
@@ -436,7 +437,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   </ComposerErrorNotice>);
   const historicalSaveError=['执行已结束，但记录保存失败。','对话保存失败，请检查磁盘空间。','记录写入失败，执行已中断。请核对已完成的操作。'].includes(run.error||'');
   const statusContent=<>
-          {active&&(run.storageBackpressure||run.queued)&&<p role="status" className="text-sm text-muted-foreground">{t(run.storageBackpressure?'正在保存输出 · 暂缓接收，保存后自动继续':'排队中 · 等待执行名额或工作目录释放')}</p>}
+          {active&&(run.storageBackpressure||run.queued||run.observing)&&<p role="status" className="text-sm text-muted-foreground">{workerStatus(run)}</p>}
           {(deliveries.snapshot?.requests||[]).filter(r=>!r.turnKey&&turns.length>1&&!turns.some(candidate=>candidate.user.timing?.startedAt&&candidate.user.timing.startedAt<=r.createdAt)).map(r=><div key={r.id}><p className="text-xs text-muted-foreground">{t('早期补充记录')}</p><PersistentInputRecord request={r} deliveries={deliveries.snapshot?.deliveries||[]} onOpen={openInput}/></div>)}
           {referenceError&&<ComposerErrorNotice message={referenceError} dismiss={()=>setReferenceError('')}/>}
           {saveNotice}

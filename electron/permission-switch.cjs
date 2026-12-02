@@ -14,6 +14,12 @@ async function switchPermission(input,change){
  if(run.collaboration)await this.spaces?.authorizeRun(run);
  // Recheck after authorization: only one transition may own this context.
  if(context.permissionTransition||context.done||context.cancelled)throw Error('任务状态已变化，请重试');
+ if(!change&&!context.launched&&(context.observer||run.queued)){
+  require('./worker-admission.cjs').abandonObservation(context);
+  const record={id:randomUUID(),requested:input.permission,previous:run.permission||'default',state:'configured',effective:null,startedAt:new Date().toISOString()};
+  run.permissionChange=record;context.pendingPermission=record;
+  this.changed(run);await this.persist(undefined,run);return structuredClone(record);
+ }
  const transition={phase:'pausing',completed:new Map(),controller:new AbortController()};context.permissionTransition=transition;
  const record={id:randomUUID(),...(change?{turnKey:context.turnKey}:{}),requested:change?.requested||input.permission,previous:change?.previous||run.permission||'default',state:'switching',effective:null,startedAt:new Date().toISOString()};run[change?'modelChange':'permissionChange']=record;
  const check=()=>{transition.controller.signal.throwIfAborted();if(context.cancelled||context.done||this.closing)throw Error('权限切换已停止');};

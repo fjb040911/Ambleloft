@@ -39,11 +39,11 @@ app.whenReady().then(async()=>{
  const rules=legacy?execFileSync('git',['show','HEAD:core/workforce/skills/discussion-host/SKILL.md'],{encoding:'utf8'}):host.rules;
  const guide=legacy?execFileSync('git',['show','HEAD:core/workforce/skills/task-creation-guide/SKILL.md'],{encoding:'utf8'}):require('../../core/workforce/task-guide.cjs').rules;
  const schema=structuredClone(host.schema);if(legacy)schema.properties.action.enum=['reply','ask','delegate','ready'];
- const job={prompt:rules+'\n'+guide,input:{locale:'zh-CN',purpose:space.purpose,roster,projects,sources,documents,selectedSkills:(request.composer?.skills||[]).map(({id,name,description,body})=>({id,name,description,instructions:body})),brief:request.host.brief,usedExperts:[],remainingDelegations:4},outputSchema:schema,maxOutputTokens:8192,repairInvalidOutput:true};
+ const job={prompt:rules+'\n'+guide,input:{locale:'zh-CN',purpose:space.purpose,roster,projects,sources,documents,selectedSkills:(request.composer?.skills||[]).map(({id,name,description,body})=>({id,name,description,instructions:body})),brief:request.host.brief,usedExperts:[],remainingDelegations:roster.length},outputSchema:schema,maxOutputTokens:8192,repairInvalidOutput:true};
  const original=global.fetch;const attempts=[];
  global.fetch=async(...args)=>{const response=await original(...args);attempts.push({wire:await response.clone().text(),format:JSON.parse(args[1].body).response_format});return response;};
  const start=Date.now();let result,error;
- try{result=await generate(config,job,AbortSignal.timeout(180000),()=>{});host.checked(result,sources,roster,new Set(),4);}catch(e){error={message:e.message,diagnostics:e.diagnostics};}
+ try{result=await generate(config,job,AbortSignal.timeout(180000),()=>{});host.checked(result,sources,roster,new Set(),roster.length);}catch(e){error={message:e.message,diagnostics:e.diagnostics};}
  for(let i=0;i<attempts.length;i++)await fs.writeFile(path.join(root,'response-'+i+'.txt'),attempts[i].wire,{mode:0o600});
  await fs.writeFile(path.join(root,'job.json'),JSON.stringify(job),{mode:0o600});
  const metadata={requestId:request.id,model:config.model,legacy,recorded:process.argv.includes('--recorded'),elapsedMs:Date.now()-start,error,action:result?.action,attempts:attempts.map(a=>({wireBytes:Buffer.byteLength(a.wire),format:a.format}))};

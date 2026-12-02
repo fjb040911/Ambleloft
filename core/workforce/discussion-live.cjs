@@ -149,6 +149,14 @@ async function processFollowups(requestId,hostContext,signal){
 async function pump(){
  if(this.closing)return;
  let s=await this.snapshot({output:'status'});
+ for(const r of s.requests.filter(r=>r.permissionChange?.state==='configured'&&r.permissionChange.runIds?.length)){
+  const changes=r.permissionChange.runIds.map(id=>this.runtime.runs.find(run=>run.id===id)?.permissionChange);
+  const failed=changes.some(c=>c?.state==='failed');
+  if(failed||changes.every(c=>c?.state==='applied'&&c.effective===r.executionPermission))await this.change(state=>{
+   const current=state.requests.find(x=>x.id===r.id)?.permissionChange;
+   if(current?.id===r.permissionChange.id)Object.assign(current,{state:failed?'failed':'applied',effective:failed?null:r.executionPermission});
+  });
+ }
  for(const r of s.requests.filter(r=>r.modelChange?.state==='configured')){
   const runs=(r.modelChange.runIds||r.participants.map(p=>p.runId)).map(id=>this.runtime.runs.find(run=>run.id===id));
   const failed=runs.some(run=>run?.modelChange?.state==='failed');

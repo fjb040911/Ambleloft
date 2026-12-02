@@ -45,7 +45,7 @@ function diagnosticReport(run, appVersion) {
     coverage: 'Most recent 100 model requests. Tool metadata is available only for requests recorded after this feature was installed. No prompts, reasoning, commands, argument values, output text, URLs or credentials are exported.',
     turnTimings: (run.messages || []).filter(m=>m.timing && m.role==='user' && !m.turnKey).slice(-100).map(m=>{
       const t=m.timing;
-      return {turnKey:m.id,...(['new','continuation'].includes(t.entry)?{entry:t.entry}:{}),
+      return {turnKey:m.id,...(['workspace','storage'].includes(t.lastQueueReason)?{lastQueueReason:t.lastQueueReason}:{}),...(['new','continuation'].includes(t.entry)?{entry:t.entry}:{}),
         ...(['completed','failed','interrupted'].includes(t.outcome)?{outcome:t.outcome}:{}),
         ...durations(t,['firstResponseMs','workerStartedMs','firstToolMs','durationMs'])};
     }),

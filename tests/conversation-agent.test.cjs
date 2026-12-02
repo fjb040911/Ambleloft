@@ -33,7 +33,7 @@ test('discussion updates use the execution lane and acknowledgement without recl
 
 test('progress questions reply in a separate lane without steering or completing execution',async()=>{
  const f=fixture(async(config,job)=>{assert.equal(job.input.task.objective,'Optimize scheduler');return {action:'reply',reply:'正在分析调度瓶颈。'};});
- f.runtime.maxConcurrent=0;
+ f.runtime.storagePressure=true;f.runtime.updateStoragePressure=()=>{};
  await f.runtime.deliverFormInput(input('status','进度如何'),dispatch);
  assert.equal(f.calls.length,0);assert.equal(f.run.status,'running');assert.ok(!f.context.done);
  assert.equal(f.run.messages[1].role,'user');assert.equal(f.run.messages[2].agentRole,'conversation');
@@ -111,7 +111,7 @@ test('new user task publishes its plan before execution and preserves native sub
  t.after(async()=>{await runtime?.shutdown();await database.close();await fs.rm(directory,{recursive:true,force:true});});
  const provider={secret:async()=>({id:'fixture',model:'test',baseUrl:'https://fixture.invalid/v1',executable:process.execPath})};
  const calls=[];runtime=new AgentRuntime({directory,database,provider,workspace:{read:async()=>({projects:[]})},publish(){},conversationOptions:{infer:()=>decision.promise},rpcFactory:()=>({close(){},send(){},call:async(method,args)=>{calls.push({method,args});if(method==='thread/start')return {thread:{id:'parent'}};if(method==='turn/start')return {turn:{id:'turn'}};if(method==='thread/read')return {thread:{agentNickname:'Reviewer'}};return {};}})});
- await runtime.init();runtime.maxConcurrent=0;
+ await runtime.init();runtime.storagePressure=true;runtime.updateStoragePressure=()=>{};
  await runtime.start({prompt:'Optimize scheduler'},{userAuthored:true});const context=runtime.active;
  assert.equal(runtime.pendingStarts.length,0);assert.equal(calls.length,0);
  decision.resolve({action:'execute',reply:'先检查调度与并发控制，再修改并验证。'});await context.conversationPreparation;

@@ -3,9 +3,9 @@ const {Database}=require('../electron/database.cjs'),{SpaceService,spaceInstruct
 const {checked,sourcesFor,schemaForSources}=require('../core/workforce/discussion-host.cjs');
 const tick=()=>new Promise(r=>setTimeout(r,5));
 async function until(fn){for(let i=0;i<200;i++){if(await fn())return;await tick();}throw Error('Timed out');}
-async function fixture(t){
+async function fixture(t,extraExperts=[]){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'discussion-host-')),database=new Database(root);await database.call('ready');
- const employees=[{id:'product',name:'Product',responsibilities:'Scope and acceptance',skills:[{name:'requirements'}]},{id:'architect',name:'Architect',responsibilities:'Contracts and architecture'}];
+ const employees=[{id:'product',name:'Product',responsibilities:'Scope and acceptance',skills:[{name:'requirements'}]},{id:'architect',name:'Architect',responsibilities:'Contracts and architecture'},...extraExperts];
  const runtime={runs:[],starts:[],async start(input,context){this.starts.push({input,context});const r={id:randomUUID(),status:'running',employee:{id:input.employeeId,name:employees.find(e=>e.id===input.employeeId).name},collaboration:context.collaboration,messages:[],tools:[]};this.runs.push(r);return r;},async stop(id){this.runs.find(r=>r.id===id).status='interrupted';}};
  const service=new SpaceService({directory:root,database,workspace:{read:async()=>({projects:[]})},workforce:{read:async()=>({employees}),providers:{secret:async()=>({model:'test'})}},runtime});await service.initialize();clearInterval(service.plans.timer);service.hostPollMs=5;
  const space=await service.save({value:{name:'Repair ticket test',purpose:'Plan and deliver',projectIds:[],members:employees.map(e=>({employeeId:e.id,assignment:e.responsibilities,projectIds:[]}))}});
@@ -817,4 +817,21 @@ test('resuming the host after an expert round still checks the last host destina
  await assert.rejects(f.service.coordinateDiscussion({spaceId:f.space.id,clientRequestId:randomUUID(),replyTo:direct.clientRequestId,prompt:'Summarize'},
   {confirmHistoryDestination:async target=>{prompted=true;assert.equal(target.id,next.id);return false;}}),/已取消/);
  assert.ok(prompted);assert.equal((await f.service.read()).requests.length,2);assert.equal(f.runtime.starts.length,1);
+});
+
+test('the host starts five independent experts in one batch and then synthesizes once',async t=>{
+ const extra=['storage','quality','design'].map(id=>({id,name:id,responsibilities:id}));
+ const f=await fixture(t,extra);
+ const ids=['product','architect',...extra.map(e=>e.id)];
+ let calls=0;
+ f.service.generateDiscussionHost=async(_config,job)=>{
+  calls++;
+  assert.equal(job.input.remainingDelegations,calls===1?ids.length:0);
+  assert.equal(job.outputSchema.properties.delegates.maxItems,job.input.remainingDelegations);
+  return calls===1?response({action:'delegate',delegates:ids.map(id=>delegate(id).delegates[0])}):response();
+ };
+ await f.start();await until(()=>f.runtime.runs.length===ids.length);
+ assert.ok(f.runtime.runs.every(r=>r.status==='running'));
+ for(const run of f.runtime.runs)run.status='completed';
+ const result=await f.finish();assert.equal(result.host.status,'completed',result.host.error);assert.equal(calls,2);
 });

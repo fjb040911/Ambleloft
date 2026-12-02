@@ -134,7 +134,6 @@ async function main(scenario, count, key, shell) {
       activePeak = Math.max(activePeak, running.length);
       queuePeak = Math.max(queuePeak, runtime.pendingStarts.length);
       pendingBytesPeak = Math.max(pendingBytesPeak, database.pendingBytes);
-      if (running.length > runtime.maxConcurrent) violations.add('worker limit exceeded');
       if (new Set(running.map(c => c.run.cwd)).size !== running.length) violations.add('same directory overlap');
       for (const context of runtime.contexts.values()) {
         for (const approval of context.run?.approvals || []) {
@@ -185,7 +184,7 @@ async function main(scenario, count, key, shell) {
           successful.push(result);
         } else assert.equal(result.tools, 0, 'queued cancellation must not launch a tool');
       }
-      assert.equal(activePeak, Math.min(runtime.maxConcurrent, new Set(projectIds).size));
+      assert.equal(activePeak, new Set(projectIds).size);
       assert.ok(queuePeak > 0);
       log({scenario: 'burst-performance', completed: successful.length, firstResponseMs: distribution(successful, 'firstResponseMs'), firstToolMs: distribution(successful, 'firstToolMs'), durationMs: distribution(successful, 'durationMs')});
 
@@ -233,7 +232,7 @@ async function main(scenario, count, key, shell) {
     assert.equal(runtime.pendingRecords.size, 0);
     assert.equal(runtime.dirtyRuns.size, 0);
     assert.equal(runtime.contexts.size, 0);
-    log({result: 'PASS', scenario, model, workerLimit: runtime.maxConcurrent, activePeak, queuePeak, pendingBytesPeak, approvalsAccepted,
+    log({result: 'PASS', scenario, model, activePeak, queuePeak, pendingBytesPeak, approvalsAccepted,
       eventLoopP95Ms: Math.round(loop.percentile(95) / 1e6), requests: requests.length,
       streamRequests: requests.filter(row => row.stream).length,
       httpStatuses: requests.reduce((counts, row) => { const status = row.status || row.error; counts[status] = (counts[status] || 0) + 1; return counts; }, {}),
