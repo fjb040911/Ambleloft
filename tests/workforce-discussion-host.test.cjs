@@ -58,6 +58,31 @@ test('live requirement targets only the affected expert and distinguishes delive
  f.runtime.runs.forEach(r=>r.status='completed');const result=await f.finish();assert.equal(result.host.status,'completed');assert.equal(result.host.steps.at(-1).text,'Updated summary');assert.equal(f.runtime.starts.length,2);
 });
 
+test('live discussion binds local attachment selections only to the targeted expert delivery',async t=>{
+ const f=await fixture(t),io=inbox(f,t);let calls=0;
+ f.service.generateDiscussionHost=async()=>++calls===1?response({action:'delegate',delegates:['product','architect'].map(employeeId=>({employeeId,instruction:'Review',reason:'Needed'}))}):response();
+ f.service.generateDiscussionConversation=async(_config,job)=>{
+  assert.deepEqual(job.input.attachmentNames,['brief.txt']);
+  return {action:'reply',message:'Please send the file again.',targets:['architect']};
+ };
+ await f.start();await until(()=>f.runtime.runs.length===2);
+ const request=(await f.service.read()).requests[0],file=path.join(f.service.root,'brief.txt');
+ await fs.mkdir(f.service.root,{recursive:true});await fs.writeFile(file,'local evidence');
+ const attachments=[{name:'brief.txt',path:file}],input={requestId:request.id,clientRequestId:randomUUID(),prompt:'Review this file',attachments};
+ await f.service.followupDiscussion(input);await until(()=>io.deliveries.length===1);
+ const item=io.deliveries[0],expert=f.runtime.runs.find(r=>r.id===item.runId);
+ assert.equal(expert.employee.id,'architect');assert.deepEqual(item.attachments,attachments);
+ const update=(await f.service.read()).requests[0].followups[0];
+ assert.equal(update.action,'update');assert.match(update.reply,/Attachments received/);
+ await f.service.validateDiscussionInput(item);
+ await fs.unlink(file); // An acknowledged delivery can be retried even if the local file has since moved.
+ await assert.rejects(f.service.validateDiscussionInput({...item,attachments:[]}),/FORBIDDEN/);
+ await f.service.followupDiscussion(input);
+ await assert.rejects(f.service.followupDiscussion({...input,attachments:[]}),/标识/);
+ assert.equal(io.deliveries.length,1);
+ f.runtime.runs.forEach(r=>r.status='completed');await f.finish();
+});
+
 test('a requirement arriving during synthesis discards the stale summary and waits for revised expert work',async t=>{
  const f=await fixture(t),io=inbox(f,t);let calls=0,release;
  f.service.generateDiscussionHost=async()=>{calls++;if(calls===1)return delegate('product');if(calls===2)return new Promise(r=>release=r);return response({message:'Revised result'});};

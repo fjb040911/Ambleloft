@@ -23,7 +23,7 @@ export default function ChatComposer({value,onChange,onSubmit,disabled,sending=f
  const paste=async(event:React.ClipboardEvent<HTMLTextAreaElement>)=>{
   const files=Array.from(event.clipboardData.files);if(!files.length||!onPasteAttachments)return;
   event.preventDefault();
-  if(disabled||active||pasteBusy.current){setPasteError(t('请等待当前操作结束后再粘贴附件'));return;}
+  if(disabled||pasteBusy.current){setPasteError(t('请等待当前操作结束后再粘贴附件'));return;}
   pasteBusy.current=true;setPasting(true);setPasteError('');
   try{if(!window.desktop?.importAttachments)throw Error(t('请在桌面应用中粘贴图片或文件'));
    const added=await window.desktop.importAttachments(files);if(mounted.current)pasteTarget.current?.(added);

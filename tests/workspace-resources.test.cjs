@@ -74,6 +74,9 @@ test('AgentRuntime starts and continues a draft with one stable ID without autom
  const runtime=new AgentRuntime({directory:f.root,database:f.db,workspace,publish(){},provider:{async secret(){return {id:'fixture',model:'fixture',baseUrl:'http://127.0.0.1:1',apiKey:''};}}});
  await runtime.init();runtime.drain=()=>{};f.cleanups.push(()=>runtime.shutdown());
  assert.equal(runtime.runs.length,0);const d=state.tasks[0];
+ await assert.rejects(runtime.start({draftId:d.id,draftRevision:d.revision,projectId:null,prompt:'standalone'}),/CONFLICT.*项目/);
+ assert.equal(runtime.runs.length,0);
+ assert.equal((await f.read()).tasks[0].id,d.id);
  const first=await runtime.start({draftId:d.id,draftRevision:d.revision,prompt:'hello'});
  assert.equal(first.conversationId,d.conversationId);assert.equal((await f.read()).tasks.length,0);
  await runtime.stop(first.id);

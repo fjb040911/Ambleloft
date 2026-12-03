@@ -1,10 +1,10 @@
 import {useState,useEffect,useCallback,useId} from 'react';
-import {FolderOpen,LoaderCircle} from 'lucide-react';
+import {CircleAlert,FolderOpen,LoaderCircle} from 'lucide-react';
 import ContentSourceInfo from './ContentSourceInfo';
 import {Button} from './components/ui/button';
 import {Input} from './components/ui/input';
 import {Textarea} from './components/ui/textarea';
-import {Alert,AlertDescription} from './components/ui/alert';
+import {Alert,AlertDescription,AlertTitle} from './components/ui/alert';
 import {Tabs,TabsList,TabsTrigger,TabsContent} from './components/ui/tabs';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription,DialogFooter} from './components/ui/dialog';
 import {Field,FieldLabel,FieldGroup} from './components/ui/field';
@@ -57,10 +57,19 @@ export function SkillSummary({skill}:{skill:SkillDeclaration}){
   <ContentSourceInfo packageDigest={skill.source.kind==='store'?skill.source.packageDigest:undefined} contentSource={skill.contentSource} repository={skill.repository||imported} publisher={skill.publisher} fallback={fallback}/>
   {skill.reason&&<p className="wf-skill-reason">{L('推荐理由：','Why this role: ')}{skill.reason}</p>}</div>;
 }
-export function Failure({message,retry}:{message:string;retry?():void}){
+export function Failure({message,title,retry}:{message:string;title?:string;retry?():void}){
  const L=useCopy();
+ if(!message)return null;
  const clean=message.replace(/Error invoking remote method ['"][^'"]+['"]:\s*(?:Error:\s*)?/g,'').replace(/^Error:\s*/,'');
- return message?<Alert variant="destructive"><AlertDescription><span>{clean}</span>{retry&&<Button variant="outline" size="sm" onClick={retry}>{L('刷新状态','Refresh status')}</Button>}{clean!==message&&<details><summary>{L('技术详情','Technical details')}</summary><p className="break-all">{message}</p></details>}</AlertDescription></Alert>:null;
+ return <Alert className="wf-failure min-w-0 gap-y-1 px-3 py-2.5">
+  <CircleAlert aria-hidden="true" className="text-destructive"/>
+  {title&&<AlertTitle>{title}</AlertTitle>}
+  <AlertDescription className="col-start-2 grid min-w-0 gap-2">
+   <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{clean}</span>
+   {retry&&<Button type="button" variant="outline" size="sm" className="justify-self-start" onClick={retry}>{L('刷新状态','Refresh status')}</Button>}
+   {clean!==message&&<details><summary className="w-fit cursor-pointer text-xs">{L('技术详情','Technical details')}</summary><pre className="m-0 mt-1 max-h-32 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2 text-xs [overflow-wrap:anywhere]">{message}</pre></details>}
+  </AlertDescription>
+ </Alert>;
 }
 export function FormField({label,value,onChange,multiline=false,required=false,placeholder='',maxLength=6000,disabled=false}:{label:string;value:string;onChange(value:string):void;multiline?:boolean;required?:boolean;placeholder?:string;maxLength?:number;disabled?:boolean}){
  const id=useId();return <Field><FieldLabel htmlFor={id}>{label}{required?' *':''}</FieldLabel>{multiline?<Textarea disabled={disabled} id={id} value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder} maxLength={maxLength} required={required} rows={3}/>:<Input disabled={disabled} id={id} value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder} maxLength={maxLength} required={required}/>}</Field>;

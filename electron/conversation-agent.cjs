@@ -29,7 +29,19 @@ function asksCurrentOperations(text){
 class ConversationAgent {
  constructor(runtime,{infer=generate,timeoutMs=30000}={}){this.runtime=runtime;this.infer=infer;this.timeoutMs=timeoutMs;}
  enabled(context){return !!context?.dualAgent;}
- async decide(context,text,initial=false,inputId){
+ async decide(context,text,initial=false,inputId,attachments){
+  // Only the Worker receives pixels and filesystem access. A text-only router
+  // must never diagnose a missing attachment from its own limited input.
+  if(attachments?.length){
+   const chinese=/[\u3400-\u9fff]/u.test(text);
+   const local=context.remoteProject&&!attachments.some(file=>file.remotePath);
+   if(local)return {action:'execute',reply:chinese
+    ?'已收到附件，我会交给执行 Agent。需要远端命令使用附件时才会上传。'
+    :'Attachment received. I’ll pass it to the Worker. It will upload files only if a remote command needs them.'};
+   return {action:'execute',reply:chinese
+    ?'已收到附件，我会把附件和这条消息一起交给执行 Agent 处理。'
+    :'Attachment received. I’ll pass it to the Worker with your message.'};
+  }
   context.conversationAbort ||= new AbortController();
   const controller=context.conversationAbort,config=context.config;
   const timeout=AbortSignal.timeout(this.timeoutMs),signal=AbortSignal.any([controller.signal,timeout]);
@@ -79,7 +91,7 @@ class ConversationAgent {
   try{
    while(!context.done&&!context.cancelled){
     const config=context.config;
-    try{decision=await this.decide(context,message.text,true);}
+    try{decision=await this.decide(context,message.text,true,undefined,message.attachments);}
     catch(error){if(context.config===config)throw error;}
     if(context.config===config)break;
    }
@@ -115,11 +127,11 @@ class ConversationAgent {
   let update=run.conversation.updates.find(u=>u.inputId===item.id&&u.turnKey===context.turnKey);
   if(!update){
    if(!run.messages.some(m=>m.userInputId===item.id)){
-    run.messages.push({id:randomUUID(),role:'user',agentRole:'conversation',text:item.text,userInputId:item.id,inputSource:'user',inputDeliveryState:'queued',turnKey:context.turnKey,order:run.nextEventOrder=(run.nextEventOrder||0)+1});
+    run.messages.push({id:randomUUID(),role:'user',agentRole:'conversation',text:item.text,...(item.attachments?.length?{attachments:item.attachments}:{}),userInputId:item.id,inputSource:'user',inputDeliveryState:'queued',turnKey:context.turnKey,order:run.nextEventOrder=(run.nextEventOrder||0)+1});
     this.runtime.changed(run);
    }
    let decision;
-   try{decision=await this.decide(context,item.text,false,item.id);}
+   try{decision=await this.decide(context,item.text,false,item.id,item.attachments);}
    catch(error){
     if(error.code==='ROUTING_FAILED'&&!context.done&&!context.cancelled){
      this.runtime.recordFormInput(run,item,context.turnKey,'failed');

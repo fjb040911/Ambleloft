@@ -47,3 +47,54 @@ test('one center owns installed tools, settings and local installation',async({p
  await center.getByRole('tab',{name:'已安装 3'}).click();await page.screenshot({path:'test-results/unified-center-desktop.png'});
  await page.setViewportSize({width:720,height:900});await page.evaluate(()=>document.documentElement.dataset.theme='dark');await expect.poll(()=>center.getByRole('button',{name:'全部类型',exact:true}).evaluate(el=>{const rgb=getComputedStyle(el).color.match(/\d+/g)!.slice(0,3).map(Number);return Math.min(...rgb);})).toBeGreaterThan(180);expect(await center.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);await page.screenshot({path:'test-results/unified-center-narrow.png'});
 });
+
+test('connection cards show their source and offer details, installation and management',async({page})=>{
+ await page.addInitScript(()=>{
+  const label=(text:string)=>({zh:text,en:text});
+  const items=['资料库','文档助手'].map((name,i)=>({
+   id:'listing-'+i,entityName:'connector-'+i,kind:'connector',publisher:'示例团队',title:label(name),
+   summary:label('连接本机应用'),description:label('查看资料'),runtime:label('本机'),setup:label('启动应用'),
+   trialPrompt:label('读取资料'),release:{status:'published',version:'1.0'},
+  }));
+  (window as any).desktop={
+   readWorkspace:async()=>({tasks:[],projects:[],theme:'light'}),getDevice:async()=>({mode:'desktop'}),
+   getProvider:async()=>({configured:false}),listRuns:async()=>[],onRun:()=>()=>{},onCommand:()=>()=>{},
+   extensions:{list:async()=>({capabilities:{},installed:[{manifest:{id:'connector-0',name:'资料库',description:'查看资料',version:'1.0',contributes:{}},enabled:true}]})},
+   store:{
+    onOpen:()=>()=>{},pendingOpen:async()=>null,onChanged:()=>()=>{},catalog:async()=>({source:{id:'example',title:'示例市场'},items,stale:false,busy:[],
+     installed:[{kind:'connector',entityId:'connector-0',sourceId:'example',origin:{publisher:'示例团队'}}]}),
+    install:async(input:unknown)=>{(window as any).__install=input;return {cancelled:true};},
+   },
+  };
+ });
+ await page.goto('/');
+ await page.getByRole('button',{name:'设置',exact:true}).click();
+ await page.getByRole('navigation',{name:'设置导航'}).getByRole('button',{name:'连接',exact:true}).click();
+ const catalog=page.locator('.connector-catalog');
+ const cards=catalog.locator('[data-slot="card"]');
+ const fresh=cards.filter({hasText:'文档助手'});
+ await expect(cards).toHaveCount(2);
+ await expect(fresh.locator('[data-slot="card-footer"]')).toContainText('示例团队');
+ const details=fresh.getByRole('button',{name:'查看详情：文档助手'});
+ await details.click();
+ await expect(page.getByRole('dialog')).toContainText('读取资料');
+ await page.keyboard.press('Escape');
+ await expect(details).toBeFocused();
+ await fresh.getByRole('button',{name:'安装',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>(window as any).__install)).toMatchObject({listingId:'listing-1',sourceId:'example'});
+ const grid=catalog.locator('.store-grid:visible');
+ const columns=()=>grid.evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length);
+ await expect.poll(columns).toBe(2);
+ await grid.screenshot({animations:'disabled',path:test.info().outputPath('market.png')});
+ await catalog.evaluate(el=>{el.style.maxWidth='500px';});
+ await expect.poll(columns).toBe(1);
+ await catalog.getByRole('tab',{name:'已安装'}).click();
+ await expect(cards).toHaveCount(1);
+ await expect(cards).toContainText('已启用');
+ await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+ await grid.screenshot({animations:'disabled',path:test.info().outputPath('installed-dark.png')});
+ await expect(cards.locator('[data-slot="card-footer"]')).toContainText('示例团队');
+ await cards.getByRole('button',{name:'管理',exact:true}).click();
+ await page.getByRole('button',{name:'返回连接列表'}).click();
+ await expect(catalog.getByRole('tab',{name:'已安装'})).toHaveAttribute('aria-selected','true');
+});

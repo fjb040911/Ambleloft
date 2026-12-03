@@ -91,13 +91,19 @@ for(const reduced of [false,true])test(`send scrolls continuously through acknow
  if(reduced)expect(intermediate.size).toBe(0);else expect(intermediate.size).toBeGreaterThan(2);
 });
 
-test('manual scrolling during send takes precedence over the acknowledgement',async({page})=>{
- await setup(page,true,true);
+for(const history of [12,60])test(`manual scrolling during send takes precedence over the acknowledgement (${history} turns)`,async({page})=>{
+ await setup(page,true,history);
  const viewport=page.locator('.conversation-scroll:visible'),input=page.getByRole('textbox',{name:'继续对话'});
  await expect.poll(()=>viewport.evaluate(el=>el.scrollTop)).toBeGreaterThan(1000);
- await viewport.hover();await page.mouse.wheel(0,-1100);
+ await viewport.hover();
+ if(history>24){
+  await viewport.evaluate(el=>el.scrollTop=0);
+  await expect(page.locator('[data-turn-id="u0"]')).toBeInViewport();
+  await expect(page.locator('[data-turn-id="u59"]')).toHaveCount(0);
+ }else await page.mouse.wheel(0,-1100);
  await expect.poll(()=>viewport.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)).toBeGreaterThan(800);
  await input.fill('查看上一轮');await input.press('Enter');
+ if(history>24)await expect(page.getByLabel('正在发送的消息')).toBeInViewport();
  await viewport.hover();await page.mouse.wheel(0,-350);
  await expect.poll(()=>viewport.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)).toBeGreaterThan(200);
  await page.evaluate(()=>(window as any).__accept());

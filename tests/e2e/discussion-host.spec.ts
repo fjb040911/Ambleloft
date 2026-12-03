@@ -22,15 +22,31 @@ test('live discussion keeps follow-ups visible, experts running and unsubmitted 
  await page.evaluate(()=>{
   const q=(window as any).spaceQA,r=q.snapshot.requests.find((r:any)=>r.host);
   r.host.status='running';r.participants=[{employeeId:'writer',status:'running',output:'',role:{name:'文案员工',revision:1,skills:[]}},{employeeId:'architect',status:'running',output:'',role:{name:'架构专家',revision:1,skills:[]}}];
-  window.desktop!.spaces!.followupDiscussion=async(input:any)=>{q.calls.push({action:'followup',input});r.followups||=[];r.followups.push({id:input.clientRequestId,text:input.prompt,state:'processing',deliveries:[]});q.emit();return structuredClone(q.snapshot);};q.emit();
+  window.desktop!.spaces!.followupDiscussion=async(input:any)=>{q.calls.push({action:'followup',input});r.followups||=[];r.followups.push({id:input.clientRequestId,text:input.prompt,attachments:input.attachments,state:'processing',deliveries:[]});q.emit();return structuredClone(q.snapshot);};q.emit();
  });
  await input.fill('当前进度如何？');await page.getByRole('button',{name:'发送追问',exact:true}).click();
  const followup=page.getByLabel('讨论追问',{exact:true});await expect(followup).toContainText('当前进度如何？');
  await expect(followup).toContainText('专家继续工作');await expect(input).toHaveValue('');
  await page.evaluate(()=>{const q=(window as any).spaceQA,r=q.snapshot.requests.find((r:any)=>r.host);Object.assign(r.followups[0],{state:'handled',action:'reply',reply:'两位专家仍在分析，尚未完成。'});q.emit();});
  await expect(followup).toContainText('两位专家仍在分析');await expect(question).toHaveValue('customers');
+ await page.evaluate(()=>{
+  window.desktop!.selectAttachments=async()=>[{name:'brief.txt',path:'/tmp/brief.txt'},{name:'bundle',path:'/tmp/bundle'}];
+  window.desktop!.importAttachments=async()=>[{name:'screen.png',path:'/tmp/screen.png'}];
+ });
+ await input.evaluate(el=>{
+  const clipboardData=new DataTransfer();
+  clipboardData.items.add(new File(['png'],'screen.png',{type:'image/png'}));
+  el.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+ });
+ const composer=page.locator('.wf-discussion-composer');
+ await expect(composer.getByRole('button',{name:'移除附件 screen.png'})).toBeVisible();
+ await composer.getByRole('button',{name:'添加内容',exact:true}).click();
+ await page.getByRole('button',{name:'文件和文件夹',exact:true}).click();
+ await expect(composer.getByRole('button',{name:'移除附件 bundle'})).toBeVisible();
  await input.fill('@文案员工 保留原有补充信息功能');await input.press('Enter');
  await expect(followup).toHaveCount(2);
+ for(const name of ['screen.png','brief.txt','bundle'])await expect(followup.nth(1)).toContainText(name);
+ await expect(composer.getByRole('button',{name:/移除附件/})).toHaveCount(0);
  const calls=await page.evaluate(()=>(window as any).spaceQA.calls);expect(calls.filter((c:any)=>c.action==='host')).toHaveLength(1);expect(calls.filter((c:any)=>c.action==='direct')).toHaveLength(0);expect(calls.filter((c:any)=>c.action==='followup')[1].input.employeeIds).toEqual(['writer']);
  await page.evaluate(()=>{const q=(window as any).spaceQA,r=q.snapshot.requests.find((r:any)=>r.host);Object.assign(r.followups[1],{state:'handled',action:'update',reply:'已接收补充要求。',deliveries:[{id:'d',employeeId:'writer',state:'delivered'}]});q.emit();});
  await expect(followup.nth(1)).toContainText('已送达，等待应用确认');await expect(question).toHaveValue('customers');

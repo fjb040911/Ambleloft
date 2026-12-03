@@ -240,3 +240,17 @@ for(const width of [1240,390]){
   expect(pending.x).toBeCloseTo(accepted.x,0);
  });
 }
+
+test('Windows composer can select both files and directories in separate native pickers',async({page})=>{
+ await setup(page);
+ await page.evaluate(()=>{
+  const desktop=window.desktop!;
+  Object.defineProperty(desktop,'platform',{value:'win32'});
+  desktop.selectAttachments=async kind=>kind==='folder'?[{name:'资料',path:'C:/资料'}]:[{name:'brief.bin',path:'C:/brief.bin'}];
+ });
+ const menu=page.getByRole('button',{name:'添加内容',exact:true});
+ await menu.click();await page.getByRole('button',{name:'选择文件',exact:true}).click();
+ await menu.click();await page.getByRole('button',{name:'选择文件夹',exact:true}).click();
+ await page.getByRole('button',{name:'发送任务',exact:true}).click();
+ expect(await page.evaluate(()=>(window as any).__sent.attachments)).toEqual([{name:'brief.bin',path:'C:/brief.bin'},{name:'资料',path:'C:/资料'}]);
+});

@@ -13,6 +13,15 @@ function localized(value) { if (!value || typeof value !== 'object') fail('STORE
 // Connector packages use the extension runtime, but have a separate signed directory.
 function isRuntimePackage(kind) { return kind === 'extension' || kind === 'connector'; }
 function catalogEntries(catalog) { return [...catalog.items, ...(catalog.connectors || [])]; }
+// Save just the attribution needed by an installed card, independent of catalog availability.
+function installationOrigin(item) {
+  return {
+    publisher: item.publisher,
+    packageDigest: item.release.packageDigest,
+    ...(item.repository?.url ? {repository: {url: item.repository.url}} : {}),
+    ...(item.contentSource?.kind === 'store' ? {contentSource: item.contentSource} : {}),
+  };
+}
 function validateCatalog(value) {
   if (!value || value.schemaVersion !== 1 || !identifier(value.sourceId) || !Array.isArray(value.items) || value.items.length > 200) fail('STORE_INVALID_CATALOG');
   const start = Date.parse(value.generatedAt), end = Date.parse(value.expiresAt);
@@ -126,4 +135,4 @@ function inspectStoreLink(value, sources) {
   } catch { return null; }
 }
 function parseStoreLink(value, sources) { const target = inspectStoreLink(value, sources); return target && !target.code ? target : null; }
-module.exports = {catalogEntries, isRuntimePackage, signedPayload, inspectStoreLink, checkCompatibility, validateCatalog, validateSource, verifyEnvelope, hashDirectory, parseStoreLink, MAX_CATALOG, MAX_ARTIFACT};
+module.exports = {installationOrigin, catalogEntries, isRuntimePackage, signedPayload, inspectStoreLink, checkCompatibility, validateCatalog, validateSource, verifyEnvelope, hashDirectory, parseStoreLink, MAX_CATALOG, MAX_ARTIFACT};

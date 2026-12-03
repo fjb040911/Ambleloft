@@ -127,6 +127,7 @@ function WorkspaceApp() {
   },[settingsOpen]);
   const [provider, setProvider] = useState<ProviderConfig | null>(null);
   const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [runsLoaded,setRunsLoaded]=useState(false);
   const [runId, setRunId] = useState<string | null>(typeof resumeView.runId==='string'?resumeView.runId:null);
   const [recentRunIds,setRecentRunIds]=useState<string[]>([]);
   const residentRunsRef=useRef(new Set<string>());
@@ -135,10 +136,14 @@ function WorkspaceApp() {
   const [workforceTarget,setWorkforceTarget]=useState<CollaborationTarget>();
   const [submitting, setSubmitting] = useState(false);
   const launchLock=useRef(false);
+  // Only the latest navigation intent may select the visible conversation after an await.
+  const navigationVersion=useRef(0);
+  const launchVersion=useRef(0);
   const launchViewport=useRef<HTMLDivElement>(null);
   const [launchError,setLaunchError]=useState('');
   const [pendingLaunch,setPendingLaunch]=useState<{text:string;id:string}|null>(null);
   const currentRun = runs.find(run => run.id === runId && (!run.archivedAt||!!run.collaboration&&workforceConversation===run.id));
+  const restoringRun=!!window.desktop?.listRuns&&!!runId&&!currentRun&&!runsLoaded;
   const activeRun = runs.find(isRunning);
   useEffect(()=>{
    if(!currentRun?.summaryOnly||!window.desktop?.getRunPage)return;
@@ -191,7 +196,6 @@ function WorkspaceApp() {
   const [managementError, setManagementError] = useState('');
   const [saving, setSaving] = useState(false);
   const [prompt, setPrompt,draftStorageError] = useDraftState('new-chat:text','');
-  const composerReceipt=useComposerReceipt('new-chat',r=>{setPrompt(current=>current===r.text?current:[r.text,current].filter(Boolean).join('\n\n'));setComposerOptions(current=>({...current,attachments:[...(r.options.attachments||[]),...(current.attachments||[])].filter((f,i,a)=>a.findIndex(x=>x.path===f.path)===i),selectedSkillIds:[...new Set([...(r.options.selectedSkillIds||[]),...(current.selectedSkillIds||[])])]}));},(id,r)=>{if(id){setRunId(id);setContinuingDraft(null);setComposerOptions(current=>({...current,attachments:current.attachments?.filter(f=>!r?.options.attachments?.some(sent=>sent.path===f.path)),selectedSkillIds:current.selectedSkillIds?.filter(skill=>!r?.options.selectedSkillIds?.includes(skill))}));}});
   const [projectId, setProjectId] = useState(typeof resumeView.projectId==='string'?resumeView.projectId:'');
   const [activeGroup,setActiveGroup]=useState<WorkspaceGroup>(workspaceGroups.some(group=>group.id===resumeView.activeGroup)?resumeView.activeGroup:resumeView.page==='workforce'?'workforce':['plugins','extension-view'].includes(resumeView.page)?'extensions':resumeView.runId&&!resumeView.projectId?'chats':'projects');
   const activityLayout=true;
@@ -223,7 +227,37 @@ function WorkspaceApp() {
   const openMessages=()=>{messagePosition.current=null;messageTrigger.current=document.activeElement as HTMLElement;setMessagesOpen(true);};
   const [modal, setModal] = useState<'help' | 'delete' | null>(null);
   const [taskDetail, setTaskDetail] = useState<Task | null>(null);
-  const [continuingDraft,setContinuingDraft,originStorageError]=useDraftState<Task|null>('new-chat:origin',null,restoreTaskDraft);
+  const [continuingDraft,setContinuingDraft,originStorageError]=useDraftState<Task|null>('new-chat:origin',null,value=>{
+    const draft=restoreTaskDraft(value);
+    return draft&&(draft.projectId||null)===(resumeView.projectId||null)?draft:null;
+  });
+  const composerTarget=JSON.stringify([projectId||null,continuingDraft?.id||null]);
+  const composerReceipt=useComposerReceipt('new-chat',receipt=>{
+    setPrompt(current=>current===receipt.text?current:[receipt.text,current].filter(Boolean).join('\n\n'));
+    setComposerOptions(current=>({...current,
+      attachments:[...(receipt.options.attachments||[]),...(current.attachments||[])].filter((file,index,all)=>all.findIndex(other=>other.path===file.path)===index),
+      selectedSkillIds:[...new Set([...(receipt.options.selectedSkillIds||[]),...(current.selectedSkillIds||[])])],
+    }));
+  },async(id,receipt)=>{
+    if(!id||page!=='home'||runId||launchVersion.current!==navigationVersion.current)return;
+    if(receipt?.targetKey&&receipt.targetKey!==composerTarget)return;
+    const version=navigationVersion.current;
+    // Older receipts carry only a run ID. Verify its owner before selecting it.
+    let target=runs.find(run=>run.id===id);
+    if(!target){
+      try{target=await window.desktop?.getRunPage?.({id});}catch{return;}
+    }
+    if(!target||target.archivedAt||version!==navigationVersion.current)return;
+    if((target.projectId||null)!==(projectId||null)||(target.draftId||null)!==(continuingDraft?.id||null))return;
+    const acceptedRun=target;
+    setRuns(items=>items.some(run=>run.id===id)?items:[acceptedRun,...items]);
+    setRunId(id);
+    setContinuingDraft(null);
+    setComposerOptions(current=>({...current,
+      attachments:current.attachments?.filter(file=>!receipt?.options.attachments?.some(sent=>sent.path===file.path)),
+      selectedSkillIds:current.selectedSkillIds?.filter(skill=>!receipt?.options.selectedSkillIds?.includes(skill)),
+    }));
+  },composerTarget);
   const [projectEditor, setProjectEditor] = useState<Project | null>(null);
   useEffect(()=>setManagementError(''),[projectEditor?.id]);
   const [taskEditor, setTaskEditor] = useState<NavTask | null>(null);
@@ -260,7 +294,10 @@ function WorkspaceApp() {
     refreshProviders().catch(error => setError(error.message));
     const offProviders=window.desktop.onProvidersChanged?.(()=>{void refreshProviders().catch(error=>setError(error.message));});
     const off = subscribeRuns(acceptRun);
-    window.desktop.listRuns().then(list => setRuns(current => [...current, ...list.filter(item => !current.some(run => run.id === item.id))])).catch(error => setError(error.message));
+    window.desktop.listRuns().then(list=>{
+      setRuns(current=>[...current,...list.filter(item=>!current.some(run=>run.id===item.id))]);
+      setRunsLoaded(true);
+    }).catch(error=>setError(error.message));
     return ()=>{off();offProviders?.();};
   }, []);
   useEffect(()=>{const scale=[90,100,110,120,130].includes(workspace.fontScale||100)?(workspace.fontScale||100)/100:1;document.documentElement.style.setProperty('--font-scale',String(scale));document.documentElement.style.fontSize=`${16*scale}px`;},[workspace.fontScale]);
@@ -269,7 +306,7 @@ function WorkspaceApp() {
   useEffect(() => { if (notice) { const timer = setTimeout(() => setNotice(''), 4000); return () => clearTimeout(timer); } }, [notice]);
 
   // State setters are batched: callers opening a task must pass its destination project.
-  const navigate = (next: Page, destinationProjectId = projectId, settingsTrigger?: HTMLElement) => { if(next==='messages'){openMessages();return;}messageTrigger.current=null;setMessagesOpen(false); if(next==='settings'){settingsFocus.current=settingsTrigger??(document.activeElement instanceof HTMLElement?document.activeElement:null);setSettingsOpen(true);return;}setSettingsOpen(false);if(next!=='workforce')setWorkforceConversation(null);if(next==='workforce'){setWorkforceVisited(true);setActiveGroup('workforce');}if(next==='home'||next==='projects')setActiveGroup(next==='projects'||destinationProjectId?'projects':'chats');setPage(next); };
+  const navigate = (next: Page, destinationProjectId = projectId, settingsTrigger?: HTMLElement) => { navigationVersion.current++; if(next==='messages'){openMessages();return;}messageTrigger.current=null;setMessagesOpen(false); if(next==='settings'){settingsFocus.current=settingsTrigger??(document.activeElement instanceof HTMLElement?document.activeElement:null);setSettingsOpen(true);return;}setSettingsOpen(false);if(next!=='workforce')setWorkforceConversation(null);if(next==='workforce'){setWorkforceVisited(true);setActiveGroup('workforce');}if(next==='home'||next==='projects')setActiveGroup(next==='projects'||destinationProjectId?'projects':'chats');setPage(next); };
   useEffect(()=>{
     const open=()=>{settingsFocus.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setSettingsSection('storage');setSettingsOpen(true);};
     window.addEventListener('ambleloft:storage',open);
@@ -298,24 +335,27 @@ function WorkspaceApp() {
     return operation.catch(async(error) => {try{const fresh=await bridge.load();workspaceRef.current=fresh;setWorkspace(fresh);}catch{}setError(String(error.message).includes('CONFLICT')?'内容已在其他位置更新，请核对后重试。':'保存失败，数据未更新。请检查可用磁盘空间后重试。');throw error;}).finally(() => setSaving(false));
   };
   const addProject = async () => { if(ready) {setProjectEditor({id:crypto.randomUUID(),name:'',path:'',description:'',createdAt:new Date().toISOString()});} };
-  const newTask = (project = '') => { setLaunchError('');setError(''); setContinuingDraft(null); setChoice(null); setComposerOptions({permission:'default'}); setProjectId(project); setRunId(null); navigate('home',project); setTaskDetail(null); setPrompt(''); setTimeout(() => promptRef.current?.focus(), 0); };
+  const newTask = (project = '') => { setPendingLaunch(null);setLaunchError('');setError(''); setContinuingDraft(null); setChoice(null); setComposerOptions({permission:'default'}); setProjectId(project); setRunId(null); navigate('home',project); setTaskDetail(null); setPrompt(''); setTimeout(() => promptRef.current?.focus(), 0); };
   const openProject = (id:string) => {void window.desktop?.touchSearchItem?.({kind:'project',id}).catch(()=>{});setContinuingDraft(null);setProjectId(id);setRunId(null);navigate('projects');};
   const openExecution = async(id:string,full=false) => {
+    const version=++navigationVersion.current;
     try{
       const cached=runs.find(r=>r.id===id),run=cached||await window.desktop?.getRunPage?.({id});
+      if(version!==navigationVersion.current)return;
       if(!run)throw Error(t('任务不存在'));
       setError('');setContinuingDraft(null);setTaskDetail(null);setProjectId(run.projectId||'');
       setRuns(items=>items.some(r=>r.id===run.id)?items:[run,...items]);
       if(run.collaboration){
         const snapshot=await window.desktop!.spaces!.snapshot(),destination=collaborationDestination(run,snapshot);
+        if(version!==navigationVersion.current)return;
         if(destination)setWorkforceTarget(previous=>({...destination,serial:(previous?.serial||0)+1}));
         setRunId(full||!destination?id:null);setWorkforceConversation(full||!destination?id:null);navigate('workforce');
       }else if(full){setRunId(id);setWorkforceConversation(id);navigate('workforce');}
       else{setRunId(id);navigate('home',run.projectId||'');}
       closeNarrowSidebar();
-    }catch(e){setError((e as Error).message);}
+    }catch(e){if(version===navigationVersion.current)setError((e as Error).message);}
   };
-  const openTask = (task:NavTask) => {void window.desktop?.touchSearchItem?.({kind:'task',id:task.id}).catch(()=>{});setContinuingDraft(null);setProjectId(task.projectId||'');if(task.draft){const draft=workspace.tasks.find(t=>t.id===task.id);if(!draft)return;if(draft.archivedAt){setTaskDetail(draft);return;}setContinuingDraft(draft);setChoice(null);setRunId(null);setPrompt(draft.prompt);setComposerOptions({permission:'default',selectedSkillIds:draft.selectedSkillIds,employeeId:draft.employeeId});setTaskDetail(null);setError('');navigate('home',task.projectId||'');setTimeout(()=>promptRef.current?.focus(),0);}else{void openExecution(task.id);}};
+  const openTask = (task:NavTask) => {void window.desktop?.touchSearchItem?.({kind:'task',id:task.id}).catch(()=>{});setContinuingDraft(null);setProjectId(task.projectId||'');if(task.draft){const draft=workspace.tasks.find(t=>t.id===task.id);if(!draft)return;if(draft.archivedAt){setTaskDetail(draft);return;}setContinuingDraft(draft);setChoice(null);setRunId(null);setPrompt(draft.prompt);setComposerOptions({permission:'default',attachments:draft.attachments,selectedSkillIds:draft.selectedSkillIds,employeeId:draft.employeeId});setTaskDetail(null);setError('');navigate('home',task.projectId||'');setTimeout(()=>promptRef.current?.focus(),0);}else{void openExecution(task.id);}};
   const manage = async (operation:()=>Promise<void>) => {setManaging(true);setManagementError('');try{await operation();}catch(error){setManagementError((error as Error).message);setError((error as Error).message);}finally{setManaging(false);}};
   const saveProject = () => manage(async()=>{
     if(!projectEditor?.name.trim()||!projectEditor.path.trim())throw new Error('请填写项目名称并选择工作目录');
@@ -373,13 +413,14 @@ function WorkspaceApp() {
     if (command === 'search') document.querySelector<HTMLInputElement>('.settings-workspace input[type=search], .app-shell:not([inert]) input[type=search]')?.focus();
   }), [ready]);
 
-  useEffect(()=>window.desktop?.onOpenConversation?.(ref=>{void (async()=>{try{if(ref.kind==='draft'){const state=await window.desktop!.readWorkspace();const draft=state.tasks.find(d=>d.id===ref.recordId);if(!draft)return;if((state.revision??0)>=(workspaceRef.current.revision??0)){workspaceRef.current=state;setWorkspace(state);}if(draft.archivedAt){setTaskDetail(draft);setModal(null);setError('');return;}setError('');setComposerOptions({permission:'default',selectedSkillIds:draft.selectedSkillIds,employeeId:draft.employeeId});setContinuingDraft(draft);setChoice(null);setRunId(null);setPrompt(draft.prompt);setProjectId(draft.projectId||'');navigate('home',draft.projectId||'');}else{await openExecution(ref.recordId);}}catch(error){setError((error as Error).message);}})();}),[]);
+  useEffect(()=>window.desktop?.onOpenConversation?.(ref=>{void (async()=>{try{if(ref.kind==='draft'){const version=++navigationVersion.current;const state=await window.desktop!.readWorkspace();if(version!==navigationVersion.current)return;const draft=state.tasks.find(d=>d.id===ref.recordId);if(!draft)return;if((state.revision??0)>=(workspaceRef.current.revision??0)){workspaceRef.current=state;setWorkspace(state);}if(draft.archivedAt){setTaskDetail(draft);setModal(null);setError('');return;}setError('');setComposerOptions({permission:'default',attachments:draft.attachments,selectedSkillIds:draft.selectedSkillIds,employeeId:draft.employeeId});setContinuingDraft(draft);setChoice(null);setRunId(null);setPrompt(draft.prompt);setProjectId(draft.projectId||'');navigate('home',draft.projectId||'');}else{await openExecution(ref.recordId);}}catch(error){setError((error as Error).message);}})();}),[]);
   const startAgent = async (text: string, previousId?: string, options?:ComposerOptions) => {
     if (!window.desktop) return;
+    const version=navigationVersion.current;
     setSubmitting(true); setError('');
     try {
       let draft=continuingDraft;
-      if(!previousId&&draft){const state=await window.desktop.readWorkspace();draft=draftForSend(draft,state.tasks);setContinuingDraft(draft);if((state.revision??0)>=(workspaceRef.current.revision??0)){workspaceRef.current=state;setWorkspace(state);}}
+      if(!previousId&&draft){const state=await window.desktop.readWorkspace();draft=draftForSend(draft,state.tasks);if(version===navigationVersion.current)setContinuingDraft(draft);if((state.revision??0)>=(workspaceRef.current.revision??0)){workspaceRef.current=state;setWorkspace(state);}}
       const run = await window.desktop.startRun({ ...(!previousId?{providerId:choice?.providerId||expertChoice?.providerId||provider?.id,model:choice?.model||expertChoice?.model||provider?.model,...composerOptions}:{}), ...options, prompt: text, projectId: projectId || null, runId: previousId,...(!previousId&&draft?{draftId:draft.id,draftRevision:draft.revision}:{} ) });
       // Older projections omit composerRequest. Bind their returned turn to the
       // local animation before the acknowledged transcript replaces the preview.
@@ -404,8 +445,9 @@ function WorkspaceApp() {
           if(!existing.summaryOnly)return current;
           return current.map(item=>item.id===run.id?withRunPage(item,run):item);
         });
-        composerReceipt.accepted();setComposerOptions({permission:'default'});
-        setPendingLaunch(null);setRunId(run.id);setTaskDetail(null);setContinuingDraft(null);setProjectId(run.projectId||'');navigate('home',run.projectId||'');
+        composerReceipt.accepted();setPendingLaunch(null);
+        if(version!==navigationVersion.current)return;
+        setComposerOptions({permission:'default'});setRunId(run.id);setTaskDetail(null);setContinuingDraft(null);setProjectId(run.projectId||'');navigate('home',run.projectId||'');
       });
     } finally { setSubmitting(false); }
   };
@@ -415,20 +457,30 @@ function WorkspaceApp() {
   const saveTask = async (event?: FormEvent) => {
     event?.preventDefault();
     if(expertChat.busy)return;
+    const version=navigationVersion.current;
     if(expertChat.selected){
       if(composerOptions.attachments?.length||composerOptions.selectedSkillIds?.length){expertChat.setError('专家讨论暂只支持文字，请移除附件和技能');return;}
-      const sentText=prompt;const result=await expertChat.submit(sentText);if(result&&window.desktop){const state=await window.desktop.readWorkspace();workspaceRef.current=state;setWorkspace(state);setContinuingDraft(state.tasks.find(t=>t.conversationId===result.conversationId)||null);setPrompt(current=>current===sentText?'':current);}return;
+      const sentText=prompt;const result=await expertChat.submit(sentText);if(result&&window.desktop){const state=await window.desktop.readWorkspace();if(version!==navigationVersion.current)return;workspaceRef.current=state;setWorkspace(state);setContinuingDraft(state.tasks.find(t=>t.conversationId===result.conversationId)||null);setPrompt(current=>current===sentText?'':current);}return;
     }
     if (!ready || saving || submitting || composerReceipt.pending || (!prompt.trim()&&!composerOptions.selectedSkillIds?.length&&!composerOptions.attachments?.length)) return;
     if (provider?.configured && window.desktop) {
-      if(launchLock.current||pendingLaunch!==null)return;setLaunchError('');const text=prompt.trim()?prompt:(!composerOptions.selectedSkillIds?.length&&composerOptions.attachments?.length?t('请查看所附文件。'):prompt);let requestId:string;try{requestId=composerReceipt.begin(text,composerOptions,'start');}catch{setLaunchError(t('草稿暂时无法保存，刷新前请先复制输入内容。'));return;}launchLock.current=true;rememberSendOrigin(requestId,promptRef.current);setPendingLaunch({text,id:requestId});setPrompt('');
+      if(launchLock.current||pendingLaunch!==null)return;
+      setLaunchError('');
+      const text=!prompt.trim()&&!composerOptions.selectedSkillIds?.length&&composerOptions.attachments?.length?t('请查看所附文件。'):prompt;
+      let requestId:string;
+      try{requestId=composerReceipt.begin(text,composerOptions,'start');}
+      catch{setLaunchError(t('草稿暂时无法保存，刷新前请先复制输入内容。'));return;}
+      launchVersion.current=++navigationVersion.current;
+      launchLock.current=true;
+      rememberSendOrigin(requestId,promptRef.current);
+      setPendingLaunch({text,id:requestId});setPrompt('');
       try { await startAgent(text,undefined,{...composerOptions,clientMutationId:requestId}); }
       catch (error) { const message=composerError(error);setLaunchError(/CONFLICT:.*(草稿|Draft)/.test(message)?t('发送前草稿发生了变化。你的输入仍保留，请重新打开聊天后再试。'):message);await composerReceipt.uncertain();setPendingLaunch(null); }
       finally {launchLock.current=false;}return;
     }
     const taskPrompt=prompt.trim()||(composerOptions.selectedSkillIds?.length?'请执行所选技能的工作流程。':t('请查看所附文件。'));
-    const task: Task = { ...continuingDraft, selectedSkillIds:composerOptions.selectedSkillIds, employeeId:composerOptions.employeeId, employeeName:composerOptions.employeeId?selectedEmployeeName||undefined:undefined, id: continuingDraft?.id||crypto.randomUUID(), title: taskPrompt.slice(0,34), prompt: taskPrompt+(composerOptions.attachments?.length?'\n\n附件：\n'+composerOptions.attachments.map(file=>file.path).join('\n'):''), modelId: choice?.model||expertChoice?.model||provider?.model||'', projectId: projectId || null, status: 'draft', createdAt: new Date().toISOString() };
-    try { await persist(state => {if(continuingDraft&&state.tasks.find(t=>t.id===task.id)?.revision!==continuingDraft.revision)throw new Error('CONFLICT: 草稿已更新');return { ...state, tasks: [task, ...state.tasks.filter(t=>t.id!==task.id)] };}); const saved=workspaceRef.current.tasks.find(t=>t.id===task.id)||task;setContinuingDraft(saved);setPrompt(saved.prompt);setComposerOptions({permission:'default',selectedSkillIds:saved.selectedSkillIds,employeeId:saved.employeeId});setNotice(t('草稿已保存'));setTaskDetail(null); } catch { /* Persistent error is visible. */ }
+    const task: Task = { ...continuingDraft, selectedSkillIds:composerOptions.selectedSkillIds, employeeId:composerOptions.employeeId, employeeName:composerOptions.employeeId?selectedEmployeeName||undefined:undefined, id: continuingDraft?.id||crypto.randomUUID(), title: taskPrompt.slice(0,34), prompt: taskPrompt, attachments:composerOptions.attachments, modelId: choice?.model||expertChoice?.model||provider?.model||'', projectId: projectId || null, status: 'draft', createdAt: new Date().toISOString() };
+    try { await persist(state => {if(continuingDraft&&state.tasks.find(t=>t.id===task.id)?.revision!==continuingDraft.revision)throw new Error('CONFLICT: 草稿已更新');return { ...state, tasks: [task, ...state.tasks.filter(t=>t.id!==task.id)] };}); if(version!==navigationVersion.current)return;const saved=workspaceRef.current.tasks.find(t=>t.id===task.id)||task;setContinuingDraft(saved);setPrompt(saved.prompt);setComposerOptions({permission:'default',attachments:saved.attachments,selectedSkillIds:saved.selectedSkillIds,employeeId:saved.employeeId});setNotice(t('草稿已保存'));setTaskDetail(null); } catch { /* Persistent error is visible. */ }
   };
   const pageLabel = page==='workforce'?t('协作工作平台'):page==='messages' ? t('消息中心') : page==='extension-view' ? (nativeExtension?businessTitle(nativeExtension):extensionView?.title||t('扩展')) : page === 'settings' ? t("设置") : page==='home' ? (currentRun?currentRun.title:continuingDraft?.title||t("新建任务")) : page==='projects'?t("我的项目"):page==='devices'?t("我的设备"):pages.find(item => item.id === page)?.label;
   const navTasks=workspaceTasks(runs.filter(r=>!r.archivedAt),workspace.tasks.filter(t=>!t.archivedAt),workspace.projects);
@@ -488,8 +540,8 @@ function WorkspaceApp() {
         {((page==='home'&&currentRun?.employee)||(page==='workforce'&&workforceConversation))&&<div className="wf-conversation-context">{page==='workforce'&&<Button variant="ghost" size="sm" onClick={()=>setWorkforceConversation(null)}><ArrowLeft data-icon="inline-start"/>{t('返回协作工作')}</Button>}{currentRun?.collaboration&&<span>{t('协作工作')} / {currentRun.collaboration.spaceName} / {t(currentRun.collaboration.mode==='work'?'协作任务':'空间讨论')}</span>}{currentRun?.employee&&<span><BriefcaseBusiness size={15}/>{currentRun.employee.name}</span>}{currentRun?.collaboration?.mode==='work'&&<span>{workspace.projects.find(p=>p.id===currentRun.projectId)?.name||t('项目不可用')}</span>}{page==='home'&&currentRun?.collaboration&&<Button variant="ghost" size="sm" onClick={()=>void openExecution(currentRun.id)}>{t('返回协作工作平台')}</Button>}</div>}
         <Suspense fallback={<p role="status">{t('正在加载任务…')}</p>}>
         {runs.filter(run=>residentRunIds.has(run.id)&&!run.summaryOnly&&(!run.archivedAt||!!run.collaboration&&workforceConversation===run.id)).map(viewRun=><div key={viewRun.id} style={{display:(page==='home'&&runId===viewRun.id||page==='workforce'&&workforceConversation===viewRun.id)?'contents':'none'}}><Conversation openReference={fileProject?(path=>{let decoded=path.split('#')[0];try{decoded=decodeURIComponent(decoded);}catch{}setFileRequest(previous=>({scope:fileScope,path:decoded,id:(previous?.id||0)+1}));setChangeView(null);setFilesOpen(true);}):undefined} openChanges={changes=>{setFilesOpen(false);setChangeView({scope:fileScope,changes});}} floatingHost={page==='home'&&runId===viewRun.id&&filesOpen&&expandedFileScope===fileScope&&!settingsOpen?fileChatHost:null} visible={(page==='home'&&runId===viewRun.id||page==='workforce'&&workforceConversation===viewRun.id)&&!settingsOpen} openFile={fileProject?openDeliveredFile:undefined} key={viewRun.id} run={viewRun} catalog={catalog} openSettings={section=>{setSettingsSection(section);navigate('settings');}} send={(text,options) => startAgent(text, viewRun.id,options)} stop={() => void stopAgent(viewRun.id)} approve={(id, decision) => approveAgent(viewRun.id, id, decision)} submitting={submitting} /></div>)}
-        {(page === 'home'||page==='workforce'&&!!workforceConversation) && (currentRun?.summaryOnly||page==='workforce'&&!!workforceConversation&&!currentRun&&!error) && <p role="status">{t('正在加载任务…')}</p>}
-        {page === 'home' && !currentRun && <div className={pendingLaunch!==null?'conversation-page':'home-page home-start'}>
+        {(page === 'home'||page==='workforce'&&!!workforceConversation) && (currentRun?.summaryOnly||restoringRun&&!error||page==='workforce'&&!!workforceConversation&&!currentRun&&!error) && <p role="status">{t('正在加载任务…')}</p>}
+        {page === 'home' && !currentRun && !restoringRun && <div className={pendingLaunch!==null?'conversation-page':'home-page home-start'}>
           {pendingLaunch!==null?<MessageScrollerProvider defaultScrollPosition="start">
             <ConversationViewport busy ref={launchViewport}>
               <MessageScrollerItem messageId="first-outgoing" data-turn-id="first-outgoing" className="[content-visibility:visible]">
@@ -505,7 +557,7 @@ function WorkspaceApp() {
           {launchError&&<ComposerErrorNotice message={launchError} dismiss={()=>setLaunchError('')}/>}
           {composerReceipt.reconciling&&<p role="status">{t('正在确认发送结果…')}</p>}
           <ChatComposer followup={pendingLaunch!==null} keepEditable={!!expertChat.selected||composerReceipt.pending||!!pendingLaunch} expertMentions={expertChat.mentions} onPasteAttachments={files=>setComposerOptions(current=>({...current,attachments:[...(current.attachments||[]),...files].filter((file,index,all)=>all.findIndex(other=>other.path===file.path)===index)}))} attachments={<ComposerAttachments value={composerOptions} onChange={setComposerOptions} disabled={submitting||saving}/>} selectedSkillIds={composerOptions.selectedSkillIds} onSelectSkill={id=>setComposerOptions(current=>({...current,selectedSkillIds:[...new Set([...(current.selectedSkillIds||[]),id])].slice(0,20)}))} value={prompt} onChange={setPrompt} onSubmit={()=>void saveTask()} disabled={submitting||saving||composerReceipt.pending||!!pendingLaunch||expertChat.busy} sending={submitting||composerReceipt.pending||!!pendingLaunch||expertChat.busy} inputRef={promptRef}
-            footer={pendingLaunch===null&&<div className="home-project-context"><ProjectPicker projects={workspace.projects} value={projectId} onChange={setProjectId} disabled={submitting||saving||!!continuingDraft}/></div>}
+            footer={pendingLaunch===null&&<div className="home-project-context"><ProjectPicker projects={workspace.projects} value={projectId} onChange={id=>{if(id!==projectId){navigationVersion.current++;setProjectId(id);}}} disabled={submitting||saving||!!continuingDraft}/></div>}
             label={t('任务内容')} placeholder={t(pendingLaunch!==null?'继续这个任务…':'描述你想完成的事，或添加文件作为参考…')} canSend={!!ready&&(!!prompt.trim()||!!composerOptions.selectedSkillIds?.length||!!composerOptions.attachments?.length)} saveDraft={!expertChat.selected&&!provider?.configured} sendLabel={expertChat.selected?'发送给专家':provider?.configured?t('发送任务'):t('保存任务草稿')}
             skills={<SkillTags ids={composerOptions.selectedSkillIds} disabled={submitting||saving} onRemove={id=>setComposerOptions(current=>({...current,selectedSkillIds:current.selectedSkillIds?.filter(value=>value!==id)}))}/>}
             controls={expertChat.selected?<span className="px-2 text-xs text-muted-foreground">使用专家默认模型</span>:<ComposerControls catalog={catalog} value={{providerId:choice?.providerId||expertChoice?.providerId||provider?.id,model:choice?.model||expertChoice?.model||provider?.model,...composerOptions}} onChange={next=>{setComposerOptions(next);if(next.providerId&&next.model)setChoice({providerId:next.providerId,model:next.model});}} disabled={submitting||saving} openSettings={section=>{setSettingsSection(section);navigate('settings');}}/>}/>
@@ -541,7 +593,7 @@ function WorkspaceApp() {
     }):undefined} save={()=>void saveProject()} remove={()=>void removeProject()} newTask={()=>{newTask(projectEditor.id);setProjectEditor(null);}}/>}
     {taskEditor && <ManagementDialog busy={managing} title={t("管理任务")} close={()=>{if(!managing)setTaskEditor(null);}}><form className="flex flex-col gap-4" onSubmit={e=>{e.preventDefault();void saveTaskEdit();}}><FieldSet disabled={managing}><FieldGroup>{managementError&&<p className="error-banner" role="alert">{managementError}</p>}<Field><FieldLabel htmlFor="project-2535">{t("任务名称")}</FieldLabel><Input id="project-2535" aria-label={t("任务名称")} required maxLength={120} value={taskEditor.title} onChange={e=>setTaskEditor({...taskEditor,title:e.target.value})}/></Field><Field><FieldLabel htmlFor="project-2708">{t("所属项目")}</FieldLabel><NativeSelect id="project-2708" aria-label={t("所属项目")} value={taskEditor.projectId||''} onChange={e=>setTaskEditor({...taskEditor,projectId:e.target.value||null})}><NativeSelectOption value="">{t("未关联项目（任务）")}</NativeSelectOption>{workspace.projects.map(p=><NativeSelectOption key={p.id} value={p.id}>{p.name}</NativeSelectOption>)}</NativeSelect></Field><FieldDescription>{t("移动后，下一次执行使用目标项目目录。已有对话内容仍保留。")}</FieldDescription>{deleteTask?<div key="archive-confirmation" className="flex flex-col gap-3"><p>{t("归档这条任务？可在设置的任务页面中还原。")}</p><Button type="button" variant="outline" onClick={()=>setDeleteTask(false)}>{t("保留任务")}</Button><Button type="button" variant="destructive" onClick={()=>void saveTaskEdit(true)}>{t("确认归档任务")}</Button></div>:<div key="task-actions" className="flex flex-wrap justify-end gap-2"><Button type="button" variant="destructive" onClick={()=>setDeleteTask(true)}>{t("归档任务")}</Button><Button  disabled={!taskEditor.title.trim()} type="submit">{t("保存修改")}</Button></div>}</FieldGroup></FieldSet></form></ManagementDialog>}
     {modal === 'help' && <AboutDialog close={() => setModal(null)}/>}
-    {taskDetail && <Modal title={t(taskDetail.archivedAt?"已归档的任务草稿":"任务草稿")} close={() => { setTaskDetail(null); setModal(null); }} wide><span className="badge neutral"><FileText size={12} />{t("已保存到本地")}</span><h3 className="task-detail-title">{taskDetail.title}</h3><div className="task-prompt">{taskDetail.prompt}</div><div className="detail-row"><span>{t("模型偏好")}</span><strong>{taskDetail.modelId || t('发送时选择模型服务')}</strong></div><div className="detail-row"><span>{t("项目")}</span><strong>{workspace.projects.find(project => project.id === taskDetail.projectId)?.name || t('未关联项目')}</strong></div><div className="info-box">{t(taskDetail.archivedAt?"这份草稿已归档。还原后可继续，也可以复制为新聊天。":"草稿尚未执行。")}{provider?.configured ? t("可以继续此任务，或复制为新任务后发送。") : t("请先在设置中配置模型服务。")}</div>{modal === 'delete' ? <div className="delete-confirm"><p>{t("归档这条任务草稿？可在设置中还原。")}</p><Button variant="outline" onClick={() => setModal(null)}>{t("保留")}</Button><Button variant="destructive" disabled={saving} onClick={async () => { try { await persist(state => ({ ...state, tasks: state.tasks.map(task => task.id === taskDetail.id ? {...task,archivedAt:new Date().toISOString()} : task) })); const saved=workspaceRef.current.tasks.find(task=>task.id===taskDetail.id); if(saved)afterTaskArchived(saved,true); setTaskDetail(null); setModal(null); } catch { /* Shown by persist. */ } }}>{t("归档草稿")}</Button></div> : <div className="modal-actions"><Button variant="destructive" size="sm" onClick={() => setModal('delete')}><Trash2 size={14} />{t("归档草稿")}</Button>{taskDetail.archivedAt&&<Button variant="default" disabled={saving} onClick={async()=>{try{const id=taskDetail.id;await persist(state=>({...state,tasks:state.tasks.map(task=>task.id===id?{...task,archivedAt:null}:task)}));const restored=workspaceRef.current.tasks.find(task=>task.id===id);if(restored){setContinuingDraft(restored);setPrompt(restored.prompt);setComposerOptions({permission:'default',selectedSkillIds:restored.selectedSkillIds,employeeId:restored.employeeId});setProjectId(restored.projectId||'');setRunId(null);setTaskDetail(null);setError('');navigate('home',restored.projectId||'');}}catch{}}}>{t('还原并继续')}</Button>}<Button variant="default" disabled={!window.desktop?.patchWorkspace||!!taskDetail.archivedAt} onClick={()=>{setError('');setContinuingDraft(taskDetail);setRunId(null);setPrompt(taskDetail.prompt);setComposerOptions({permission:'default',selectedSkillIds:taskDetail.selectedSkillIds,employeeId:taskDetail.employeeId});setProjectId(taskDetail.projectId||'');setTaskDetail(null);navigate('home',taskDetail.projectId||'');}}>{t("继续此任务")}</Button><Button variant="outline" onClick={() => { setContinuingDraft(null); setRunId(null); setPrompt(taskDetail.prompt); setComposerOptions({permission:'default',selectedSkillIds:taskDetail.selectedSkillIds,employeeId:taskDetail.employeeId}); setProjectId(taskDetail.projectId || ''); setTaskDetail(null); navigate('home',taskDetail.projectId||''); }}>{t("复制到新任务")}</Button></div>}</Modal>}
+    {taskDetail && <Modal title={t(taskDetail.archivedAt?"已归档的任务草稿":"任务草稿")} close={() => { setTaskDetail(null); setModal(null); }} wide><span className="badge neutral"><FileText size={12} />{t("已保存到本地")}</span><h3 className="task-detail-title">{taskDetail.title}</h3><div className="task-prompt">{taskDetail.prompt}</div><div className="detail-row"><span>{t("模型偏好")}</span><strong>{taskDetail.modelId || t('发送时选择模型服务')}</strong></div><div className="detail-row"><span>{t("项目")}</span><strong>{workspace.projects.find(project => project.id === taskDetail.projectId)?.name || t('未关联项目')}</strong></div><div className="info-box">{t(taskDetail.archivedAt?"这份草稿已归档。还原后可继续，也可以复制为新聊天。":"草稿尚未执行。")}{provider?.configured ? t("可以继续此任务，或复制为新任务后发送。") : t("请先在设置中配置模型服务。")}</div>{modal === 'delete' ? <div className="delete-confirm"><p>{t("归档这条任务草稿？可在设置中还原。")}</p><Button variant="outline" onClick={() => setModal(null)}>{t("保留")}</Button><Button variant="destructive" disabled={saving} onClick={async () => { try { await persist(state => ({ ...state, tasks: state.tasks.map(task => task.id === taskDetail.id ? {...task,archivedAt:new Date().toISOString()} : task) })); const saved=workspaceRef.current.tasks.find(task=>task.id===taskDetail.id); if(saved)afterTaskArchived(saved,true); setTaskDetail(null); setModal(null); } catch { /* Shown by persist. */ } }}>{t("归档草稿")}</Button></div> : <div className="modal-actions"><Button variant="destructive" size="sm" onClick={() => setModal('delete')}><Trash2 size={14} />{t("归档草稿")}</Button>{taskDetail.archivedAt&&<Button variant="default" disabled={saving} onClick={async()=>{try{const id=taskDetail.id;await persist(state=>({...state,tasks:state.tasks.map(task=>task.id===id?{...task,archivedAt:null}:task)}));const restored=workspaceRef.current.tasks.find(task=>task.id===id);if(restored){setContinuingDraft(restored);setPrompt(restored.prompt);setComposerOptions({permission:'default',attachments:restored.attachments,selectedSkillIds:restored.selectedSkillIds,employeeId:restored.employeeId});setProjectId(restored.projectId||'');setRunId(null);setTaskDetail(null);setError('');navigate('home',restored.projectId||'');}}catch{}}}>{t('还原并继续')}</Button>}<Button variant="default" disabled={!window.desktop?.patchWorkspace||!!taskDetail.archivedAt} onClick={()=>{setError('');setContinuingDraft(taskDetail);setRunId(null);setPrompt(taskDetail.prompt);setComposerOptions({permission:'default',attachments:taskDetail.attachments,selectedSkillIds:taskDetail.selectedSkillIds,employeeId:taskDetail.employeeId});setProjectId(taskDetail.projectId||'');setTaskDetail(null);navigate('home',taskDetail.projectId||'');}}>{t("继续此任务")}</Button><Button variant="outline" onClick={() => { setContinuingDraft(null); setRunId(null); setPrompt(taskDetail.prompt); setComposerOptions({permission:'default',attachments:taskDetail.attachments,selectedSkillIds:taskDetail.selectedSkillIds,employeeId:taskDetail.employeeId}); setProjectId(taskDetail.projectId || ''); setTaskDetail(null); navigate('home',taskDetail.projectId||''); }}>{t("复制到新任务")}</Button></div>}</Modal>}
   </div>{settingsOpen&&<Suspense fallback={<p role="status">{t('正在加载…')}</p>}><SettingsWorkspace connectorLaunch={connectorLaunch} consumeConnector={()=>setConnectorLaunch(undefined)} openLibrary={(kind,entityId)=>{setSettingsSection('general');openCenter({tab:'installed',kind,entityId,manage:true});}} windowsDesktop={windowsDesktop} initialSkillId={searchSkillId} section={settingsSection} setSection={setSettingsSection} workspace={workspace} save={update=>persist(state=>({...state,...update}))} back={()=>{restoreSettingsFocus.current=true;setSettingsOpen(false);}} archived={archived} restore={task=>changeArchive(task)} remove={task=>changeArchive(task,true)} catalog={catalog} refresh={refreshProviders} busy={saving||!ready}/></Suspense>}<MessageDrawer position={messagePosition} windowsDesktop={windowsDesktop} open={messagesOpen} onOpenChange={setMessagesOpen} trigger={messageTrigger}/></GlobalActionsProvider>;
 }
 

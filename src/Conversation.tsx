@@ -28,7 +28,6 @@ import ApprovalCard from './ApprovalCard';
 import ConversationViewport from './ConversationViewport';
 import {MessageScrollerProvider,MessageScrollerItem,MessageScrollerButton,useMessageScroller,useMessageScrollerVisibility} from './components/ui/message-scroller';
 import {createPortal,flushSync} from 'react-dom';
-import VirtualBlock from './VirtualBlock';
 import {turnGap,useTurnWindow} from './useTurnWindow';
 import {captureTurnScrollAnchor,restoreTurnScrollAnchor} from './turn-scroll-anchor';
 import SupplementalInputDock from './SupplementalInputDock';
@@ -130,7 +129,6 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const sendScroll=useRef<ReturnType<typeof beginSendScroll>>(undefined);
   useLayoutEffect(()=>()=>sendScroll.current?.cancel(),[visible,run.id]);
   const answerAnchor=useRef<{id:string;offset:number|null;motion?:ReturnType<typeof answerScrollMotion>}|null>(null);
-  const pendingScrollId=useRef<string|undefined>(undefined);
   const pendingAlignment=useRef<AbortController|null>(null);
   const cancelReturnToLatest=()=>{pendingAlignment.current?.abort();returnToLatestUntil.current=0;answerAnchor.current=null;};
   const visibleRef=useRef(visible);visibleRef.current=visible;
@@ -331,9 +329,9 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   useEffect(()=>{if(sentMessage)setPendingMessage(null);},[sentMessage]);
   useLayoutEffect(()=>{
     if(!pendingMessage||!visible)return;
-    // The receipt may replace this bubble while the viewport is still moving.
+    // A native smooth scroll would keep moving toward an obsolete offset as virtual rows resize.
     sendScroll.current?.cancel();
-    if(scroll.current)sendScroll.current=beginSendScroll(scroll.current,()=>{
+    if(!windowed&&scroll.current)sendScroll.current=beginSendScroll(scroll.current,()=>{
       pendingAlignment.current?.abort();following.current=false;onFollowingChange(false);
     });
     answerAnchor.current=null;readingRecovery.current=null;following.current=true;onFollowingChange(true);
@@ -353,7 +351,6 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     observer.observe(viewport);
     const events=new AbortController();
     pendingAlignment.current=events;
-    viewport.addEventListener('scrollend',align,{signal:events.signal});
     events.signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
     return ()=>{events.abort();pendingAlignment.current=null;};
   },[pendingMessage,onFollowingChange,scrollToEnd,scrollToMessage,windowed,visible]);
@@ -365,7 +362,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     if((!prompt.trim()&&!options.selectedSkillIds?.length&&!options.attachments?.length)||submitting||sending.current||receipt.pending||run.status==='stopping'||run.archivedAt)return;
     if(active&&!inputAPI)return;
     const supplemental=!!inputAPI&&(active||mutation.current?.text===prompt);
-    if(supplemental&&(options.attachments?.length||options.selectedSkillIds?.length)){setSendError(t('补充消息暂只支持文字，请移除附件和技能后发送'));return;}
+    if(supplemental&&options.selectedSkillIds?.length){setSendError(t('技能在新一轮开始时加载，请移除技能后发送补充消息'));return;}
     if(inputAPI&&(!deliveries.snapshot||deliveries.error)){setSendError(t('暂时无法读取补充消息，请重试'));return;}
     const text=prompt.trim()?prompt:(!options.selectedSkillIds?.length&&options.attachments?.length?t('请查看所附文件。'):prompt);
     const version=draftVersion.current;
@@ -394,7 +391,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       if(supplemental){
         if(deliveries.snapshot?.policy.paused)await resumeInputs();
         mutation.current={text,id:requestId};
-        await inputAPI!.append({runId:run.id,clientMutationId:mutation.current.id,text});mutation.current=null;setPendingMessage(null);
+        await inputAPI!.append({runId:run.id,clientMutationId:mutation.current.id,text,...(options.attachments?.length?{attachments:options.attachments}:{})});mutation.current=null;setPendingMessage(null);
       }else {
         // Stop ends the old turn. A new prompt must carry the selected model and
         // provider through startRun, not restart the old model via the input outbox.
@@ -404,7 +401,8 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       }
       receipt.accepted();
       // The submitted draft was cleared immediately; preserve any new typing.
-      if(!supplemental)setOptions(current=>({...current,attachments:[],selectedSkillIds:[],confirmProviderChange:false,confirmedProviderBaseUrl:undefined}));
+      if(supplemental)setOptions(current=>({...current,attachments:current.attachments?.filter(f=>!sendOptions.attachments?.some(sent=>sent.path===f.path))}));
+      else setOptions(current=>({...current,attachments:[],selectedSkillIds:[],confirmProviderChange:false,confirmedProviderBaseUrl:undefined}));
     }catch(error){setPendingMessage(null);if(requestId)await receipt.uncertain();setSendError(composerError(error));}finally{sending.current=false;setInputSending(false);void deliveries.refresh();}
   };
   const [requestOutcome,setRequestOutcome]=useState<{key:string;label:string}|null>(null);
@@ -436,6 +434,11 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     <Button variant="ghost" onClick={()=>openSettings('storage')}>{t('管理存储空间')}</Button></div>
   </ComposerErrorNotice>);
   const historicalSaveError=['执行已结束，但记录保存失败。','对话保存失败，请检查磁盘空间。','记录写入失败，执行已中断。请核对已完成的操作。'].includes(run.error||'');
+  const pendingTurn=pendingMessage&&!sentMessage&&(
+    <MessageScrollerItem messageId={pendingMessage.id} className="[content-visibility:visible]">
+      <PendingMessage motionId={pendingMessage.id} attachments={pendingMessage.attachments} text={pendingMessage.text}/>
+    </MessageScrollerItem>
+  );
   const statusContent=<>
           {active&&(run.storageBackpressure||run.queued||run.observing)&&<p role="status" className="text-sm text-muted-foreground">{workerStatus(run)}</p>}
           {(deliveries.snapshot?.requests||[]).filter(r=>!r.turnKey&&turns.length>1&&!turns.some(candidate=>candidate.user.timing?.startedAt&&candidate.user.timing.startedAt<=r.createdAt)).map(r=><div key={r.id}><p className="text-xs text-muted-foreground">{t('早期补充记录')}</p><PersistentInputRecord request={r} deliveries={deliveries.snapshot?.deliveries||[]} onOpen={openInput}/></div>)}
@@ -443,11 +446,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
           {saveNotice}
           {!run.saveIssue && historicalSaveError && <ComposerErrorNotice message={t('这次执行遇到了保存问题。请核对当前可见的记录和交付文件。')}><Button variant="ghost" onClick={()=>openSettings('storage')}>{t('管理存储空间')}</Button></ComposerErrorNotice>}
           {!run.saveIssue && !historicalSaveError && run.error && <ComposerErrorNotice key={latestUser?.id} message={(run.retrying?t('连接出现问题，正在重试')+' · ':'')+composerError(run.error)}>{['failed','interrupted'].includes(run.status)&&<div className="settings-actions">{run.status==='failed'&&<Button type="button" variant="outline" onClick={()=>openSettings('providers')}>{t('检查模型服务')}</Button>}<RunDiagnosticsButton runId={run.id}/><Button type="button" variant="outline" onClick={()=>{setPrompt(t('请核实当前任务已完成的操作，并从未完成的步骤继续。'));jump();}}>{t('准备继续任务')}</Button></div>}</ComposerErrorNotice>}
-          {pendingMessage&&!sentMessage&&<div className={turns.length?'conversation-pending-turn':undefined}>
-            <MessageScrollerItem messageId={pendingMessage.id} className="[content-visibility:visible]">
-              <PendingMessage motionId={pendingMessage.id} attachments={pendingMessage.attachments} text={pendingMessage.text}/>
-            </MessageScrollerItem>
-          </div>}
+          {!windowed&&pendingTurn&&<div className={turns.length?'conversation-pending-turn':undefined}>{pendingTurn}</div>}
   </>;
   // Draft edits must not rebuild rich history or retained tool panels.
   // The enclosing discussion already renders its prompt. Omit only the matching
@@ -459,12 +458,11 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const renderTurn=(turn:ConversationTurn)=>{
    const requests=(deliveries.snapshot?.requests||[]).filter(r=>r.turnKey?r.turnKey===turn.user.id:turns.length===1||turn===turns.filter(candidate=>candidate.user.timing?.startedAt&&candidate.user.timing.startedAt<=r.createdAt).at(-1));
    const flows=formsByTurn.get(turn.user.id)||[],apps=appsByTurn.get(turn.user.id)||[];
-   // Overscan keeps row geometry available for scrolling. Rich historical
-   // content can wait until it nears the viewport, including inside that window.
-   // The latest/live and actionable turns stay measured.
-   return <ProcessDisclosureScope storageKey={'run:'+run.id+':turn:'+turn.user.id}><VirtualBlock enabled={windowed&&turn!==turns.at(-1)&&!turn.active&&!requests.some(r=>r.state==='pending')}>
+   // WindowedTurns already bounds the mounted history. Render each mounted
+   // transcript immediately so scrolling into the overscan never reveals a blank row.
+   return <ProcessDisclosureScope storageKey={'run:'+run.id+':turn:'+turn.user.id}>
     <TurnTranscript turn={turn} run={{...merged,messages:[],tools:turn.tools,artifacts:turn.artifacts,fileChanges:merged.fileChanges?.filter(batch=>batch.turnKey===turn.user.id)}} requests={requests} allRequests={deliveries.snapshot?.requests||[]} deliveries={deliveries.snapshot?.deliveries||[]} nativePending={(run.questions||[]).map(q=>q.id)} onOpenInput={openInput} onToggle={toggleProcess} paused={turn.active&&(run.status==='waiting'||run.status==='stopping'||!!run.queued||!!run.storageBackpressure||!!run.retrying)} status={turn.active?runStatus[run.status]:''} hidePrompt={!!(embedded&&!before&&turn===turns[0]&&turn.user.text===embeddedPrompt)} language={language} {...stableFiles} openFile={openFile?stableFiles.openFile:undefined} openReference={openReference||window.desktop?.downloadArtifact||window.desktop?.projectFiles?stableFiles.openReference:undefined}/>
-   </VirtualBlock><TaskForms flows={dockedForms.length && turn.user.id===latestTurnId ? flows.filter(flow=>!dockedForms.includes(flow)) : flows} archived={!!run.archivedAt}/>{apps.map(app=><TaskAppCard key={app.id} app={app} runId={run.id} visible={visible&&!floatingHost} archived={!!run.archivedAt}/>)}</ProcessDisclosureScope>;
+   <TaskForms flows={dockedForms.length && turn.user.id===latestTurnId ? flows.filter(flow=>!dockedForms.includes(flow)) : flows} archived={!!run.archivedAt}/>{apps.map(app=><TaskAppCard key={app.id} app={app} runId={run.id} visible={visible&&!floatingHost} archived={!!run.archivedAt}/>)}</ProcessDisclosureScope>;
   };
   const actionableApprovals=active&&run.status!=='stopping'&&!run.archivedAt?[...new Map(run.approvals.map(a=>[a.id,a])).values()]:[];
   const requestKeys=[...actionableApprovals.map(r=>'approval:'+r.id),...(inputsInPanel?(run.questions||[]).map(r=>'question:'+r.id):[]),...(inputsInPanel?(deliveries.snapshot?.requests||[]).filter(r=>r.state==='pending').map(r=>'input:'+r.id):[])];
@@ -550,7 +548,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
         answerAnchor.current=null;returnToLatestUntil.current=performance.now()+250;
         readingRecovery.current=null;following.current=true;flushSync(()=>onFollowingChange(true));
       }}/>}>
-          {windowed?<WindowedTurns handle={windowRef} viewport={scroll} returnToLatestUntil={returnToLatestUntil} ids={turnIds} turns={turns} visible={visible} selection={selection} onRangeChange={windowChanged} renderTurn={renderTurn} status={statusContent}/>:(floatingHost?turns.slice(-3):turns).map(turn => <ConversationScrollItem following={following.current} messageId={turn.user.id} className="conversation-turn [content-visibility:visible]" key={turn.user.id} data-turn-id={turn.user.id} aria-label={`对话：${turn.user.text.slice(0,60)}`}>
+          {windowed?<WindowedTurns handle={windowRef} viewport={scroll} returnToLatestUntil={returnToLatestUntil} ids={turnIds} turns={turns} visible={visible} selection={selection} onRangeChange={windowChanged} renderTurn={renderTurn} status={statusContent} following={following} pending={pendingTurn}/>:(floatingHost?turns.slice(-3):turns).map(turn => <ConversationScrollItem following={following.current} messageId={turn.user.id} className="conversation-turn [content-visibility:visible]" key={turn.user.id} data-turn-id={turn.user.id} aria-label={`对话：${turn.user.text.slice(0,60)}`}>
             {renderTurn(turn)}
             {turn===turns.at(-1)&&statusContent}
           </ConversationScrollItem>)}
@@ -570,12 +568,12 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
 
       {modelPending&&<p className="m-0 px-3.5 text-xs text-muted-foreground" role="status">{t('所选模型将在下一轮生效；本轮及补充消息仍使用：')}{run.model}</p>}
       <ExpertRecipient chat={expertChat}/>
-      <ChatComposer inputRef={composerInput} expertMentions={expertChat.mentions} onPasteAttachments={files=>setOptions(current=>({...current,attachments:[...(current.attachments||[]),...files].filter((file,index,all)=>all.findIndex(other=>other.path===file.path)===index)}))} attachments={<ComposerAttachments value={options} onChange={setOptions} disabled={active||submitting||inputSending}/>} selectedSkillIds={options.selectedSkillIds} onSelectSkill={id=>setOptions(current=>({...current,selectedSkillIds:[...new Set([...(current.selectedSkillIds||[]),id])].slice(0,20)}))} followup keepEditable allowActiveSend={!!inputAPI} showSendLabel={!!deliveries.snapshot?.policy.paused} value={prompt} onChange={changePrompt} onSubmit={()=>void submit()} disabled={composerSending} sending={composerSending}
+      <ChatComposer inputRef={composerInput} expertMentions={expertChat.mentions} onPasteAttachments={files=>setOptions(current=>({...current,attachments:[...(current.attachments||[]),...files].filter((file,index,all)=>all.findIndex(other=>other.path===file.path)===index)}))} attachments={<ComposerAttachments value={options} onChange={setOptions} disabled={submitting||inputSending}/>} selectedSkillIds={options.selectedSkillIds} onSelectSkill={id=>setOptions(current=>({...current,selectedSkillIds:[...new Set([...(current.selectedSkillIds||[]),id])].slice(0,20)}))} followup keepEditable allowActiveSend={!!inputAPI} showSendLabel={!!deliveries.snapshot?.policy.paused} value={prompt} onChange={changePrompt} onSubmit={()=>void submit()} disabled={composerSending} sending={composerSending}
         label={reworkMode?t('修改要求'):t('继续对话')} placeholder={reworkMode?t('说明需要修改的内容，提交后重新执行并验收'):run.approvals.length?t('请先处理上方授权…'):t('继续这个任务…')}
         active={active} stopping={run.status==='stopping'} onStop={stop}
         canSend={!run.recordSaving&&run.status!=='stopping'&&!run.archivedAt&&(!!prompt.trim()||!!options.selectedSkillIds?.length||!!options.attachments?.length)} sendLabel={expertChat.selected?'发送给专家':reworkMode?t('提交修改要求'):t(deliveries.snapshot?.policy.paused?'发送并继续':active?'发送补充':'发送后续消息')}
-        skills={<SkillTags ids={options.selectedSkillIds} disabled={active||submitting||inputSending} onRemove={id=>setOptions(current=>({...current,selectedSkillIds:current.selectedSkillIds?.filter(value=>value!==id)}))}/>}
-        controls={expertChat.selected?<span className="px-2 text-xs text-muted-foreground">使用专家默认模型</span>:<ComposerControls permissionChange={run.permissionChange} modelChange={modelChange} catalog={catalog} permissionDisabled={modelBusy||run.modelChange?.state==='switching'||reworkMode||submitting||inputSending||!!run.archivedAt||permissionBusy||run.permissionChange?.state==='switching'||run.status==='stopping'||active&&!window.desktop?.switchRunPermission} onPermissionChange={active?changePermission:undefined} value={active?{...options,permission:run.permission||'default'}:options} onChange={setOptions} disabled={reworkMode||active||submitting||inputSending||!!run.archivedAt} onModelChange={active&&window.desktop?.switchRunModel?changeModel:undefined} modelDisabled={modelBusy||permissionBusy||run.modelChange?.state==='switching'||run.permissionChange?.state==='switching'||submitting||inputSending||run.status==='stopping'||!!run.archivedAt} modelPending={modelPending} previousBaseUrl={run.baseUrl} previousProviderId={run.providerId||catalog.providers.find(p=>p.baseUrl===run.baseUrl)?.id} openSettings={openSettings}/>}/>
+        skills={<SkillTags ids={options.selectedSkillIds} disabled={submitting||inputSending} onRemove={id=>setOptions(current=>({...current,selectedSkillIds:current.selectedSkillIds?.filter(value=>value!==id)}))}/>}
+        controls={expertChat.selected?<span className="px-2 text-xs text-muted-foreground">使用专家默认模型</span>:<ComposerControls permissionChange={run.permissionChange} modelChange={modelChange} catalog={catalog} permissionDisabled={modelBusy||run.modelChange?.state==='switching'||reworkMode||submitting||inputSending||!!run.archivedAt||permissionBusy||run.permissionChange?.state==='switching'||run.status==='stopping'||active&&!window.desktop?.switchRunPermission} onPermissionChange={active?changePermission:undefined} value={active?{...options,permission:run.permission||'default'}:options} onChange={setOptions} skillsDisabled={active} disabled={reworkMode||active&&!inputAPI||submitting||inputSending||!!run.archivedAt} onModelChange={active&&window.desktop?.switchRunModel?changeModel:undefined} modelDisabled={modelBusy||permissionBusy||run.modelChange?.state==='switching'||run.permissionChange?.state==='switching'||submitting||inputSending||run.status==='stopping'||!!run.archivedAt} modelPending={modelPending} previousBaseUrl={run.baseUrl} previousProviderId={run.providerId||catalog.providers.find(p=>p.baseUrl===run.baseUrl)?.id} openSettings={openSettings}/>}/>
 
     </div>
   </div>;
@@ -597,31 +595,33 @@ function TurnRail({selection,...props}:Omit<ComponentProps<typeof TurnNavigation
  const selected=useSyncExternalStore(selection.subscribe,selection.get);
  return <TurnNavigation {...props} selected={selected||props.turns[0]?.user.id||''}/>;
 }
-function WindowedTurns({handle,viewport,returnToLatestUntil,ids,turns,visible,selection,onRangeChange,renderTurn,status}:{
+function WindowedTurns({handle,viewport,returnToLatestUntil,ids,turns,visible,selection,onRangeChange,renderTurn,status,following,pending}:{
  handle:RefObject<TurnWindowHandle|null>;viewport:RefObject<HTMLDivElement|null>;returnToLatestUntil:RefObject<number>;
  ids:string[];turns:ConversationTurn[];visible:boolean;selection:TurnSelection;onRangeChange():void;
- renderTurn(turn:ConversationTurn):ReactNode;status:ReactNode;
+ renderTurn(turn:ConversationTurn):ReactNode;status:ReactNode;following:RefObject<boolean>;pending:ReactNode;
 }){
  const window=useTurnWindow(ids,viewport,true,visible);
  useImperativeHandle(handle,()=>window,[window]);
  useLayoutEffect(()=>{
   if(visible){selection.set(window.selected);onRangeChange();}
  },[visible,window.start,window.end,window.selected,selection,onRangeChange]);
- return <AnchoredTurnRange viewport={viewport} returnToLatestUntil={returnToLatestUntil} firstId={ids[window.start]} lastId={ids[window.end-1]} before={window.before}>
+ return <AnchoredTurnRange viewport={viewport} following={following} returnToLatestUntil={returnToLatestUntil} firstId={ids[window.start]} lastId={ids[window.end-1]} before={window.before}>
   <div aria-hidden="true" style={{height:window.before,overflowAnchor:'none'}}/>
   {turns.slice(window.start,window.end).map(turn=><WindowTurn key={turn.user.id} id={turn.user.id} prompt={turn.user.text} observe={window.observe}>
    {renderTurn(turn)}
    {turn===turns.at(-1)&&status}
   </WindowTurn>)}
   <div aria-hidden="true" style={{height:window.after,overflowAnchor:'none'}}/>
+  {/* Keep the outgoing turn visible and out of the preceding historical row's measured height. */}
+  {pending}
  </AnchoredTurnRange>;
 }
-type AnchoredRangeProps={viewport:RefObject<HTMLDivElement|null>;returnToLatestUntil:RefObject<number>;firstId?:string;lastId?:string;before:number;children:ReactNode};
+type AnchoredRangeProps={following:RefObject<boolean>;viewport:RefObject<HTMLDivElement|null>;returnToLatestUntil:RefObject<number>;firstId?:string;lastId?:string;before:number;children:ReactNode};
 class AnchoredTurnRange extends Component<AnchoredRangeProps>{
  getSnapshotBeforeUpdate(previous:AnchoredRangeProps){
   const {viewport,returnToLatestUntil,firstId,lastId,before}=this.props;
   // Replacing the virtualized rows during an explicit jump must not restore the old reading anchor.
-  if(performance.now()<returnToLatestUntil.current||(previous.firstId===firstId&&previous.lastId===lastId&&previous.before===before))return null;
+  if(this.props.following.current||!viewport.current||viewport.current.scrollTop<=0||performance.now()<returnToLatestUntil.current||(previous.firstId===firstId&&previous.lastId===lastId&&previous.before===before))return null;
   return captureTurnScrollAnchor(viewport.current);
  }
  componentDidUpdate(_previous:AnchoredRangeProps,_state:unknown,anchor:ReturnType<typeof captureTurnScrollAnchor>){

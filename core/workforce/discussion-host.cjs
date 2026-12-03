@@ -1,8 +1,8 @@
 const {resolveRemovedChoice,discussionLineage}=require('./removed-provider-choice.cjs');
 const {randomUUID}=require('node:crypto');
 const {readFileSync}=require('node:fs');
-const {stat}=require('node:fs/promises');
-const {join,isAbsolute,basename}=require('node:path');
+const {composerAttachments}=require('./composer-attachments.cjs');
+const {join}=require('node:path');
 const {setTimeout:delay}=require('node:timers/promises');
 const Ajv=require('ajv');
 const {generate}=require('../automation/provider.cjs');
@@ -94,13 +94,11 @@ const methods={
    const prior=s.requests.filter(r=>rootOf(s.requests,r)===root&&r.host?.brief).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)).at(-1);
    // Validate before saving the message or consuming a clarification answer.
    // The host sees paths, never silently crawls or uploads an attached directory.
-   const attachments=input.attachments||[],selectedSkillIds=input.selectedSkillIds||[];
-   if(!Array.isArray(attachments)||attachments.length>50)throw Error('最多添加 50 个文件或文件夹 / Select at most 50 attachments');
-   for(const file of attachments){if(!file||typeof file.path!=='string'||!isAbsolute(file.path)||file.path.length>4096)throw Error('附件路径无效 / Invalid attachment path');await stat(file.path);}
+   const attachments=await composerAttachments(input.attachments),selectedSkillIds=input.selectedSkillIds||[];
    if(!Array.isArray(selectedSkillIds)||selectedSkillIds.length>20||selectedSkillIds.some(id=>typeof id!=='string'))throw Error('最多选择 20 个技能 / Select at most 20 skills');
    if(selectedSkillIds.length&&!this.workforce.skills?.prepare)throw Error('技能服务不可用 / Skill service unavailable');
    const skills=selectedSkillIds.length?(await this.workforce.skills.prepare(selectedSkillIds)).snapshots:[];
-   const composer={permission:input.permission||'default',attachments:attachments.map(file=>({name:basename(file.path),path:file.path})),selectedSkillIds:[...new Set(selectedSkillIds)],skills};
+   const composer={permission:input.permission||'default',attachments,selectedSkillIds:[...new Set(selectedSkillIds)],skills};
    const hostRound=previous&&discussionLineage(s.requests,previous).find(round=>round.host);
    const priorChoice=hostRound?.executionModel||hostRound?.host;
    const choice=await resolveRemovedChoice(this.workforce.providers,{providerId:input.providerId,model:input.model},priorChoice,!!previous,hostContext.confirmHistoryDestination);

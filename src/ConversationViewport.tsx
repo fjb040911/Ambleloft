@@ -16,7 +16,7 @@ export default function ConversationViewport({navigation,beforeViewport,scrollBu
   {navigation??<div aria-hidden="true" className="turn-navigation"/>}
   <MessageScroller className="min-w-0 flex-1">
    {beforeViewport}
-   <MessageScrollerViewport className="conversation-scroll" aria-label={t('任务消息')} {...viewport}>
+   <MessageScrollerViewport className="conversation-scroll overscroll-y-none" aria-label={t('任务消息')} {...viewport}>
     <MessageScrollerContent spacerClassName="hidden" className="conversation-content w-full gap-0 pt-[14px]" aria-busy={busy}>
      {children}
     </MessageScrollerContent>

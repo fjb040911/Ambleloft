@@ -245,10 +245,8 @@ class SpaceService {
       const recent=lineage.slice(0,8).reverse();priorDiscussion={requestId:prior.id,prompt:prior.prompt,responses:prior.participants.map(p=>({employeeId:p.employeeId,name:p.role?.name,output:p.output.slice(-3000)})),historyTruncated:lineage.length>recent.length,earlierRounds:recent.slice(0,-1).map(r=>({requestId:r.id,prompt:r.prompt.slice(0,2000),responses:r.participants.map(p=>({employeeId:p.employeeId,name:p.role?.name,output:p.output.slice(-1000)}))}))};
     }
     if(mode==='discussion'&&input.replyTo){const snap=await this.snapshot({topicRequestId:input.replyTo});const root=require('./discussion-host.cjs').rootOf(snap.requests,snap.requests.find(r=>r.id===input.replyTo));const sources=require('./discussion-host.cjs').sourcesFor(snap,space.id,root);if(JSON.stringify(sources).length>240000)throw Error('讨论超过上下文上限，请缩小范围');priorDiscussion={...priorDiscussion,sources,brief:snap.requests.filter(r=>require('./discussion-host.cjs').rootOf(snap.requests,r)===root&&r.host?.brief).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)).at(-1)?.host.brief,historyTruncated:false};}
-    const attachments=input.attachments||[];
-    if(!Array.isArray(attachments)||attachments.length>50)throw Error('最多添加 50 个文件或文件夹');
-    for(const file of attachments){if(!file||typeof file.path!=='string'||!path.isAbsolute(file.path)||file.path.length>4096)throw Error('附件路径无效');await fs.stat(file.path);}
-    const request={replyTo:input.replyTo||null,round:input.replyTo?(state.requests.find(r=>r.id===input.replyTo)?.round||1)+1:1,id:input.clientRequestId,spaceId:space.id,prompt,mode,projectId:mode==='work'?input.projectId:null,documentRefs:docs.map(({body,...doc})=>doc),createdAt:stamp(),...(attachments.length?{composer:{permission:input.permission||'default',attachments:attachments.map(file=>({name:path.basename(file.path),path:file.path})),selectedSkillIds:input.selectedSkillIds||[],skills:[]}}:{}),participants:members.map(m=>({employeeId:m.employeeId,status:'preparing'}))};
+    const attachments=await require('./composer-attachments.cjs').composerAttachments(input.attachments);
+    const request={replyTo:input.replyTo||null,round:input.replyTo?(state.requests.find(r=>r.id===input.replyTo)?.round||1)+1:1,id:input.clientRequestId,spaceId:space.id,prompt,mode,projectId:mode==='work'?input.projectId:null,documentRefs:docs.map(({body,...doc})=>doc),createdAt:stamp(),...(attachments.length?{composer:{permission:input.permission||'default',attachments,selectedSkillIds:input.selectedSkillIds||[],skills:[]}}:{}),participants:members.map(m=>({employeeId:m.employeeId,status:'preparing'}))};
     const resumedChoices=new Map();
     if(mode==='discussion'){
       const employees=(await this.workforce.read()).employees;
@@ -276,9 +274,9 @@ class SpaceService {
     // Each invocation gets an independent conversation and a frozen, explicitly selected context.
     for(const member of members){
       try{
-        const collaboration={requestId:request.id,spaceId:space.id,spaceName:space.name,purpose:space.purpose,projectContext,...(planned?{acceptancePolicy:require('./acceptance.cjs').effective(planned.plan,planned.p)}:{}),mode,assignment:member.assignment,documents:docs,historySpaceIds,priorDiscussion,...(request.discussion?{discussionId:request.discussion.id,contributionId:request.participants.find(p=>p.employeeId===member.employeeId).contribution.id}:{} )};
+        const collaboration={requestId:request.id,spaceId:space.id,spaceName:space.name,purpose:space.purpose,projectContext,...(planned?.p.definition.branches?{routeAttemptId:planned.p.attempts.at(-1).id}:{}),...(planned?{acceptancePolicy:require('./acceptance.cjs').effective(planned.plan,planned.p)}:{}),mode,assignment:member.assignment,documents:docs,historySpaceIds,priorDiscussion,...(request.discussion?{discussionId:request.discussion.id,contributionId:request.participants.find(p=>p.employeeId===member.employeeId).contribution.id}:{} )};
         const choice=resumedChoices.get(member.employeeId);
-        const run=await this.runtime.start({prompt,employeeId:member.employeeId,projectId:request.projectId,providerId:input.providerId,model:input.model,...choice,permission:input.permission||'default',attachments:input.attachments,selectedSkillIds:input.selectedSkillIds},{...hostContext,...(choice?{modelOverride:true,expectedBaseUrl:choice.baseUrl}:{}),userAuthored:true,collaboration});
+        const run=await this.runtime.start({prompt,employeeId:member.employeeId,projectId:request.projectId,providerId:input.providerId,model:input.model,...choice,permission:input.permission||'default',attachments,selectedSkillIds:input.selectedSkillIds},{...hostContext,...(choice?{modelOverride:true,expectedBaseUrl:choice.baseUrl}:{}),userAuthored:true,collaboration});
         await this.change(s=>{
           const p=s.requests.find(r=>r.id===request.id).participants.find(p=>p.employeeId===member.employeeId);p.status='started';
           if(mode==='discussion'&&run){p.runId=run.id;p.execution={model:run.model||null};if(run.employee?.name)p.contribution.author.name=run.employee.name;}
@@ -288,6 +286,18 @@ class SpaceService {
     return this.snapshot({output:'preview'});
   }
   suggestPlan(input){if(this.closing)return Promise.reject(Error('应用正在关闭'));this.suggestionJobs ||= new Set();const action=require('./plan-suggestions.cjs').suggestPlan.call(this,input);this.suggestionJobs.add(action);action.finally(()=>this.suggestionJobs.delete(action)).catch(()=>{});return action;}
+  savePlanTemplate(input){
+    return this.change(state=>{
+      this.writable(state,input.spaceId);
+      require('./plan-template.cjs').markTemplate(state,input);
+    });
+  }
+  async planTemplateDraft({spaceId,planId,revision}){
+    await this.queue;
+    const state=await this.read(),space=this.writable(state,spaceId);
+    const plan=state.plans.find(p=>p.spaceId===spaceId&&p.id===planId);
+    return require('./plan-template.cjs').templateDraft(plan,revision,space);
+  }
   savePlan(input){return this.plans.save(input);}
   controlPlan(input,context){return this.plans.control(input,context);}
   reviewPlan(input){return this.plans.review(input);}

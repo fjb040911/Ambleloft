@@ -11,6 +11,16 @@ function imageMime(data){
  if(data.subarray(0,4).equals(Buffer.from([0,0,1,0])))return 'image/x-icon';
  return null;
 }
+// The engine opens localImage inputs on the client, even for an SSH workspace.
+async function inlineChatImage(file,stat){
+ if(!stat.isFile()||stat.size>MAX_IMAGE_BYTES)return false;
+ const handle=await fs.open(file,'r');
+ try{
+  const header=Buffer.alloc(16);
+  const {bytesRead}=await handle.read(header,0,header.length,0);
+  return !!imageMime(header.subarray(0,bytesRead));
+ }finally{await handle.close();}
+}
 async function readAttachmentImage(input,nativeImage){
  if(!input||typeof input.path!=='string'||!path.isAbsolute(input.path)||input.path.length>4096)throw Error('附件路径无效');
  const stat=await fs.stat(input.path).catch(error=>{if(['ENOENT','EACCES','EPERM'].includes(error.code))throw Error('图片文件不可访问，可能已移动或删除');throw error;});
@@ -34,4 +44,4 @@ async function readAttachmentImage(input,nativeImage){
  // Raster-only data URLs; never expose file:// access or execute SVG/HTML attachments.
  return {dataUrl:`data:${mime};base64,${data.toString('base64')}`};
 }
-module.exports={readAttachmentImage,imageMime,MAX_IMAGE_BYTES};
+module.exports={readAttachmentImage,inlineChatImage,imageMime,MAX_IMAGE_BYTES};
