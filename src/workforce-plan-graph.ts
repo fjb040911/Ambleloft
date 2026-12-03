@@ -30,5 +30,5 @@ export function graphRelations(definitions:PackageDefinition[],selected?:string)
  return {upstream,downstream};
 }
 export const dependencyAccepted=(p:WorkPackage)=>p.status==='accepted'&&!p.stale;
-export const unmetDependencies=(packages:WorkPackage[],p:WorkPackage)=>p.definition.dependencies.filter(id=>!packages.some(q=>q.id===id&&dependencyAccepted(q)));
+export const unmetDependencies=(packages:WorkPackage[],p:WorkPackage)=>p.definition.dependencies.filter(id=>!packages.some(q=>q.id===id&&(dependencyAccepted(q)||p.definition.joinRule==='selected'&&q.status==='skipped'&&!q.stale)));
 export const previewPackages=(definitions:PackageDefinition[]):WorkPackage[]=>definitions.map(definition=>({id:definition.id,definition,status:'draft',attempts:[]}));

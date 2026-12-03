@@ -28,3 +28,33 @@ test('running node shows permission receipt and preserves the selected task',asy
  expect(await page.evaluate(()=>(window as any).spaceQA.calls.find((c:any)=>c.action==='control').input)).toMatchObject({packageId:'copy',permission:'full',confirmed:true});
  await page.evaluate(()=>{const qa=(window as any).spaceQA,p=qa.snapshot.plans[0].packages.find((p:any)=>p.id==='copy');p.permissionChange.state='failed';p.permissionChange.effective=null;p.permissionChange.error='引擎未确认';qa.emit();});await expect(page.getByRole('alert').filter({hasText:'权限切换失败'})).toContainText('引擎未确认');
 });
+
+test('node errors keep long messages, refresh and diagnostics readable',async({page})=>{
+ await page.goto('/tests/manual/project-space-qa.html');
+ await page.evaluate(()=>{
+  window.desktop!.spaces!.controlPlan=async()=>{throw Error("Error invoking remote method 'spaces:controlPlan': Error: 请修订计划并确认项目关系：读取并核验附件，请填写项目职责并确认项目职责与关系。");};
+ });
+ await page.getByRole('button',{name:/产品发布 准备新版/}).click();
+ await page.getByRole('tab',{name:'任务',exact:true}).click();
+ await page.locator('.wf-graph-node[data-package-id="copy"]').click();
+ const detail=page.getByRole('region',{name:'任务详情与验收'});
+ const permission=detail.getByRole('combobox',{name:'节点授权模式'});
+ await permission.selectOption('default');
+ const alert=detail.getByRole('alert').filter({hasText:'操作未完成'});
+ const message=alert.getByText(/^请修订计划并确认项目关系/);
+ const refresh=alert.getByRole('button',{name:'刷新状态'});
+ for(const width of [1240,390]){
+  await page.setViewportSize({width,height:900});
+  await page.evaluate(narrow=>{document.documentElement.dataset.theme=narrow?'dark':'light';},width===390);
+  await expect(message).toBeVisible();
+  const messageBox=await message.boundingBox(),buttonBox=await refresh.boundingBox();
+  expect(buttonBox!.y).toBeGreaterThanOrEqual(messageBox!.y+messageBox!.height);
+  expect(await alert.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  await alert.screenshot({path:test.info().outputPath('task-error-'+width+'.png'),animations:'disabled'});
+  expect(await detail.locator('.wf-node-summary').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ }
+ await alert.getByText('技术详情',{exact:true}).click();
+ await expect(alert.locator('pre')).toContainText("Error invoking remote method");
+ await refresh.click();
+ await expect(alert).toHaveCount(0);
+});

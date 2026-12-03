@@ -65,7 +65,7 @@ export interface AgentRun {
   questions?:{id:string;blocking:boolean;questions:{id:string;header:string;question:string;isSecret?:boolean;options?:{label:string;description:string}[]|null}[]}[];
   approvals: { id: string; method: string; detail: string; progress?:string }[];
 }
-export interface Task {employeeId?:string;employeeName?:string; conversationId?:string;revision?:number; selectedSkillIds?:string[]; archivedAt?:string|null; id: string; title: string; prompt: string; modelId: string; projectId: string | null; status: 'draft'; createdAt: string }
+export interface Task {attachments?:{name:string;path:string}[];employeeId?:string;employeeName?:string; conversationId?:string;revision?:number; selectedSkillIds?:string[]; archivedAt?:string|null; id: string; title: string; prompt: string; modelId: string; projectId: string | null; status: 'draft'; createdAt: string }
 export type DockerEnvironment={kind:'docker';endpoint:string;daemonId:string;containerId:string;containerName:string;imageId:string;user:string|null;shell:'auto'|'bash'|'sh'};
 export type RemoteEnvironment={kind:'host'}|DockerEnvironment;
 export interface Project { environment?:RemoteEnvironment; type?:'local'|'ssh';connectionId?:string; revision?:number; id: string; name: string; path: string; description?: string; createdAt: string }
@@ -89,7 +89,7 @@ declare global {
       creation?:import('./CreationGuide').CreationAPI;
       inputs?: {
         list(input:{runId:string}):Promise<{policy:{paused:boolean;generation:number};deliveries:InputDelivery[];requests:PersistentInputRequest[]}>;
-        append(input:{runId:string;clientMutationId:string;text:string}):Promise<InputDelivery>;
+        append(input:{runId:string;clientMutationId:string;text:string;attachments?:{name:string;path:string}[]}):Promise<InputDelivery>;
         action(input:{action:'resume';runId:string;clientMutationId:string;expectedPolicyGeneration:number;deliveryIds:string[]}):Promise<{paused:boolean;generation:number}|import('./input-action-result').InputActionError>;
         action(input:{action:'reconcile';runId:string;deliveryId:string}):Promise<InputDelivery|import('./input-action-result').InputActionError>;
         action(input:{action:'cancel';runId:string;requestId:string;expectedRevision:number;clientMutationId:string}|{action:'acceptProposal'|'rejectProposal';runId:string;requestId:string;expectedRevision:number;clientMutationId:string;proposalId:string;resume?:{expectedPolicyGeneration:number}}|{action:'beginEdit';runId:string;requestId:string;expectedRevision:number;clientMutationId:string}|{action:'saveDraft';runId:string;requestId:string;expectedRevision:number;clientMutationId:string;values:Record<string,string|number|boolean>}|{action:'submit';runId:string;requestId:string;expectedRevision:number;clientMutationId:string;values:Record<string,string|number|boolean>;resume?:{expectedPolicyGeneration:number}}):Promise<PersistentInputRequest|import('./input-action-result').InputActionError>;
@@ -135,7 +135,7 @@ declare global {
       readAttachmentSpreadsheet?(input:{path:string}):Promise<Extract<OfficePreview,{kind:'spreadsheet'}>>;
       readAttachmentPdf?(input:{path:string}):Promise<{data:Uint8Array}|{error:string}>;
       importAttachments?(files:File[]): Promise<{name:string;path:string}[]>;
-      selectAttachments(): Promise<{name:string;path:string}[]>;
+      selectAttachments(kind?:'file'|'folder'): Promise<{name:string;path:string}[]>;
       getAppInfo?(): Promise<AppInfo>;
       copyText(text: string): Promise<void>;
       openLink(url: string): Promise<void>;

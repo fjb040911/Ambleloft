@@ -36,7 +36,7 @@ jobs:
           npm run engine:prepare
           node --test tests/live-switch-subagents.test.cjs
       - name: Agent admission and storage backpressure regressions
-        run: node --test tests/agent-scheduling.test.cjs tests/conversation-agent.test.cjs
+        run: node --test tests/agent-scheduling.test.cjs tests/conversation-agent.test.cjs tests/attachment-images.test.cjs
       - name: Native engine concurrent cold start and restart
         run: node scripts/test-engine-cold-start.cjs 2 4
       - name: Windows Agent latency benchmark smoke
@@ -44,8 +44,8 @@ jobs:
         run: node scripts/benchmark-agent-latency.cjs 2
       - name: Storage retention, Windows junctions and save-only recovery
         run: node --test tests/storage-management.test.cjs tests/save-recovery.test.cjs tests/automation.test.cjs tests/database.test.cjs tests/updates.test.cjs tests/run-patches.test.cjs tests/runtime-text-cache.test.cjs
-      - name: Hidden conversation interaction regression
+      - name: Conversation and SSH attachment composer regressions
         if: runner.os == 'Windows'
         run: |
           npx playwright install chromium
-          npx playwright test tests/e2e/chat.spec.ts --grep 'hidden conversation freezes' --workers=1
+          npx playwright test tests/e2e/chat.spec.ts tests/e2e/user-input.spec.ts --grep 'hidden conversation freezes|SSH active composer' --workers=1

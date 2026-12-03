@@ -332,7 +332,7 @@ app.whenReady().then(async () => {
   for(const action of ['directory','read','submit','retry','cancel','exclude','revokeTaskContext','source','export'])ipcMain.handle('expert-chat:'+action,(event,input)=>{const owner=authorize(event);if(action==='submit'||action==='retry'){checkRuntime();if(configBusy)throw Error('正在更新模型配置');}return runtime.expertChat[action](input,confirmHistoryDestination(owner)).then(async result=>{if(action==='submit'&&!input?.conversationId)windows.broadcast(profileId,'workspace:event',await store.read());return result;});});
   ipcMain.handle('spaces:exportDocument',async(event,input)=>{const owner=authorize(event),doc=await spaceService.document(input);const result=await hostDialog('showSaveDialog',owner.window,{title:'导出文档',defaultPath:doc.title.replace(/[\\/:*?"<>|]/g,'-')+'.md',filters:[{name:'Markdown',extensions:['md']}]});if(result.canceled||!result.filePath)return null;await require('node:fs/promises').writeFile(result.filePath,doc.body+'\n\n<!-- Space document '+doc.id+' v'+doc.revision+' sha256:'+doc.hash+'; exported copy, not synchronized. -->\n');return {path:result.filePath};});
   ipcMain.handle('spaces:snapshot',(event,input)=>{authorize(event);return spaceService.snapshot({...input,output:input?.output||'preview'});});
-  for(const action of ['stopDiscussionHost','outputs','save','lifecycle','discussionLifecycle','submitDocumentReview','saveDocument','adoptDocument','withdrawDocument','restoreDocument','document','savePlan','suggestPlan','createTaskDraft','discardTaskDraft','saveTaskDraft','checkTaskDraft','answerTaskRelations','saveProjectContext','guideTask','cancelTaskGuide','createGuidedPlan','reviewPlan','knowledge'])ipcMain.handle('spaces:'+action,(event,input)=>{authorize(event);return spaceService[action](input);});
+  for(const action of ['stopDiscussionHost','outputs','save','lifecycle','discussionLifecycle','submitDocumentReview','saveDocument','adoptDocument','withdrawDocument','restoreDocument','document','savePlan','savePlanTemplate','planTemplateDraft','suggestPlan','createTaskDraft','discardTaskDraft','saveTaskDraft','checkTaskDraft','answerTaskRelations','saveProjectContext','guideTask','cancelTaskGuide','createGuidedPlan','reviewPlan','knowledge'])ipcMain.handle('spaces:'+action,(event,input)=>{authorize(event);return spaceService[action](input);});
   ipcMain.handle('spaces:controlPlan',(event,input)=>{const owner=authorize(event);checkRuntime();return spaceService.controlPlan(input,{owner});});
   ipcMain.handle('spaces:changeDiscussionModel',(event,input)=>{authorize(event);checkRuntime();if(configBusy)throw Error('正在更新模型配置');return spaceService.changeDiscussionModel(input);});
   ipcMain.handle('spaces:changeDiscussionPermission',(event,input)=>{authorize(event);checkRuntime();return spaceService.changeDiscussionPermission(input);});
@@ -604,9 +604,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('attachments:image',async(event,input)=>{authorize(event);return require('./attachment-images.cjs').readAttachmentImage(input,require('electron').nativeImage);});
   ipcMain.handle('attachments:spreadsheet',(event,input)=>{authorize(event);return files.spreadsheetAttachment({path:input?.path});});
   ipcMain.handle('attachments:pdf',async(event,input)=>{authorize(event);return require('./attachment-pdf.cjs').readAttachmentPdf(input);});
-  ipcMain.handle('attachments:select', async event => {
+  ipcMain.handle('attachments:select', async (event,kind) => {
     const window=authorize(event).window;
-    const result = await hostDialog('showOpenDialog',window, { title: '添加文件和文件夹', properties: ['openFile', 'openDirectory', 'multiSelections'] });
+    const result = await hostDialog('showOpenDialog',window, { title: '添加文件和文件夹', properties: [...(kind==='folder'?['openDirectory']:kind==='file'?['openFile']:['openFile','openDirectory']), 'multiSelections'] });
     return result.canceled ? [] : result.filePaths.map(file => ({path:file,name:path.basename(file)}));
   });
   ipcMain.handle('folder:select', async (event) => {

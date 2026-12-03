@@ -108,7 +108,7 @@
 @container (max-width:580px){.workforce .wf-main{padding:0 16px 32px;gap:20px}.wf-page-context{margin:0 -16px 4px;padding:12px 16px;min-height:60px}.wf-page-context>span{gap:8px}.wf-employee-grid,.wf-expert-grid{grid-template-columns:1fr}.wf-library{gap:24px}.workforce .wf-steps .wf-step-button{padding:12px 8px;gap:6px;font-size:12px}.wf-library-heading h2{font-size:22px}}
 @layer utilities {
 /* Composer actions keep the shared InputGroupButton dimensions and radii. */
-.workforce [data-slot=button]:not(.catalog-tag-filters [data-slot=button]):not(.composer [data-slot=button]):not(.wf-graph-toolbar [data-slot=button]):not(.wf-context-desktop-toggle){border-radius:999px !important;min-height:36px !important}
+.workforce [data-slot=button]:not(.catalog-tag-filters [data-slot=button]):not(.composer [data-slot=button]):not(.wf-graph-toolbar [data-slot=button]):not(.wf-context-desktop-toggle):not(.wf-task-back *, .wf-failure *){border-radius:999px !important;min-height:36px !important}
 .workforce .wf-steps .wf-step-button[data-slot=button]{width:100%!important;min-width:0!important;min-height:52px!important;height:100%!important;padding:10px 8px!important;justify-content:flex-start!important;white-space:normal!important;text-align:left!important;gap:6px!important;border-radius:0!important;line-height:1.25!important}
 .workforce [data-slot=badge]{white-space:normal !important;text-align:left !important;line-height:1.5 !important}
 .wf-library-tools [data-slot=input-group]{height:42px !important}.wf-library-tools [data-slot=input-group-control]{font-size:13px !important}
@@ -476,13 +476,17 @@
 .wf-task-workspace[data-detail=true],.wf-task-workspace[data-graph=true][data-detail=true]{grid-template-columns:minmax(0,1fr)}
 .wf-task-workspace[data-detail=true]>.wf-task-list-column{display:none}
 .wf-task-review .wf-task-back{display:inline-flex;flex-wrap:wrap;gap:4px;max-width:100%}
-.wf-node-summary{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-block:12px}
-.wf-node-summary label{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:13px}
+.wf-node-summary{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px 20px;margin-block:8px}
+.wf-node-owner,.wf-node-permission{display:flex;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%;gap:4px 8px;overflow-wrap:anywhere}
+.wf-node-owner{min-height:32px}
+.wf-node-permission{flex-direction:column;align-items:flex-start}
+.wf-node-permission>[role]{padding-inline:0!important}
+.wf-node-summary label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
 .wf-node-conversation{flex:1;min-height:0;display:flex;min-width:0;overflow:hidden}
 .wf-node-conversation>.conversation-page{width:100%;max-width:none;height:100%;min-height:0;min-width:0;margin:0;padding:0;display:flex;flex-direction:column}
 .wf-task-delivery[hidden]{display:none}
 .wf-task-review>.wf-section-title{position:sticky;top:0;background:var(--surface);z-index:1;padding-block:12px}
-@media(max-width:600px){.wf-node-summary label{margin-left:0;flex-wrap:wrap}.wf-task-review{padding:12px}}
+@media(max-width:600px){.wf-task-review{padding:12px}}
 
 /* The node owns one bounded viewport. Messages scroll; the composer is a flex sibling. */
 .wf-task-review{height:var(--wf-node-height,calc(100dvh - 240px));min-height:240px;display:flex;flex-direction:column;overflow:hidden}
@@ -511,6 +515,8 @@
 @media(max-width:600px){.wf-node-conversation .conversation-content{padding-inline:8px}}
 
 .wf-task-review>.wf-task-detail>[role=alert],.wf-task-review>.wf-task-detail>.wf-error{flex-shrink:0;max-height:25%;overflow:auto}
+.wf-task-review>.wf-task-detail>.wf-failure[role=alert]{max-height:none}
+.wf-task-review[data-view=chat]>.wf-task-detail:has(.wf-node-conversation)>.wf-failure{max-height:35%}
 
 .wf-plan-command-center{padding-block:16px;border-block:1px solid var(--border)}
 .wf-plan-command-center summary{cursor:pointer;padding-block:8px;font-size:13px}

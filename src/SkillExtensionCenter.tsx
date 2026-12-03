@@ -5,13 +5,13 @@ import ContentSourceInfo from './ContentSourceInfo';
 import CatalogDetailsButton from './CatalogDetailsButton';
 import CatalogTagFilters from './CatalogTagFilters';
 import StoreCardFilters from './StoreCardFilters';
-import InstalledToolCard,{ToolCardHeader} from './InstalledToolCard';
+import InstalledToolCard from './InstalledToolCard';
+import CatalogListingCard from './CatalogListingCard';
 import {Collapsible,CollapsibleTrigger,CollapsibleContent} from './components/ui/collapsible';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,ArrowRight,ChevronDown,BookOpen,Check,FolderOpen,Package,RefreshCw,Search,Settings2,Sparkles,WandSparkles} from 'lucide-react';
 import {Button} from './components/ui/button';
 import {Badge} from './components/ui/badge';
-import {Card,CardFooter} from './components/ui/card';
 import {Tabs,TabsList,TabsTrigger,TabsContent} from './components/ui/tabs';
 import CatalogDetailDialog from './CatalogDetailDialog';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription,DialogFooter} from './components/ui/dialog';
@@ -219,28 +219,18 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
  };
  const listCard=(item:StoreListing)=>{
   const status=item.release.status==='revoked'?'风险公告':item.release.status==='yanked'?'已停止分发':installed(item)?'已安装':undefined;
-  return <Card key={item.id} className="store-card">
-   <ToolCardHeader Icon={item.kind==='skill'?BookOpen:Package}
-    title={<Button variant="link" className="store-title-link block h-auto max-w-full whitespace-normal p-0 text-start text-base leading-snug text-inherit" onClick={event=>inspect(item,event.currentTarget)}>{local(item.title)}</Button>}
-    details={<div className="store-card-labels">
-     {status&&<span className="store-state">{t(status)}</span>}
-     <Badge variant="outline">{t(item.kind==='skill'?'技能':'扩展')}</Badge>
-    </div>}>
-    {local(item.summary)}
-   </ToolCardHeader>
+  const title=local(item.title);
+  const open=(event:React.MouseEvent<HTMLButtonElement>)=>inspect(item,event.currentTarget);
+  return <CatalogListingCard key={item.id} Icon={item.kind==='skill'?BookOpen:Package}
+   title={title} description={local(item.summary)} kind={t(item.kind==='skill'?'技能':'扩展')}
+   status={status&&t(status)} onOpen={open}
+   source={<ContentSourceInfo compact contentSource={item.contentSource} repository={item.repository} packageDigest={item.release.packageDigest}/>}
+   actions={<><CatalogDetailsButton title={title} onClick={open}/>{addButton(item,true)}</>}>
    <StoreCardFilters
     options={item.categories?.length ? item.categories.map(entry=>({id:entry.id,label:local(entry.title)})) : item.tags.map(label=>({id:label,label}))}
     selected={item.categories?.length ? category : tag}
     onChange={item.categories?.length ? chooseCategory : setTag}/>
-   <CardFooter className="mt-auto grid grid-cols-[minmax(0,1fr)_auto] gap-2 border-border">
-    <div className="store-card-meta min-w-0 flex items-center">
-     <ContentSourceInfo compact contentSource={item.contentSource} repository={item.repository} packageDigest={item.release.packageDigest}/>
-    </div>
-    <div className="store-card-actions">
-     <CatalogDetailsButton title={local(item.title)} onClick={event=>inspect(item,event.currentTarget)}/>{addButton(item,true)}
-    </div>
-   </CardFooter>
-  </Card>;
+  </CatalogListingCard>;
  };
  return <div className="store-page"><section className="skill-extension-center" data-catalog-list={!management&&tab!=='creations'||undefined} aria-label={t('技能与扩展')}>
   {management?.kind==='extension'&&management.id?<nav className="extension-library-path" aria-label={t('技能与扩展')}>

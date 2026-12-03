@@ -19,7 +19,7 @@ for(const status of ['paused','stopped','running'])test(`terminal runs clear sta
  assert.equal(current.packages[0].status,'interrupted');assert.equal(current.packages[0].attempts[0].status,'interrupted');
  assert.equal(current.status,status);assert.equal(current.packages[1].status,'pending');assert.equal(f.runtime.runs.length,1);
 });
-async function accept(f,plan,packageId){const r=f.runtime.runs.find(r=>r.collaboration.requestId===plan.packages.find(p=>p.id===packageId).attempts.at(-1).requestId);r.status='completed';r.messages=[{role:'assistant',text:'Produced implementation'}];r.tools=[{name:'exec',output:'tests passed',exitCode:0}];await f.service.plans.reconcile(plan.id);const current=(await f.service.read()).plans[0],p=current.packages.find(p=>p.id===packageId),a=p.attempts.at(-1);await f.service.reviewPlan({planId:plan.id,packageId,attemptId:a.id,resultHash:a.resultHash,note:'Reviewed the recorded test and diff',accepted:true});return current;}
+async function accept(f,plan,packageId,delivery='Produced implementation'){const r=f.runtime.runs.find(r=>r.collaboration.requestId===plan.packages.find(p=>p.id===packageId).attempts.at(-1).requestId);r.status='completed';r.messages=[{role:'assistant',text:delivery}];r.tools=[{name:'exec',output:'tests passed',exitCode:0}];await f.service.plans.reconcile(plan.id);const current=(await f.service.read()).plans[0],p=current.packages.find(p=>p.id===packageId),a=p.attempts.at(-1);await f.service.reviewPlan({planId:plan.id,packageId,attemptId:a.id,resultHash:a.resultHash,note:'Reviewed the recorded test and diff',accepted:true});return current;}
 test('LangGraph waits for accepted dependencies, then runs independent projects; a retry preserves other work',async t=>{
  const f=await fixture(t),plan=await f.service.savePlan({spaceId:f.space.id,value:{name:'Delivery',goal:'Contract then parallel modules',packages:[unit('contract','a'),unit('go','a',['contract']),unit('python','b',['contract'])]}});
  await control(f.service,plan,'start');assert.equal(f.runtime.runs.length,1);
@@ -243,4 +243,170 @@ test('one dispatch admits all three ready workspaces while a dependent node wait
  assert.deepEqual(f.runtime.runs.map(r=>r.projectId).sort(),['a','alias','b']);
  assert.ok(f.runtime.runs.every(r=>r.status==='running'));
  assert.equal((await f.service.read()).plans[0].packages[3].attempts.length,0);
+});
+
+test('accepted plan versions seed independent templates without carrying workspace authority',async t=>{
+ const {space,service,runtime}=await fixture(t);
+ const value={name:'Release',goal:'Old release',packages:[unit('build','a'),unit('verify','b',['build'])]};
+ const plan=await service.savePlan({spaceId:space.id,value});
+ const input={spaceId:space.id,planId:plan.id,revision:1};
+ await assert.rejects(service.savePlanTemplate(input),/验收/);
+ await control(service,plan,'start');
+ for(const id of ['build','verify']){
+  await accept({service,runtime},(await service.read()).plans[0],id);
+  await service.plans.pulse(plan.id);
+ }
+ await Promise.all([service.savePlanTemplate(input),service.savePlanTemplate(input)]);
+ assert.equal((await service.read()).plans[0].templates.length,1);
+ const second=await service.savePlan({spaceId:space.id,id:plan.id,expectedRevision:1,value:{...value,name:'Edited',packages:[unit('replacement','b')]}});
+ assert.equal(second.templates.length,1);
+ const draft=await service.planTemplateDraft(input);
+ assert.equal(draft.goal,'');assert.equal(draft.name,'Release');
+ assert.notEqual(draft.packages[0].id,'build');
+ assert.deepEqual(draft.packages[1].dependencies,[draft.packages[0].id]);
+ for(const node of draft.packages){
+  assert.equal(node.projectId,null);assert.equal(node.projectBinding,undefined);
+  assert.deepEqual(node.documentRefs,[]);assert.equal(node.ownerId,'one');assert.equal(node.attempts,undefined);
+ }
+ await assert.rejects(service.planTemplateDraft({...input,revision:2}),/模板不存在/);
+ assert.notEqual((await service.planTemplateDraft(input)).packages[0].id,draft.packages[0].id);
+ draft.goal='New release';
+ draft.packages.forEach((p,i)=>Object.assign(p,{projectId:i?'b':'a'}));
+ const saved=await service.savePlan({spaceId:space.id,value:draft});
+ assert.notEqual(saved.id,plan.id);assert.equal(saved.status,'draft');assert.equal(saved.permission,'default');
+ assert.equal(saved.packages[0].attempts.length,0);assert.equal(runtime.runs.length,2);
+});
+
+test('handoff excludes output edited after acceptance',async t=>{
+ const f=await fixture(t),plan=await f.service.savePlan({spaceId:f.space.id,value:{name:'Review',goal:'Bind output to approval',packages:[unit('first','a'),unit('next','b',['first'])]}});
+ await control(f.service,plan,'start');await accept(f,(await f.service.read()).plans[0],'first');
+ f.runtime.runs[0].messages.push({role:'assistant',text:'UNREVIEWED_CONTENT'});
+ let prompt;
+ const start=f.service.start.bind(f.service);
+ f.service.start=async(input,context)=>{prompt=input.prompt;return start(input,context);};
+ await f.service.plans.dispatch(plan.id,'next');
+ assert.match(prompt,/"summaryUnavailable":true/);assert.doesNotMatch(prompt,/UNREVIEWED_CONTENT/);
+});
+
+test('conditional routes switch on upstream replay and join consumes only current selected deliveries',async t=>{
+ const f=await fixture(t),source=unit('inspect','a'),join=unit('join','a',['sdk','docs']);
+ source.branches=[{targetId:'sdk',label:'sdk'},{targetId:'docs',label:null}];
+ join.joinRule='selected';
+ const plan=await f.service.savePlan({spaceId:f.space.id,value:{name:'Route release',goal:'Review selected changes',packages:[source,unit('sdk','b',['inspect']),unit('docs','b',['inspect']),join]}});
+ await control(f.service,plan,'start');
+ const read=async()=>(await f.service.read()).plans[0];
+ for(const [label,selected,skipped] of [['sdk','sdk','docs'],['editorial','docs','sdk']]){
+  if(selected==='docs')await f.service.controlPlan({id:plan.id,expectedRevision:1,commandId:randomUUID(),action:'restart',packageId:'inspect',confirmed:true,resumePlan:true},{});
+  await f.service.bindTools(f.runtime.runs.at(-1),()=>{}).call('space_submit_route',{route:label});
+  await accept(f,await read(),'inspect','Report');
+  await f.service.plans.pulse(plan.id);
+  let nodes=(await read()).packages;
+  assert.equal(nodes.find(n=>n.id===skipped).status,'skipped');
+  assert.ok(nodes.find(n=>n.id===selected).attempts.at(-1));
+  await f.service.plans.dispatch(plan.id,skipped);
+  const acceptedBefore=nodes.find(n=>n.id==='join').attempts.length;
+  await f.service.plans.dispatch(plan.id,'join');
+  assert.equal((await read()).packages.at(-1).attempts.length,acceptedBefore);
+  await accept(f,await read(),selected);await f.service.plans.pulse(plan.id);
+  const downstream=(await read()).packages.at(-1);
+  assert.deepEqual(downstream.attempts.at(-1).dependencies.map(d=>d.id),[selected]);
+  await accept(f,await read(),'join');await f.service.plans.pulse(plan.id);
+  assert.equal((await read()).status,'completed');
+ }
+ const current=await read();assert.equal(current.packages[0].attempts.length,2);
+ assert.equal(current.packages.find(p=>p.id==='sdk').attempts.length,1);
+ const input={spaceId:f.space.id,planId:plan.id,revision:1};
+ await f.service.savePlanTemplate(input);const copy=await f.service.planTemplateDraft(input);
+ assert.equal(copy.packages[0].branches[0].targetId,copy.packages[1].id);assert.equal(copy.packages.at(-1).joinRule,'selected');
+});
+
+test('conditional route validation, malformed output and deterministic joins',()=>{
+ const {validate,decide,gate}=require('../core/workforce/branch-routing.cjs');
+ const branches=[{targetId:'a',label:'sdk'},{targetId:'b',label:'docs'}];
+ const parse=route=>decide(branches,[{role:'assistant',text:JSON.stringify({route})}]);
+ assert.deepEqual(parse(['sdk','docs']).targets,['a','b']);
+ assert.throws(()=>parse('other'),/未命中/);
+ assert.throws(()=>decide([...branches,{targetId:'c',label:null}],[{role:'assistant',text:'garbled'}]),/JSON/);
+ assert.throws(()=>validate([{id:'source',branches:[...branches,{targetId:'b',label:null}]},{id:'a',dependencies:['source']},{id:'b',dependencies:['source']}]),/不同/);
+ const deps=[{id:'a',status:'accepted',definition:{}},{id:'b',status:'skipped',definition:{}}];
+ const node={id:'join',definition:{dependencies:['a','b']}};
+ assert.equal(gate(deps,node).state,'skipped');node.definition.joinRule='selected';
+ assert.deepEqual(gate(deps,node),{state:'ready',inputs:['a']});
+ for(const status of ['failed','rejected','pending','review']){deps[1].status=status;assert.equal(gate(deps,node).state,'waiting');}
+ deps.forEach(p=>p.status='skipped');assert.equal(gate(deps,node).state,'skipped');
+});
+
+test('a malformed producer delivery fails before review, even with a fallback, and can be retried',async t=>{
+ const f=await fixture(t),source=unit('source','a');
+ source.branches=[{targetId:'matched',label:'yes'},{targetId:'fallback',label:null}];
+ const plan=await f.service.savePlan({spaceId:f.space.id,value:{name:'Malformed route',goal:'Verify refusal to dispatch',packages:[source,unit('matched','b',['source']),unit('fallback','b',['source'])]}});
+ // Fixture persisted before independent receipts were introduced.
+ await f.service.change(state=>{delete state.plans[0].routeReceiptVersion;});
+ await control(f.service,plan,'start');
+ const run=f.runtime.runs[0];run.status='completed';run.messages=[{role:'assistant',text:'No structured choice'}];
+ await f.service.plans.pulse(plan.id);
+ const first=(await f.service.read()).plans[0].packages[0];
+ assert.equal(first.status,'failed');assert.match(first.attempts[0].routeError,/JSON/);
+ assert.deepEqual(await f.service.plans.eligible(plan.id),[]);
+ await control(f.service,plan,'retry','source');
+ const second=f.runtime.runs.at(-1);second.status='completed';second.messages=[{role:'assistant',text:'{"route":"yes"}'}];
+ await f.service.plans.pulse(plan.id);
+ const current=(await f.service.read()).plans[0].packages[0];
+ assert.equal(current.status,'review');assert.deepEqual(current.attempts[1].route.targets,['matched']);
+ await f.service.plans.dispatch(plan.id,'matched');assert.equal(f.runtime.runs.length,2);
+});
+
+test('bound MCP route receipt survives duplicate submission and exact-text acceptance without granting execution',async t=>{
+ const f=await fixture(t),source=unit('source','a'),tool='space_submit_route';
+ source.branches=[{targetId:'sdk','label':'sdk'},{targetId:'docs',label:'docs'}];
+ source.acceptancePolicy={mode:'auto',maxRepairs:0,maxRetries:0};
+ source.acceptanceChecks=[{id:'exact',kind:'output-equals',requirement:'Deliver exactly READY',expected:'READY',operator:'eq'}];
+ const plan=await f.service.savePlan({spaceId:f.space.id,value:{name:'Strict delivery',goal:'Keep routing out of the answer',packages:[source,unit('sdk','b',['source']),unit('docs','b',['source'])]}});
+ await control(f.service,plan,'start');
+ const run=f.runtime.runs[0],binding=f.service.bindTools(run,()=>{});
+ const channel=await require('../core/extensions/agent-channel.cjs').createAgentChannel({collaboration:binding});t.after(()=>channel.close());
+ async function rpc(method,params={}){
+  const res=await fetch(channel.config.url,{method:'POST',headers:{...channel.config.http_headers,'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+  return (await res.json()).result;
+ }
+ assert.ok((await rpc('tools/list')).tools.some(t=>t.name===tool));
+ const call=args=>rpc('tools/call',{name:tool,arguments:args});
+ assert.equal((await call({attemptId:'another',route:'sdk'})).isError,true);
+ const [a,b]=await Promise.all([call({route:'sdk'}),call({route:['sdk']})]);
+ assert.equal(a.isError,false,JSON.stringify(a));assert.deepEqual(b,a);
+ assert.equal((await call({route:'docs'})).isError,true);
+ assert.equal(f.runtime.runs.length,1);assert.deepEqual(await f.service.plans.eligible(plan.id),[]);
+ run.status='completed';run.messages=[{role:'assistant',text:'READY'}];
+ await f.service.plans.reconcile(plan.id);await f.service.plans.automationJobs.get(plan.id)?.promise;
+ await f.service.plans.pulse(plan.id);
+ const current=(await f.service.read()).plans[0],node=current.packages[0];
+ assert.equal(node.acceptance?.source,'automatic-review',node.reason);
+ assert.equal(node.attempts[0].automaticReview.results[0].outcome,'pass');
+ assert.deepEqual(node.attempts[0].route.targets,['sdk']);assert.equal(current.packages[2].status,'skipped');
+ assert.equal(run.messages[0].text,'READY');assert.equal(f.runtime.runs.length,2);
+ assert.equal(f.service.bindTools(f.runtime.runs[1],()=>{}).tools.some(t=>t.name===tool),false);
+ await f.service.controlPlan({id:plan.id,expectedRevision:1,commandId:randomUUID(),action:'restart',packageId:'source',confirmed:true,resumePlan:true},{});
+ assert.equal((await call({route:'docs'})).isError,true);
+ const next=(await f.service.read()).plans[0].packages[0].attempts.at(-1);
+ assert.notEqual(next.id,node.attempts[0].id);assert.equal(next.routeReceipt,undefined);
+});
+
+test('missing receipt can be supplied for the original completed delivery without replaying a tool or accepting the result',async t=>{
+ const f=await fixture(t),source=unit('source','a');
+ source.branches=[{targetId:'sdk',label:'sdk'},{targetId:'docs',label:null}];
+ const plan=await f.service.savePlan({spaceId:f.space.id,value:{name:'Recover receipt',goal:'Preserve the original delivery',packages:[source,unit('sdk','b',['source']),unit('docs','b',['source'])]}});
+ await control(f.service,plan,'start');
+ const run=f.runtime.runs[0];run.status='completed';run.messages=[{role:'assistant',text:'{"route":"sdk"}'}];run.tools=[{name:'business_action',status:'completed'}];
+ await f.service.plans.pulse(plan.id);
+ const sourceState=(await f.service.read()).plans[0].packages[0],a=sourceState.attempts[0];
+ assert.equal(sourceState.status,'failed');assert.match(a.routeError,/补交/);
+ const request={action:'supply-route',planId:plan.id,packageId:'source',revision:1,attemptId:a.id,resultHash:a.resultHash,route:[]};
+ await assert.rejects(f.service.reviewPlan({...request,resultHash:'stale'}),/变化/);
+ const repaired=await f.service.reviewPlan(request);
+ assert.equal(repaired.packages[0].status,'review');assert.deepEqual(repaired.packages[0].attempts[0].route.targets,['docs']);
+ await f.service.reviewPlan(request);await assert.rejects(f.service.reviewPlan({...request,route:['sdk']}),/不同/);
+ assert.deepEqual(await f.service.plans.eligible(plan.id),[]);assert.equal(f.runtime.runs.length,1);
+ await f.service.reviewPlan({planId:plan.id,packageId:'source',attemptId:a.id,resultHash:a.resultHash,note:'Verified original delivery',accepted:true});await f.service.plans.pulse(plan.id);
+ assert.equal((await f.service.read()).plans[0].packages[1].status,'skipped');assert.equal(f.runtime.runs.length,2);
+ assert.equal(run.tools.length,1);
 });

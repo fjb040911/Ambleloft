@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
-async function setup(page:Page,paused=false,missingHandler=false){
- await page.addInitScript(({paused,missingHandler})=>{
+async function setup(page:Page,paused=false,missingHandler=false,sshPlatform?:string){
+ await page.addInitScript(({paused,missingHandler,sshPlatform})=>{
  sessionStorage.setItem('atelier.active-view.v1',JSON.stringify({page:'home',activeGroup:'chats'}));
  const run:any={id:'input-test',title:'补充信息测试',model:'fixture',baseUrl:'http://localhost/v1',cwd:'/tmp',createdAt:new Date().toISOString(),status:paused?'interrupted':'running',messages:[{id:'u',role:'user',text:'规划旅行'}],tools:[],approvals:[]};
  let callback:any,inputCallback:any;
@@ -10,7 +10,14 @@ async function setup(page:Page,paused=false,missingHandler=false){
  startRun:async(input:any)=>{w.__starts.push(input);run.model=input.model;run.status='running';callback(structuredClone(run));return structuredClone(run);},
  stopRun:async()=>{snapshot.policy={paused:true,generation:snapshot.policy.generation+1};run.status='interrupted';callback(structuredClone(run));inputCallback?.({runId:run.id});},
  inputs:{list:async()=>{if(missingHandler)throw Error("Error invoking remote method 'input:list': Error: No handler registered for 'input:list'");return structuredClone(snapshot);},onChanged:(fn:any)=>{inputCallback=fn;return()=>{};},append:(input:any)=>{w.__requests.push(input);return new Promise((resolve,reject)=>{w.__accept=()=>{snapshot.deliveries.unshift({id:input.clientMutationId,runId:run.id,text:input.text,state:'queued'});inputCallback?.({runId:run.id});resolve(snapshot.deliveries[0]);};w.__reject=()=>reject(Error('暂时无法发送'));});},action:async(input:any)=>{w.__resumes.push(input);if(input.expectedPolicyGeneration!==snapshot.policy.generation)throw Error('CONFLICT');snapshot.policy={paused:false,generation:snapshot.policy.generation+1};snapshot.deliveries.forEach((d:any)=>{d.held=!input.deliveryIds.includes(d.id);});inputCallback?.({runId:run.id});return snapshot.policy;}}};
- },{paused,missingHandler});await page.goto('/');await page.locator('.tree-task > button:first-child').filter({hasText:'补充信息测试'}).click();
+  if(sshPlatform){
+   const project={id:'ssh-project',name:'SSH fixture',type:'ssh',connectionId:'test-host',path:'/project'};
+   run.projectId=project.id;run.threadId='original-thread';run.turnId='original-turn';
+   w.desktop.platform=sshPlatform;
+   w.desktop.readWorkspace=async()=>({layoutMode:'classic',projects:[project],tasks:[],theme:'light'});
+   sessionStorage.setItem('atelier.active-view.v1',JSON.stringify({page:'home',runId:run.id,projectId:project.id,activeGroup:'projects'}));
+  }
+ },{paused,missingHandler,sshPlatform});await page.goto('/');if(sshPlatform)return;await page.locator('.tree-task > button:first-child').filter({hasText:'补充信息测试'}).click();
 }
 test('active send retains newly typed text and keeps Stop available',async({page})=>{
  await setup(page);const input=page.getByRole('textbox',{name:'继续对话'});await input.fill('目的地上海');await input.press('Enter');
@@ -103,3 +110,63 @@ test('idle task changes providers only after confirmation',async({page})=>{
  await expect.poll(()=>page.evaluate(()=>(window as any).__starts.length)).toBe(1);
  expect(await page.evaluate(()=>(window as any).__starts[0])).toMatchObject({model:'Other model',providerId:'b',confirmProviderChange:true});
 });
+
+test('paste a screenshot during execution and send it as an attachment-only supplement',async({page})=>{
+ await setup(page);
+ await page.evaluate(()=>{
+  window.desktop!.importAttachments=async files=>files.map(f=>({name:f.name,path:'/tmp/'+f.name}));
+ });
+ const input=page.getByRole('textbox',{name:'继续对话'});
+ await input.evaluate(el=>{
+  const clipboardData=new DataTransfer();
+  clipboardData.items.add(new File(['image'],'screen.png',{type:'image/png'}));
+  el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData}));
+ });
+ await expect(page.getByRole('button',{name:/移除附件.*screen.png/})).toBeEnabled();
+ await page.getByRole('button',{name:'发送补充',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>(window as any).__requests)).toMatchObject([{text:'请查看所附文件。',attachments:[{name:'screen.png',path:'/tmp/screen.png'}]}]);
+ await page.evaluate(()=>(window as any).__accept());
+ await expect(page.getByRole('button',{name:/移除附件.*screen.png/})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'停止',exact:true})).toBeEnabled();
+ expect(await page.evaluate(()=>(window as any).__starts)).toEqual([]);
+});
+
+
+for(const platform of ['darwin','win32']){
+ test('SSH active composer sends paste, file and folder as three supplements on '+platform,async({page})=>{
+  await setup(page,false,false,platform);
+  await page.evaluate(()=>{
+   const selected=[{name:'report.txt',path:'/chosen/report.txt'},{name:'bundle',path:'/chosen/bundle'}];
+   const w=window as any;w.__pickers=[];
+   w.desktop.selectAttachments=async(kind?:string)=>{w.__pickers.push(kind||'combined');return [selected.shift()];};
+   w.desktop.importAttachments=async(files:{name:string}[])=>files.map(f=>({name:f.name,path:'/pasted/'+f.name}));
+  });
+  const editor=page.getByRole('textbox',{name:'继续对话'});
+  for(const [index,name] of ['image.png','report.txt','bundle'].entries()){
+   await editor.fill('材料 '+name);
+   if(index===0){
+    await editor.evaluate(el=>{
+     const data=new DataTransfer();
+     data.items.add(new File([Uint8Array.of(137,80,78,71)],'image.png',{type:'image/png'}));
+     el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+    });
+   }else{
+    await page.getByRole('button',{name:'添加内容',exact:true}).click();
+    const label=platform==='darwin'?'文件和文件夹':index===1?'选择文件':'选择文件夹';
+    await page.getByRole('button',{name:label,exact:true}).click();
+   }
+   const chip=page.getByRole('button',{name:'移除附件 '+name,exact:true});
+   await expect(chip).toBeVisible();
+   await page.getByRole('button',{name:'发送补充',exact:true}).click();
+   await expect.poll(()=>page.evaluate(()=>(window as any).__requests.length)).toBe(index+1);
+   const requests=await page.evaluate(()=>(window as any).__requests);
+   expect(requests[index]).toMatchObject({runId:'input-test',text:'材料 '+name});
+   expect(requests[index].attachments).toEqual([{name,path:(index===0?'/pasted/':'/chosen/')+name}]);
+   await page.evaluate(()=>(window as any).__accept());
+   await expect(chip).toHaveCount(0);
+  }
+  expect(await page.evaluate(()=>(window as any).__pickers)).toEqual(platform==='darwin'?['combined','combined']:['file','folder']);
+  expect(await page.evaluate(()=>(window as any).__starts)).toEqual([]);
+  await expect(page.getByRole('button',{name:'停止',exact:true})).toBeEnabled();
+ });
+}

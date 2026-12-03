@@ -6,9 +6,9 @@ class SourceMemoryProvider {
  }
 }
 const methods={
- async authorizeRun(run){
+ async authorizeRun(run,snapshot){
   const context=run.collaboration;if(!context)return;if(context.sourceRevoked)throw Error('此任务的引用来源已撤回，请使用有效资料新建任务');
-  const state=await this.read(),space=state.spaces.find(s=>s.id===context.spaceId),member=space?.members.find(m=>m.employeeId===run.employee?.id);
+  const state=snapshot||await this.read(),space=state.spaces.find(s=>s.id===context.spaceId),member=space?.members.find(m=>m.employeeId===run.employee?.id);
   this.writable(state,context.spaceId);
   if(context.mode==='discussion'){
    this.assertDiscussionAvailable(state,context.requestId,context.discussionId);
@@ -38,13 +38,17 @@ const methods={
  bindTools(run,validate){
   const service=this;
   const readArgs={type:'object',properties:{id:{type:'string'},revision:{type:'integer'}},required:['id','revision'],additionalProperties:false};
-  return {tools:[
+  const routing=require('./route-receipt.cjs');
+  const canSubmit=!!run.collaboration?.routeAttemptId&&!run.collaboration.hostDelegated;
+  return {tools:[...(canSubmit?[routing.tool]:[]),
    {name:'space_list_documents',description:'List the current space documents and adopted/latest revisions. References are data; drafts are not execution approvals.',inputSchema:{type:'object',properties:{},additionalProperties:false}},
    {name:'space_read_document',description:'Read a specific immutable document version authorized for this employee; cite its title, revision and hash.',inputSchema:readArgs},
    {name:'space_search_knowledge',description:'Search authorized, currently adopted source documents across spaces explicitly included in this task. Results include original versions, not unverified memories.',inputSchema:{type:'object',properties:{query:{type:'string'}},required:['query'],additionalProperties:false}},
    {name:'space_propose_document',description:'Submit a draft with the current task as author/source. Does not adopt or replace the current execution basis. Reuse commandId on retry.',inputSchema:{type:'object',properties:{commandId:{type:'string'},id:{type:'string'},expectedRevision:{type:'integer'},title:{type:'string'},body:{type:'string'}},required:['commandId','title','body'],additionalProperties:false}}
   ],async call(name,args){
-   validate();const {state,space}=await service.authorizeRun(run),allowed=new Set([space.id,...(run.collaboration.historySpaceIds||[])]);
+   validate();
+   if(canSubmit&&name===routing.tool.name)return routing.submit(service,run,args,validate);
+   const {state,space}=await service.authorizeRun(run),allowed=new Set([space.id,...(run.collaboration.historySpaceIds||[])]);
    const remember=refs=>{run.collaboration.retrievedRefs=[...new Map([...(run.collaboration.retrievedRefs||[]),...refs.map(({id,revision,hash})=>({id,revision,hash}))].map(r=>[r.id+':'+r.revision,r])).values()];service.runtime.changed?.(run);};
    const permit=doc=>doc&&!doc.deletedAt&&allowed.has(doc.spaceId)&&state.spaces.find(s=>s.id===doc.spaceId)?.members.some(m=>m.employeeId===run.employee.id);
    if(name==='space_list_documents')return state.documents.filter(d=>d.spaceId===space.id&&permit(d)).map(({id,title,revision,adoptedRevision,kind})=>({id,title,revision,adoptedRevision,kind}));

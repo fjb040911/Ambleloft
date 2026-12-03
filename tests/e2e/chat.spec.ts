@@ -93,7 +93,7 @@ test('upward scrolling stays stable through a medium-length rich transcript',asy
  expect(result).toBeLessThan(4);
 });
 
-test('long history preserves the visible turn across window changes and deferred rendering',async({page})=>{
+test('long history preserves the visible turn across measured window changes',async({page})=>{
  await prepare(page,'Initial answer');
  await page.evaluate(()=>{
   const w=window as any,r=w.__demoRun;r.status='completed';r.approvals=[];r.tools=[];
@@ -107,13 +107,12 @@ test('long history preserves the visible turn across window changes and deferred
  const result=await viewport.evaluate(async el=>{
   const frame=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
   const rows=()=>[...el.querySelectorAll<HTMLElement>('[data-turn-id]')];
-  const ready=()=>new Set(rows().filter(row=>!row.querySelector('[data-virtualized=placeholder]')));
-  let maximum=0,boundaries=0,expansions=0;
+  let maximum=0,boundaries=0;
   const seen=new Set<string>();
   for(let step=0;step<110&&el.scrollTop>0;step++){
-   const before=rows(),rendered=ready();el.scrollTop-=85;
+   const before=rows();el.scrollTop-=85;
    const bounds=el.getBoundingClientRect();
-   const anchor=before.find(row=>{const r=row.getBoundingClientRect();return rendered.has(row)&&r.bottom>bounds.top&&r.top<bounds.bottom;});
+   const anchor=before.find(row=>{const r=row.getBoundingClientRect();return r.bottom>bounds.top&&r.top<bounds.bottom;});
    const offset=anchor?.getBoundingClientRect().top;
    if(anchor?.dataset.turnId)seen.add(anchor.dataset.turnId);
    for(let i=0;i<3;i++){
@@ -122,14 +121,62 @@ test('long history preserves the visible turn across window changes and deferred
    }
    const after=rows();
    if(before[0]!==after[0]||before.at(-1)!==after.at(-1))boundaries++;
-   if([...ready()].some(row=>before.includes(row)&&!rendered.has(row)))expansions++;
   }
-  return {maximum,boundaries,expansions,visibleTurns:seen.size};
+  return {maximum,boundaries,visibleTurns:seen.size};
  });
  expect(result.boundaries).toBeGreaterThan(0);
- expect(result.expansions).toBeGreaterThan(0);
  expect(result.visibleTurns).toBeGreaterThan(2);
  expect(result.maximum).toBeLessThan(4);
+});
+
+test('scrolling down from the first turn keeps adjacent historical messages together',async({page})=>{
+ await prepare(page,'Initial answer');
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;
+  r.status='completed';r.approvals=[];r.tools=[];
+  r.messages=Array.from({length:80},(_,i)=>[
+   {id:'down-u'+i,role:'user',text:'Question '+i},
+   {id:'down-a'+i,role:'assistant',phase:'final_answer',text:Array.from({length:i%8===0?24:2},(_,j)=>'**Answer '+i+'.'+j+'**').join('\n\n')},
+  ]).flat();
+  w.__emit();
+ });
+ const viewport=page.locator('.conversation-scroll:visible');
+ await expect(viewport.locator('[data-turn-id="down-u79"] .markdown')).toBeVisible();
+ const rail=page.getByRole('navigation',{name:'对话轮次导航'});
+ await clickTurn(rail,1);
+ await expect(viewport.locator('[data-turn-id="down-u0"] .markdown')).toBeInViewport();
+ await viewport.hover();
+ for(let i=0;i<4;i++)await page.mouse.wheel(0,-600);
+ await expect.poll(()=>viewport.evaluate(el=>el.scrollTop)).toBe(0);
+ await expect(viewport).toHaveCSS('overscroll-behavior-y','none');
+ const result=await viewport.evaluate(async el=>{
+  const frame=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
+  const seen=new Set<string>();
+  let emptyTurns=0,emptyViews=0,maxGap=0;
+  for(let step=0;step<38;step++){
+   el.scrollTop+=el.clientHeight*(step%5===0?1.25:0.35);
+   await frame();await frame();
+   const bounds=el.getBoundingClientRect();
+   const rows=[...el.querySelectorAll<HTMLElement>('[data-turn-id]')].filter(row=>{
+    const rect=row.getBoundingClientRect();
+    return rect.top<bounds.bottom&&rect.bottom>bounds.top;
+   });
+   if(!rows.length)emptyViews++;
+   for(const row of rows){
+    seen.add(row.dataset.turnId!);
+    const prompt=row.querySelector('[data-message-role=user]');
+    const answer=row.querySelector('[data-answer-id]');
+    if(!prompt||!answer){emptyTurns++;continue;}
+    const next=row.nextElementSibling?.querySelector('[data-message-role=user]');
+    if(next)maxGap=Math.max(maxGap,next.getBoundingClientRect().top-answer.getBoundingClientRect().bottom);
+   }
+  }
+  return {emptyTurns,emptyViews,maxGap,visited:seen.size};
+ });
+ expect(result.visited).toBeGreaterThan(16);
+ expect(result.emptyTurns).toBe(0);
+ expect(result.emptyViews).toBe(0);
+ expect(result.maxGap).toBeLessThan(160);
 });
 
 test('delayed Markdown loading keeps escaped content and composer focus',async({page})=>{

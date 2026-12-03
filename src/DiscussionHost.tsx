@@ -16,17 +16,17 @@ import LiveTraceActivity from './LiveTraceActivity';
 import {useCopy} from './WorkforceInputs';
 import {revealContribution} from './DiscussionIdentity';
 import UserMessage from './UserMessage';
-import type {DiscussionHost,SpaceRequest} from './workforce-types';
+import type {DiscussionFollowup,DiscussionHost,SpaceRequest} from './workforce-types';
 
-export function DiscussionFollowups({request,pending}:{request:SpaceRequest;pending?:{id:string;text:string}}){
+export function DiscussionFollowups({request,pending}:{request:SpaceRequest;pending?:Pick<DiscussionFollowup,'id'|'text'|'attachments'>}){
  const L=useCopy();
  const labels:Record<string,string>={pending:L('等待投递','Awaiting delivery'),queued:L('等待投递','Awaiting delivery'),dispatching:L('正在投递','Sending'),delivered:L('已送达，等待应用确认','Delivered; awaiting application'),applied:L('专家已确认应用','Expert confirmed application'),unknown:L('投递结果待核实','Delivery outcome unknown'),unconfirmed:L('专家尚未确认应用','Application not confirmed'),failed:L('未能送达','Delivery failed'),interrupted:L('已停止','Stopped')};
  const saved=request.followups||[];
  const followups=pending&&!saved.some(f=>f.id===pending.id)
-  ? [...saved,{id:pending.id,text:pending.text,state:'sending',deliveries:[],reply:'',error:''}]
+  ? [...saved,{id:pending.id,text:pending.text,state:'sending',attachments:pending.attachments,deliveries:[],reply:'',error:''}]
   : saved;
  return <>{followups.map(f=><div key={f.id} id={'wf-followup-'+f.id} className="flex min-w-0 flex-col gap-3" aria-label={f.state==='sending'?L('正在发送的消息','Sending message'):L('讨论追问','Discussion follow-up')}>
-  <UserMessage motionId={f.id} text={f.text}/>
+  <UserMessage motionId={f.id} text={f.text} attachments={f.attachments}/>
   {f.state!=='sending'&&<Message role="region" className="wf-response wf-host-response" aria-label={L('主持人追问回复','Host follow-up response')}>
    <MessageContent><MessageHeader>{L('主持人','Host')}</MessageHeader>
    {f.reply&&<div data-discussion-answer={f.id}><Markdown text={f.reply}/></div>}

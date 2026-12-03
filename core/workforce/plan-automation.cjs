@@ -17,7 +17,7 @@ async function run(planId,signal){
   if(signal.aborted)return;
   const snapshot=await this.spaces.read(),current=snapshot.plans.find(p=>p.id===planId),p=current?.packages.find(p=>p.id===original.id),attempt=p?.attempts.at(-1);
   if(!eligiblePlan(this,snapshot,current))return;
-  if(!attempt||p.stale)continue;
+  if(!attempt||p.stale||attempt.routeError)continue;
   const policy=acceptance.effective(current,p),execution=this.runtime.runs.find(r=>r.id===attempt.runId);
   if(policy.mode==='manual'||execution?.recoveredSaveTurnId && execution.recoveredSaveTurnId===execution.terminalTurnId)continue;
   if(p.status==='failed'&&!attempt.autoRetryChecked){

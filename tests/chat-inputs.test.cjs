@@ -159,3 +159,13 @@ test('notification reaching idle boundary becomes held and only explicit resume 
  assert.equal((await queue.get(item.id)).held,true);assert.equal(await database.call('chatInput',{action:'canDispatch',id:item.id}),false);
  await queue.resume({runId:'run',clientMutationId:'release',expectedPolicyGeneration:0,deliveryIds:[item.id]});assert.equal((await queue.get(item.id)).allowIdle,true);
 });
+
+test('outbox persists user-selected attachments and rejects changed attachments on retries',async t=>{
+ const {queue}=await fixture(t,{runs:[{id:'run'}]});queue.closed=true;
+ const file=path.resolve('example.bin'),input={runId:'run',text:'Review',clientMutationId:'files',attachments:[{path:file,name:'example.bin'}]};
+ const item=await queue.append(input);
+ assert.deepEqual((await queue.get(item.id)).attachments,input.attachments);
+ assert.equal((await queue.append(input)).id,item.id);
+ await assert.rejects(queue.append({...input,attachments:[]}),/CONFLICT/);
+ await assert.rejects(queue.append({...input,attachments:[{path:'relative'}]}),/附件路径/);
+});

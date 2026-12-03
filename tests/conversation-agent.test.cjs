@@ -259,3 +259,25 @@ test('a direct question about an open project reaches discovery even after a sta
  const historical=await f.runtime.conversation.route(f.context,input('history','上次做了哪些操作？'));
  assert.equal(historical.action,'reply');
 });
+
+test('attached screenshots are acknowledged by the router and delivered to the active vision Worker',async t=>{
+ const f=fixture(()=>assert.fail('text-only router cannot inspect the screenshot'));
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'supplement-vision-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const file=path.join(root,'截图.png');await fs.writeFile(file,Buffer.from('89504e470d0a1a0a','hex'));
+ const attachments=[{name:path.basename(file),path:file}];
+ f.context.config.modelImageInputs={test:'supported'};
+ f.context.remoteProject={type:'ssh',path:'/project',connectionId:'server'};
+ f.run.messages[0].text='输出看截图';
+ f.run.messages[0].attachments=attachments;f.context.attachments=[file];
+ assert.equal(await f.runtime.conversation.prepare(f.context),true);
+ const initialReply=f.run.messages.find(m=>m.id==='conversation:'+f.context.turnKey);
+ assert.equal(initialReply?.agentRole,'conversation');
+ assert.match(initialReply.text,/已收到附件/);
+ await f.runtime.deliverFormInput({...input('picture','核对这里的渲染器'),attachments},dispatch);
+ assert.equal(f.calls.length,1);
+ const {method,args}=f.calls[0];assert.equal(method,'turn/steer');assert.equal(args.expectedTurnId,'turn');
+ assert.deepEqual(args.input.slice(1),[{type:'localImage',path:file}]);
+ assert.ok(!args.input[0].text.includes(root));assert.match(args.input[0].text,/核对这里/);
+ const bubble=f.run.messages.find(m=>m.userInputId==='picture');
+ assert.deepEqual(bubble.attachments.map(({name,path})=>({name,path})),attachments);assert.ok(args.input[0].text.includes(bubble.attachments[0].attachmentId));assert.equal(bubble.inputDeliveryState,'delivered');
+});

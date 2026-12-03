@@ -1,4 +1,5 @@
 const {createHash}=require('node:crypto');
+const path=require('node:path');
 const Repair=require('../ui/managed-repair.cjs');
 const failure=(code,message=code)=>Object.assign(Error(message),{code});
 // Host-owned outbox: a confirmed form answer is a durable user input, not an approval.
@@ -54,7 +55,8 @@ function handlers(db,transaction){
   if(action==='hold'){const v=get(id);if(v?.state==='queued')put({...v,held:true});return get(id);}
   if(action==='canDispatch'){const v=get(id);return !!v&&v.state==='queued'&&!v.held&&!policy(v.runId).paused;}
 
-  if(action==='enqueue'){const prior=get(item.id);if(prior){if(prior.runId!==item.runId||prior.text!==item.text||prior.flowId!==item.flowId||prior.source!==item.source||JSON.stringify(prior.managedRepair)!==JSON.stringify(item.managedRepair))throw failure('CONFLICT');return prior;}if(item.source==='user'&&policy(item.runId).paused)throw failure('INTERACTION_REQUIRED','任务已停止，请明确继续后再发送');if(db.prepare("SELECT count(*) AS n FROM chat_inputs WHERE run_id=? AND state IN ('queued','dispatching','unknown')").get(item.runId).n>=32)throw failure('QUOTA_EXCEEDED');put({...item,state:'queued'});return get(item.id);}
+  if(action==='uploads'){const prior=get(id);if(prior?.state!=='queued')throw failure('CONFLICT');put({...prior,uploadedAttachments:item});return;}
+  if(action==='enqueue'){const prior=get(item.id);if(prior){if(prior.runId!==item.runId||prior.text!==item.text||JSON.stringify(prior.attachments)!==JSON.stringify(item.attachments)||prior.flowId!==item.flowId||prior.source!==item.source||JSON.stringify(prior.managedRepair)!==JSON.stringify(item.managedRepair))throw failure('CONFLICT');return prior;}if(item.source==='user'&&policy(item.runId).paused)throw failure('INTERACTION_REQUIRED','任务已停止，请明确继续后再发送');if(db.prepare("SELECT count(*) AS n FROM chat_inputs WHERE run_id=? AND state IN ('queued','dispatching','unknown')").get(item.runId).n>=32)throw failure('QUOTA_EXCEEDED');put({...item,state:'queued'});return get(item.id);}
   const prior=get(id);if(!prior)throw Error('NOT_FOUND');
   const transitions={queued:['dispatching','failed'],dispatching:['delivered','unknown','failed','queued'],unknown:['delivered']};
   if(state==='dispatching'&&(prior.held||policy(prior.runId).paused))throw failure('BUSY');
@@ -67,10 +69,14 @@ class ChatInputs{
  checkRun(runId,{readOnly=false}={}){if(typeof runId!=='string'||!runId||runId.length>128)throw failure('INVALID_ARGUMENT');const run=this.runtime.runs?.find(r=>r.id===runId);if(!run)throw failure('NOT_FOUND','聊天不存在');if(run.archivedAt&&!readOnly)throw failure('FORBIDDEN','请先还原聊天');return run;}
  async validateItem(item){if(item.source==='discussion'){if(!this.runtime.spaces?.validateDiscussionInput)throw failure('FORBIDDEN');await this.runtime.spaces.validateDiscussionInput(item);}else if(item.source==='user'){this.checkRun(item.runId);if(typeof item.text!=='string'||!item.text.trim()||item.text.length>20000||Buffer.byteLength(item.text)>65536)throw failure('INVALID_ARGUMENT');}else await this.validate(item);}
  async append(input,owner){
-  if(!input||Object.keys(input).some(k=>!['runId','clientMutationId','text'].includes(k))||typeof input.clientMutationId!=='string'||!input.clientMutationId||input.clientMutationId.length>128||typeof input.text!=='string'||!input.text.trim()||input.text.length>20000||Buffer.byteLength(input.text)>65536)throw failure('INVALID_ARGUMENT');
-  this.checkRun(input.runId);const id='user:'+createHash('sha256').update(JSON.stringify([input.runId,input.clientMutationId])).digest('hex');
+  if(!input||Object.keys(input).some(k=>!['runId','clientMutationId','text','attachments'].includes(k))||typeof input.clientMutationId!=='string'||!input.clientMutationId||input.clientMutationId.length>128||typeof input.text!=='string'||!input.text.trim()||input.text.length>20000||Buffer.byteLength(input.text)>65536)throw failure('INVALID_ARGUMENT');
+  const files=input.attachments??[];
+  if(!Array.isArray(files)||files.length>50||files.some(f=>!f||typeof f.path!=='string'||!path.isAbsolute(f.path)||f.path.length>4096||f.path.includes('\0')))throw failure('INVALID_ARGUMENT','附件路径无效');
+  const attachments=files.map(f=>({path:f.path,name:path.basename(f.path)}));
+  const run=this.checkRun(input.runId);if(attachments.length&&run.originHandoff)throw failure('FORBIDDEN','受限调查请从原讨论补充资料');
+  const id='user:'+createHash('sha256').update(JSON.stringify([input.runId,input.clientMutationId])).digest('hex');
   const receivedAt=Date.now();
-  return this.serial(input.runId,()=>this.enqueue({id,runId:input.runId,text:input.text,source:'user',receivedAt},owner));
+  return this.serial(input.runId,()=>this.enqueue({id,runId:input.runId,text:input.text,...(attachments.length?{attachments}:{}),source:'user',receivedAt},owner));
  }
  async snapshot(runId){this.checkRun(runId,{readOnly:true});const value=await this.database.call('chatInput',{action:'snapshot',runId});return {policy:{paused:value.policy.paused,generation:value.policy.generation},deliveries:value.deliveries};}
  pause(runId){return this.serial(runId,async()=>{const result=await this.database.call('chatInput',{action:'pause',runId});this.publish(runId);return result;});}
@@ -134,7 +140,7 @@ class ChatInputs{
   try{if(item.managedRepair){await this.acquireRepair(item);repairAcquired=true;}await this.validateItem(item);if(this.closed){if(repairAcquired)await this.database.call('chatInput',{action:'repairRelease',id:item.id,outcome:'unsent'});return;}
    const onDispatch=async target=>{if(this.closed)throw failure('BUSY');await this.validateItem(item);if(item.managedRepair&&!await this.database.call('chatInput',{action:'repairAssert',id:item.id}))throw failure('MANAGED_REPAIR_REVIEW_REQUIRED','修复执行占用已变化，请重新审查。');await this.update(item.id,'dispatching',undefined,target);dispatched=true;};
    const dispatch=(target,send)=>this.serial(item.runId,async()=>{await onDispatch(target);return {receipt:send()};});
-   await this.runtime.deliverFormInput(item,{owner:this.owners.get(item.id),onDispatch,dispatch,conversationOnly});
+   await this.runtime.deliverFormInput(item,{owner:this.owners.get(item.id),onDispatch,dispatch,conversationOnly,saveUploads:files=>this.database.call('chatInput',{action:'uploads',id:item.id,item:files})});
    await this.update(item.id,'delivered');this.owners.delete(item.id);
   }catch(error){
    if(item.managedRepair&&!repairAcquired&&!['BUSY','CANCELLED'].includes(error.code))await this.database.call('chatInput',{action:'repairReject',id:item.id,outcome:error.code==='MANAGED_REPAIR_REVIEW_REQUIRED'?'reviewRequired':error.code==='MANAGED_REPAIR_CONFLICT'?'conflict':'failed'});

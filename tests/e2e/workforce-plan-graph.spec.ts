@@ -144,3 +144,23 @@ test('running nodes expose persistent input requests and clear them on input eve
  await page.evaluate(()=>{const qa=(window as any).spaceQA;qa.inputPending=true;qa.inputListeners.forEach((fn:any)=>fn({runId:'input-run'}));});
  await expect(node).toContainText('待补充信息');expect(await mutationCalls(page)).toEqual([]);
 });
+
+test('editing branch rules persists both route and join settings in the plan draft',async({page})=>{
+ await enter(page);await tasks(page);
+ await page.getByRole('button',{name:'发布准备的计划操作'}).click();
+ await page.getByRole('menuitem',{name:'修订计划'}).click();
+ const dialog=page.getByRole('dialog');
+ await dialog.getByRole('button',{name:'继续分配工作'}).click();
+ const source=dialog.locator('[data-package-editor="copy"]');
+ if(await source.getAttribute('open')===null)await source.locator(':scope > summary').click();
+ await source.getByRole('combobox',{name:/发布包整理/}).selectOption('label');
+ await source.getByRole('textbox',{name:'发布包整理的路由标签'}).fill('sdk');
+ const join=dialog.locator('[data-package-editor="bundle"]');
+ await join.locator(':scope > summary').click();
+ await join.getByRole('checkbox',{name:'测试环境验证',exact:true}).check();
+ await join.getByRole('combobox',{name:'汇合规则'}).selectOption('selected');
+ await dialog.getByRole('button',{name:'保留草稿并关闭'}).click();
+ const nodes=await page.evaluate(()=>JSON.parse(localStorage.getItem('workforce-plan-draft:space:launch')!).value.packages);
+ expect(nodes.find((node:any)=>node.id==='copy').branches).toEqual([{targetId:'bundle',label:'sdk'}]);
+ expect(nodes.find((node:any)=>node.id==='bundle').joinRule).toBe('selected');
+});
