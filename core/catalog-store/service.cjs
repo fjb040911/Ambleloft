@@ -3,7 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {listingCategories} = require('./discovery-categories.cjs');
 const {PackageStore} = require('../extensions/packages.cjs');
-const {catalogEntries, isRuntimePackage, validateSource, verifyEnvelope, checkCompatibility, hashDirectory, MAX_CATALOG, MAX_ARTIFACT} = require('./catalog.cjs');
+const {installationOrigin, catalogEntries, isRuntimePackage, validateSource, verifyEnvelope, checkCompatibility, hashDirectory, MAX_CATALOG, MAX_ARTIFACT} = require('./catalog.cjs');
 
 // Packaged and source builds share the pinned, public Store. An explicit local
 // configuration still overrides it; invalid overrides fail closed.
@@ -92,7 +92,7 @@ class CatalogStore {
     return this.changeMappings(current => current.map(row => recovered.find(value => row.pending && value.journalId === row.journalId)?.row || row));
   }
 
-  async installations() {
+  async installations(cachedListings = new Map()) {
     const rows = await this.recoverMappings(), skills = await this.skills.list(), items = this.extensions.items;
     const result = [];
     for (const row of rows) {
@@ -108,6 +108,10 @@ class CatalogStore {
         }
       } catch { /* unreadable packages are never safe to overwrite */ }
       const {installedDigest, installedRevision, artifactSha256, ...display} = row;
+      const cached = row.sourceId === this.source?.id ? cachedListings.get(row.listingId) : undefined;
+      if (!display.origin && cached && artifactSha256 === cached.release.artifactSha256) {
+        display.origin = installationOrigin(cached);
+      }
       result.push({...display, kind: row.connector ? 'connector' : row.kind, locallyModified});
     }
     // A previous version can still have a mapping after an upgrade or rollback.
@@ -126,7 +130,8 @@ class CatalogStore {
     if(detailId!==undefined&&(typeof detailId!=='string'||detailId.length>120))throw Error('STORE_INVALID_PAGE');
     const result=detailId!==undefined?{items:items.filter(item=>item.id===detailId)}:page?require('./pagination.cjs').catalogPage(items,page,crypto.createHash('sha256').update(JSON.stringify(items)).digest('hex')):{items:items.filter(item=>item.kind!=='connector')};
     const connectorIds = new Set(items.filter(item => item.kind === 'connector').map(item => item.id));
-    const installed = (await this.installations()).map(row => row.sourceId === this.source?.id && row.kind === 'extension' && (row.connector || connectorIds.has(row.listingId)) ? {...row, kind:'connector'} : row);
+    const cachedListings = new Map(entries.map(item => [item.id, item]));
+    const installed = (await this.installations(cachedListings)).map(row => row.sourceId === this.source?.id && row.kind === 'extension' && (row.connector || connectorIds.has(row.listingId)) ? {...row, kind:'connector'} : row);
     return {source: this.source ? {id: this.source.id, title: this.source.title} : null, ...result, stale: !value || value.stale || !!error, ...(error ? {error} : !this.source ? {error: 'STORE_NOT_CONFIGURED'} : {}), installed, busy: [...this.busy.keys()]};
   }
   cancel({listingId}) { const operation = this.busy.get(listingId); if (operation && !operation.committing) operation.controller.abort(); return {cancelled: !!operation && !operation.committing}; }
@@ -156,8 +161,9 @@ class CatalogStore {
     const bytes = await download(new URL(release.artifactPath, this.source.baseUrl).href, Math.min(MAX_ARTIFACT, release.artifactSize), {signal, fetcher: this.fetcher}); check();
     if (bytes.length !== release.artifactSize || crypto.createHash('sha256').update(bytes).digest('hex') !== release.artifactSha256) throw Error('STORE_ARTIFACT_INTEGRITY');
     const journalId = crypto.randomUUID(); let journalWritten = false;
+    const origin = installationOrigin(item);
     const journal = async installedDigest => {
-      await this.saveMapping({pending: true, journalId, sourceId: this.source.id, listingId: item.id, kind: item.kind, entityName: item.entityName, installedDigest, releaseVersion: release.version, artifactSha256: release.artifactSha256, installedAt: new Date(this.now()).toISOString()});
+      await this.saveMapping({pending: true, journalId, origin, sourceId: this.source.id, listingId: item.id, kind: item.kind, entityName: item.entityName, installedDigest, releaseVersion: release.version, artifactSha256: release.artifactSha256, installedAt: new Date(this.now()).toISOString()});
       journalWritten = true; check();
     };
     const stage = await fs.mkdtemp(path.join(this.root, 'download-'));
@@ -201,7 +207,7 @@ class CatalogStore {
         entityId = result.skill.id; installedRevision = result.skill.revision;
         installedDigest = hashDirectory(path.dirname(result.skill.path));
       }
-      const mapping = {sourceId: this.source.id, listingId: item.id, kind: item.kind, entityId, releaseVersion: release.version, artifactSha256: release.artifactSha256, installedRevision, installedDigest, installedAt: new Date(this.now()).toISOString()};
+      const mapping = {origin, sourceId: this.source.id, listingId: item.id, kind: item.kind, entityId, releaseVersion: release.version, artifactSha256: release.artifactSha256, installedRevision, installedDigest, installedAt: new Date(this.now()).toISOString()};
       await this.saveMapping(mapping);
       return {kind: item.kind, entityId};
     } finally {

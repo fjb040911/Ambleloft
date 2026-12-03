@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {ExternalLink,GitFork,UserRound} from 'lucide-react';
+import {ExternalLink,Folder,GitFork,UserRound} from 'lucide-react';
 import type {StoreListing} from './types';
 import {t,useLanguage} from './i18n';
 import legacyDescriptions from '../core/catalog-store/legacy-skill-descriptions.json';
@@ -46,11 +46,12 @@ export default function ContentSourceInfo({contentSource,repository,publisher,pa
   const name = githubRepository(repository?.url);
   if (compact) {
     const developer = contentSource?.kind === 'store' ? contentSource.developer : undefined;
-    const label = developer || name;
+    const label = developer || name || publisher || fallback;
     if (!label) return null;
-    const hint = (developer ? t('开发者') : 'GitHub')+' · '+label;
-    const Icon = developer ? UserRound : GitFork;
-    return <span className="store-card-source" title={hint}><Icon aria-hidden="true"/><span><span className="sr-only">{developer ? t('开发者') : 'GitHub'} · </span>{label}</span></span>;
+    const prefix = developer ? t('开发者') : name ? 'GitHub' : publisher ? t('发布方') : t('来源');
+    const hint = prefix+' · '+label;
+    const Icon = name && !developer ? GitFork : developer || publisher ? UserRound : Folder;
+    return <span className="store-card-source" title={hint}><Icon aria-hidden="true"/><span><span className="sr-only">{prefix} · </span>{label}</span></span>;
   }
   if (contentSource?.kind === 'store') {
     return <div className="content-origin"><strong>{contentSource.name}</strong><span>{t('开发者')} · {contentSource.developer}</span></div>;

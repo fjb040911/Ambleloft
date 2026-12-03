@@ -1,6 +1,6 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const {download}=require('./service.cjs');
-const {checkCompatibility,hashDirectory,MAX_ARTIFACT}=require('./catalog.cjs');
+const {installationOrigin,checkCompatibility,hashDirectory,MAX_ARTIFACT}=require('./catalog.cjs');
 // Called from the host, never from renderer-provided artifact URLs.
 async function installFixed(store,reference,resolve,onProgress=()=>{}){
  const item=await resolve(reference),r=item.release;
@@ -22,7 +22,7 @@ async function installFixed(store,reference,resolve,onProgress=()=>{}){
   if(revision.digest!==r.packageDigest||revision.manifest.name!==item.entityName)throw Error('STORE_PACKAGE_IDENTITY');
   await onProgress('installing');
   const result=await store.skills.installFrozen(source,identity);
-  await store.saveMapping({sourceId:identity.sourceId,listingId:identity.listingId,kind:'skill',entityId:result.skill.id,releaseVersion:r.version,installedRevision:result.skill.revision,installedDigest:r.packageDigest,artifactSha256:r.artifactSha256,installedAt:new Date().toISOString()});
+  await store.saveMapping({origin:installationOrigin(item),sourceId:identity.sourceId,listingId:identity.listingId,kind:'skill',entityId:result.skill.id,releaseVersion:r.version,installedRevision:result.skill.revision,installedDigest:r.packageDigest,artifactSha256:r.artifactSha256,installedAt:new Date().toISOString()});
   return {entityId:result.skill.id,reused:result.reused};
  }finally{await fs.rm(stage,{recursive:true,force:true});}
 }
