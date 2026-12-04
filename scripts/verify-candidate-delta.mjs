@@ -14,7 +14,7 @@ const cfgPath = path.join(resources, 'app-update.yml');
 const cfg = yaml.load(await fs.readFile(cfgPath, 'utf8'));
 const cache = path.join(process.env.LOCALAPPDATA, cfg.updaterCacheDirName);
 const feed = path.resolve('feed');
-const candidate = 'Ambleloft-0.9.29-windows-x64.exe';
+const candidate = 'Ambleloft-0.9.30-windows-x64.exe';
 const previous = 'Ambleloft-0.9.28-windows-x64.exe';
 await fs.mkdir(cache, {recursive: true});
 await fs.copyFile(path.join(feed, previous), path.join(cache, 'installer.exe'));
@@ -59,7 +59,7 @@ try {
   const prefs = path.join(identity.profile,'updates','preferences.json');
   const before = await fs.readFile(prefs,'utf8');
   const state = await page.evaluate(() => window.desktop.updates.check());
-  assert.equal(state.version,'0.9.29',JSON.stringify(state));
+  assert.equal(state.version,'0.9.30',JSON.stringify(state));
   const ready = await page.evaluate(() => window.desktop.updates.download());
   const fullSize = (await fs.stat(path.join(feed,candidate))).size;
   console.log(JSON.stringify({ready,received,fullSize,ranges,fullRequests}));
@@ -71,13 +71,13 @@ try {
     dialog.showMessageBox = (...args) => args.at(-1)?.title === '重启并更新' ? Promise.resolve({response:1,checkboxChecked:false}) : original(...args);
   });
   const closed = app.waitForEvent('close',{timeout:90000});
-  await page.evaluate(() => { void window.desktop.updates.restart('0.9.29'); });
+  await page.evaluate(() => { void window.desktop.updates.restart('0.9.30'); });
   await closed;
   const deadline = Date.now()+180000;
   while (Date.now() < deadline) {
     await delay(1000);
     const txn = JSON.parse(await fs.readFile(path.join(identity.profile,'updates','transaction.json'),'utf8'));
-    if (txn.target !== '0.9.29' || txn.status !== 'healthy') continue;
+    if (txn.target !== '0.9.30' || txn.status !== 'healthy') continue;
     assert.equal(await fs.readFile(prefs,'utf8'),before);
     console.log(JSON.stringify({from:identity.version,to:txn.target,healthy:txn.status,preferencesPreserved:true}));
     break;

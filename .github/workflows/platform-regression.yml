@@ -1,7 +1,22 @@
 name: Verify installed Windows update
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Verified candidate artifact run
+        required: true
+      exe_digest:
+        description: Draft installer SHA-256
+        required: true
+      blockmap_digest:
+        description: Draft blockmap SHA-256
+        required: true
+      manifest_digest:
+        description: Draft latest.yml SHA-256
+        required: true
 permissions:
   contents: read
+  actions: read
 jobs:
   upgrade:
     runs-on: windows-latest
@@ -15,24 +30,35 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ github.token }}
+          name: package-windows-x64
+          path: feed
       - name: Download verified release inputs
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          CANDIDATE_EXE: ${{ inputs.exe_digest }}
+          CANDIDATE_MAP: ${{ inputs.blockmap_digest }}
+          CANDIDATE_MANIFEST: ${{ inputs.manifest_digest }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          foreach ($v in '0.9.28','0.9.29') {
-            $release = gh release view "v$v" --json assets,isDraft | ConvertFrom-Json
-            if ($release.isDraft -ne ($v -eq '0.9.29')) { throw 'Unexpected release state' }
-            $names = @("Ambleloft-$v-windows-x64.exe","Ambleloft-$v-windows-x64.exe.blockmap")
-            if ($v -eq '0.9.29') { $names += 'latest.yml' }
-            foreach ($name in $names) {
-              gh release download "v$v" -p $name -D feed
-              $asset = $release.assets | Where-Object name -eq $name
-              $hash = (Get-FileHash "feed/$name").Hash.ToLowerInvariant()
-              if ($asset.digest -ne "sha256:$hash") { throw "Invalid digest for $name" }
-            }
+          $previous = gh release view v0.9.28 --json assets | ConvertFrom-Json
+          foreach ($name in 'Ambleloft-0.9.28-windows-x64.exe','Ambleloft-0.9.28-windows-x64.exe.blockmap') {
+            gh release download v0.9.28 -p $name -D feed
+            $oldAsset = $previous.assets | Where-Object name -eq $name
+            if ($oldAsset.digest -ne ('sha256:'+(Get-FileHash "feed/$name").Hash)) { throw "Invalid previous asset $name" }
+          }
+          $expected = @{
+            'Ambleloft-0.9.30-windows-x64.exe' = $env:CANDIDATE_EXE
+            'Ambleloft-0.9.30-windows-x64.exe.blockmap' = $env:CANDIDATE_MAP
+            'latest.yml' = $env:CANDIDATE_MANIFEST
+          }
+          foreach ($name in $expected.Keys) {
+            if ($expected[$name] -ne ('sha256:'+(Get-FileHash "feed/$name").Hash)) { throw "Candidate differs from draft: $name" }
           }
           $installer = (Resolve-Path feed/Ambleloft-0.9.28-windows-x64.exe).Path
           $installDir = Join-Path $env:RUNNER_TEMP 'installed-ambleloft'
@@ -40,4 +66,4 @@ jobs:
           if ($install.ExitCode -ne 0) { throw 'Previous installer failed' }
           $env:QA_EXECUTABLE = Join-Path $installDir 'Ambleloft.exe'
           node scripts/verify-candidate-delta.mjs
-          if ((Get-Item $env:QA_EXECUTABLE).VersionInfo.ProductVersion -notmatch '^0\.9\.29(\D|$)') { throw 'Installed EXE version mismatch' }
+          if ((Get-Item $env:QA_EXECUTABLE).VersionInfo.ProductVersion -notmatch '^0\.9\.30(\D|$)') { throw 'Installed EXE version mismatch' }
