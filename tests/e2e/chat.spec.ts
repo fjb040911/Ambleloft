@@ -152,7 +152,7 @@ test('scrolling down from the first turn keeps adjacent historical messages toge
  const result=await viewport.evaluate(async el=>{
   const frame=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
   const seen=new Set<string>();
-  let emptyTurns=0,emptyViews=0,maxGap=0;
+  const trace:any[]=[];let emptyTurns=0,emptyViews=0,maxGap=0;
   for(let step=0;step<38;step++){
    el.scrollTop+=el.clientHeight*(step%5===0?1.25:0.35);
    await frame();await frame();
@@ -161,7 +161,7 @@ test('scrolling down from the first turn keeps adjacent historical messages toge
     const rect=row.getBoundingClientRect();
     return rect.top<bounds.bottom&&rect.bottom>bounds.top;
    });
-   if(!rows.length)emptyViews++;
+   trace.push([step,el.clientHeight,el.scrollTop,el.scrollHeight,rows.map(r=>r.dataset.turnId),el.getAttributeNames()]);if(!rows.length)emptyViews++;
    for(const row of rows){
     seen.add(row.dataset.turnId!);
     const prompt=row.querySelector('[data-message-role=user]');
@@ -171,9 +171,9 @@ test('scrolling down from the first turn keeps adjacent historical messages toge
     if(next)maxGap=Math.max(maxGap,next.getBoundingClientRect().top-answer.getBoundingClientRect().bottom);
    }
   }
-  return {emptyTurns,emptyViews,maxGap,visited:seen.size};
+  return {trace,emptyTurns,emptyViews,maxGap,visited:seen.size};
  });
- expect(result.visited).toBeGreaterThan(16);
+ console.log(JSON.stringify(result));expect(result.visited).toBeGreaterThan(16);
  expect(result.emptyTurns).toBe(0);
  expect(result.emptyViews).toBe(0);
  expect(result.maxGap).toBeLessThan(160);
