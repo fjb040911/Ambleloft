@@ -1,4 +1,4 @@
-import {startTransition,useCallback,useLayoutEffect,useMemo,useRef,useState,type RefObject} from 'react';
+import {useCallback,useLayoutEffect,useMemo,useRef,useState,type RefObject} from 'react';
 
 const estimatedHeight=280;
 const overscan=1300;
@@ -64,9 +64,9 @@ export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivEl
   }
   const next=rangeAt(layout.offsets,top,el.clientHeight);
   if(previous?.start===next.start&&previous.end===next.end&&previous.anchor===next.anchor)return;
-  const endOfViewport=indexAt(layout.offsets,top-contentPadding+el.clientHeight);
-  if(!previous||next.anchor<previous.start||endOfViewport>=previous.end)setRange(next);
-  else startTransition(()=>setRange(next));
+  // The mounted rows must track each scroll even while lazy Markdown is loading.
+  // A transition may keep the previous range visible until that import resolves.
+  setRange(next);
  },[viewport]);
  const observe=useCallback((id:string,node:HTMLElement|null)=>{
   const previous=nodes.current.get(id);
