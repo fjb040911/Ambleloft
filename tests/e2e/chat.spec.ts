@@ -161,7 +161,7 @@ test('scrolling down from the first turn keeps adjacent historical messages toge
     const rect=row.getBoundingClientRect();
     return rect.top<bounds.bottom&&rect.bottom>bounds.top;
    });
-   trace.push([step,el.clientHeight,el.scrollTop,el.scrollHeight,rows.map(r=>r.dataset.turnId),el.getAttributeNames()]);if(!rows.length)emptyViews++;
+   trace.push([Math.round(performance.now()),step,el.clientHeight,el.scrollTop,el.scrollHeight,rows.map(r=>r.dataset.turnId),el.getAttributeNames()]);if(!rows.length)emptyViews++;
    for(const row of rows){
     seen.add(row.dataset.turnId!);
     const prompt=row.querySelector('[data-message-role=user]');
@@ -171,7 +171,7 @@ test('scrolling down from the first turn keeps adjacent historical messages toge
     if(next)maxGap=Math.max(maxGap,next.getBoundingClientRect().top-answer.getBoundingClientRect().bottom);
    }
   }
-  return {trace,emptyTurns,emptyViews,maxGap,visited:seen.size};
+  return {syncs:(window as any).__syncs,trace,emptyTurns,emptyViews,maxGap,visited:seen.size};
  });
  console.log(JSON.stringify(result));expect(result.visited).toBeGreaterThan(16);
  expect(result.emptyTurns).toBe(0);

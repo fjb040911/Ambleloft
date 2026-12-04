@@ -34,7 +34,7 @@ export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivEl
     ids[range.end-1]===previousIds.current.at(-1)){
   setRange({...range,end:ids.length});
  }
- const renderedRange=useRef(range);renderedRange.current=range;
+ const rangeDebug=useRef(range);rangeDebug.current=range;const renderedRange=useRef(range);renderedRange.current=range;
  const target=useRef<{id:string;offset:number}|null>(null);
  const layout=useMemo(()=>{
   const offsets=[0],positions=new Map<string,number>();
@@ -48,6 +48,7 @@ export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivEl
 
  const sync=useCallback(()=>{
   const el=viewport.current,{enabled,visible,layout}=latest.current;
+  ((window as any).__syncs??=[]).push([Math.round(performance.now()),el?.scrollTop,enabled,visible,target.current?.id,rangeDebug.current]);
   if(!enabled||!visible||!el?.clientHeight||target.current)return;
   const previous=renderedRange.current;
   let top=el.scrollTop;
