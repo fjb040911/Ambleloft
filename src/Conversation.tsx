@@ -177,10 +177,10 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     }
     setOlder(previous=>previous?{...page,taskApps:[...(page.taskApps||[]),...(previous.taskApps||[])],fileChanges:[...(page.fileChanges||[]),...(previous.fileChanges||[])],messages:[...page.messages,...previous.messages],tools:[...page.tools,...previous.tools],plans:[...(page.plans||[]),...(previous.plans||[])],artifacts:[...(page.artifacts||[]),...(previous.artifacts||[])]}:page);}catch(e){setHistoryError((e as Error).message);}finally{setLoadingHistory(false);}
   };
-  const trackScroll = () => {
+  const trackScroll = (fromScroll=false) => {
     const el=scroll.current;
     if(!visibleRef.current||!el?.clientHeight)return;
-    if(windowed)windowRef.current?.sync();
+    if(windowed)windowRef.current?.sync(fromScroll);
     if(readingRecovery.current)return;
     // A delayed scroll event after content growth must not cancel following.
     if(answerAnchor.current?.offset==null&&el.scrollHeight-el.scrollTop-el.clientHeight<60)following.current=true;
@@ -280,8 +280,15 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
         }
         // Keep an already readable opening exactly where it appeared. Only
         // bring it into view when the reader is still following the answer.
-        anchor.motion=answerScrollMotion(offset,bounds.height,viewport.clientHeight);
-        anchor.offset=offset;
+        // A preceding turn can shrink as Markdown replaces plain text.
+        // Restore a clipped live opening before paint so the reader never
+        // travels backwards through an answer that has just appeared.
+        if(latestTurn?.active&&offset<0){
+          anchor.offset=previousTurnPeek;
+        }else{
+          anchor.motion=answerScrollMotion(offset,bounds.height,viewport.clientHeight);
+          anchor.offset=offset;
+        }
         following.current=false;onFollowingChange(false);
       }
       let target=anchor.offset;
@@ -300,7 +307,11 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     observer.observe(content);
     observer.observe(article);
     observer.observe(viewport);
-    return ()=>{observer.disconnect();cancelAnimationFrame(frameId);};
+    // Markdown can replace the plain-text layout of an earlier turn without
+    // changing this article. Correct that displacement in the same DOM commit.
+    const mutations=new MutationObserver(align);
+    mutations.observe(content,{childList:true,subtree:true});
+    return ()=>{mutations.disconnect();observer.disconnect();cancelAnimationFrame(frameId);};
   },[answerId,latestTurnId,latestTurn?.final?.id,latestTurn?.active,windowed,floatingHost,visible,onFollowingChange,scrollToMessage]);
   const deliveries=useInputDeliveries(run.id);
   const [inputSelection,setInputSelection]=useState<{id:string;key:number}>();
@@ -534,7 +545,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const historyNavigation={loadEarlier:before?loadOlder:undefined,loadingEarlier:loadingHistory};
   const view=<div data-trace-scope="" className={`conversation-page${floatingHost?' file-chat-floating':''}${recentOpen?' recent-open':''}`}>
     {floatingHost&&<Button variant="ghost" className="file-chat-toggle" aria-label={t(recentOpen?'收起最近对话':'展开最近对话')} title={t(recentOpen?'收起最近对话':'展开最近对话')} aria-expanded={recentOpen} onClick={()=>{setRecentOpen(value=>!value);following.current=true;}}><span>{t(active?'进行中的对话':'最近对话')} · {run.title}</span><ChevronUp data-icon="inline-end" aria-hidden="true"/></Button>}
-    <ConversationViewport inert={!!floatingHost&&!recentOpen} busy={active} ref={scroll} onScroll={trackScroll}
+    <ConversationViewport inert={!!floatingHost&&!recentOpen} busy={active} ref={scroll} onScroll={()=>trackScroll(true)}
       onWheel={cancelReturnToLatest} onTouchMove={cancelReturnToLatest} onPointerDown={cancelReturnToLatest}
       onKeyDown={event=>{if(["ArrowDown","ArrowUp","End","Home","PageDown","PageUp"," "].includes(event.key))cancelReturnToLatest();}}
       preserveScrollOnPrepend={!windowed} data-turn-window={windowed?'':undefined} style={windowed?{overflowAnchor:'none'}:undefined}
