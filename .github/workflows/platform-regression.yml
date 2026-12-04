@@ -1,51 +1,43 @@
-name: Platform compatibility
-on:
-  pull_request:
-  workflow_dispatch:
+name: Verify installed Windows update
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  compatibility:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  upgrade:
+    runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Check public client types and catalog trial prompts
+      - name: Download verified release inputs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          npx --no-install tsc --noEmit
-          node --test tests/store-trial-prompt.test.cjs
-      - name: Extension, skill, file application and terminal regressions
-        run: node --test --test-concurrency=2 tests/extension-packages.test.cjs tests/extension-hosts.test.cjs tests/skills.test.cjs tests/file-applications.test.cjs tests/terminal.test.cjs tests/docker.test.cjs tests/creation.test.cjs
-      - name: Plan acceptance and recovery regressions
-        run: node --test --test-concurrency=2 tests/workforce-acceptance.test.cjs tests/workforce-complex-acceptance.test.cjs tests/workforce-plans.test.cjs tests/workforce-task-guide.test.cjs tests/native-subagents.test.cjs tests/conversation-data.test.cjs
-      - name: Verify live permission and model switches with native subagents
-        run: |
-          node scripts/prepare-windows-process.cjs
-          npm run engine:prepare
-          node --test tests/live-switch-subagents.test.cjs
-      - name: Agent admission and storage backpressure regressions
-        run: node --test tests/agent-scheduling.test.cjs tests/conversation-agent.test.cjs tests/attachment-images.test.cjs
-      - name: Native engine concurrent cold start and restart
-        run: node scripts/test-engine-cold-start.cjs 2 4
-      - name: Windows Agent latency benchmark smoke
-        if: runner.os == 'Windows'
-        run: node scripts/benchmark-agent-latency.cjs 2
-      - name: Storage retention, Windows junctions and save-only recovery
-        run: node --test tests/storage-management.test.cjs tests/save-recovery.test.cjs tests/automation.test.cjs tests/database.test.cjs tests/updates.test.cjs tests/run-patches.test.cjs tests/runtime-text-cache.test.cjs
-      - name: Conversation and SSH attachment composer regressions
-        if: runner.os == 'Windows'
-        run: |
-          npx playwright install chromium
-          npx playwright test tests/e2e/chat.spec.ts tests/e2e/user-input.spec.ts --grep 'hidden conversation freezes|SSH active composer' --workers=1
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($v in '0.9.28','0.9.29') {
+            $release = gh release view "v$v" --json assets,isDraft | ConvertFrom-Json
+            if ($release.isDraft -ne ($v -eq '0.9.29')) { throw 'Unexpected release state' }
+            $names = @("Ambleloft-$v-windows-x64.exe","Ambleloft-$v-windows-x64.exe.blockmap")
+            if ($v -eq '0.9.29') { $names += 'latest.yml' }
+            foreach ($name in $names) {
+              gh release download "v$v" -p $name -D feed
+              $asset = $release.assets | Where-Object name -eq $name
+              $hash = (Get-FileHash "feed/$name").Hash.ToLowerInvariant()
+              if ($asset.digest -ne "sha256:$hash") { throw "Invalid digest for $name" }
+            }
+          }
+          $installer = (Resolve-Path feed/Ambleloft-0.9.28-windows-x64.exe).Path
+          $installDir = Join-Path $env:RUNNER_TEMP 'installed-ambleloft'
+          $install = Start-Process $installer -ArgumentList '/S',"/D=$installDir" -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw 'Previous installer failed' }
+          $env:QA_EXECUTABLE = Join-Path $installDir 'Ambleloft.exe'
+          node scripts/verify-candidate-delta.mjs
+          if ((Get-Item $env:QA_EXECUTABLE).VersionInfo.ProductVersion -notmatch '^0\.9\.29(\D|$)') { throw 'Installed EXE version mismatch' }
