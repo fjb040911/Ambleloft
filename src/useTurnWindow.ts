@@ -1,5 +1,7 @@
 import {startTransition,useCallback,useLayoutEffect,useMemo,useRef,useState,type RefObject} from 'react';
 
+import {flushSync} from 'react-dom';
+
 const estimatedHeight=280;
 const overscan=1300;
 const contentPadding=14;
@@ -34,7 +36,8 @@ export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivEl
     ids[range.end-1]===previousIds.current.at(-1)){
   setRange({...range,end:ids.length});
  }
- const renderedRange=useRef(range);renderedRange.current=range;
+ const renderedRange=useRef(range);
+ useLayoutEffect(()=>{renderedRange.current=range;},[range]);
  const target=useRef<{id:string;offset:number}|null>(null);
  const layout=useMemo(()=>{
   const offsets=[0],positions=new Map<string,number>();
@@ -46,7 +49,7 @@ export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivEl
  },[ids,revision]);
  const latest=useRef({enabled,visible,layout});latest.current={enabled,visible,layout};
 
- const sync=useCallback(()=>{
+ const sync=useCallback((fromScroll=false)=>{
   const el=viewport.current,{enabled,visible,layout}=latest.current;
   if(!enabled||!visible||!el?.clientHeight||target.current)return;
   const previous=renderedRange.current;
@@ -65,7 +68,11 @@ export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivEl
   const next=rangeAt(layout.offsets,top,el.clientHeight);
   if(previous?.start===next.start&&previous.end===next.end&&previous.anchor===next.anchor)return;
   const endOfViewport=indexAt(layout.offsets,top-contentPadding+el.clientHeight);
-  if(!previous||next.anchor<previous.start||endOfViewport>=previous.end)setRange(next);
+  if(fromScroll&&(next.start!==previous?.start||next.end!==previous?.end)){
+   // Commit the rows in the scroll event. A concurrent render may still
+   // be pending when the viewport reaches the next unmounted turn.
+   flushSync(()=>setRange(next));
+  }else if(!previous||next.anchor<previous.start||endOfViewport>=previous.end)setRange(next);
   else startTransition(()=>setRange(next));
  },[viewport]);
  const observe=useCallback((id:string,node:HTMLElement|null)=>{
@@ -94,7 +101,7 @@ export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivEl
    }
    if(changed)measure(value=>value+1);
    cancelAnimationFrame(frame);
-   frame=requestAnimationFrame(sync);
+   frame=requestAnimationFrame(()=>sync());
   });
   observer.current=sizes;
   sizes.observe(element);
