@@ -38,7 +38,7 @@ function normalizeProvider(input) {
   if(input.modelLimits!==undefined && (!input.modelLimits || typeof input.modelLimits!=='object' || Array.isArray(input.modelLimits) || Object.keys(input.modelLimits).length>100))throw new Error('模型覆盖设置无效');
   for(const [id,value] of Object.entries(input.modelLimits||{})){Object.defineProperty(modelLimits,id,{value:normalizeLimits(value),enumerable:true});resolveLimits(limits,modelLimits[id]);}
   resolveLimits(limits);
-  return { modelImageInputs:normalizeModelImageInputs(input.modelImageInputs), webSearch, limits, modelLimits, baseUrl, model, executable, protocol:input.protocol||'auto', reasoningSummary: input.reasoningSummary !== false };
+  return { ...(input.modelToolCalls?{modelToolCalls:normalizeModelImageInputs(input.modelToolCalls,'模型工具调用能力')} : {}), modelImageInputs:normalizeModelImageInputs(input.modelImageInputs), webSearch, limits, modelLimits, baseUrl, model, executable, protocol:input.protocol||'auto', reasoningSummary: input.reasoningSummary !== false };
 }
 const fingerprint = config => createHash('sha256').update(JSON.stringify([config.baseUrl, config.model])).digest('hex');
 
@@ -67,6 +67,7 @@ function createProviderStore(directory, encryption, database) {
       const config=normalizeProvider(input);
       const id=input.id || (input.create ? randomUUID() : state.defaultId || randomUUID());
       const old=state.providers.find(p=>p.id===id);
+      if(input.modelToolCalls===undefined&&old?.baseUrl===config.baseUrl&&old.modelToolCalls)config.modelToolCalls=old.modelToolCalls;
       if(input.id&&!old)throw new Error('模型服务不存在');
       if(input.name!==undefined&&(typeof input.name!=='string'||!input.name.trim()||input.name.length>120))throw new Error('请填写 1–120 字的服务名称');
       const models=input.models || [config.model];

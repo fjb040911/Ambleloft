@@ -16,6 +16,7 @@ import type { ImageInputCapability, ModelLimits, ProviderConfig } from './types'
 
 export default function ProviderSettings({ config, onSaved, onStateChange }: { config: ProviderConfig | null; onSaved(config: ProviderConfig): void; onStateChange?(dirty:boolean,busy:boolean):void }) {
   const [modelImageInputs,setModelImageInputs]=useState<Record<string,ImageInputCapability>>(config?.modelImageInputs||{});
+  const [modelToolCalls,setModelToolCalls]=useState<Record<string,ImageInputCapability>>(config?.modelToolCalls||{});
   const [limits,setLimits]=useState<ModelLimits>(config?.limits||{});
   const [modelLimits,setModelLimits]=useState<Record<string,ModelLimits>>(config?.modelLimits||{});
   const [overrideModel,setOverrideModel]=useState('');
@@ -35,12 +36,12 @@ export default function ProviderSettings({ config, onSaved, onStateChange }: { c
   const [capability,setCapability]=useState<{model:string;protocol:'chat'|'responses';mode:'schema'|'json'|'prompt'}|null>(null);
   const [error, setError] = useState('');
   const availableModels = [...new Set([model, ...modelList.split('\n')].map(id => id.trim()).filter(Boolean))];
-  const dirty = JSON.stringify(modelImageInputs)!==JSON.stringify(config?.modelImageInputs||{}) || webSearch !== (config?.webSearch||'disabled') || JSON.stringify(limits)!==JSON.stringify(config?.limits||{}) || JSON.stringify(modelLimits)!==JSON.stringify(config?.modelLimits||{}) || protocol !== (config?.protocol||'auto') || name !== (config?.name||'') || modelList !== savedAdditionalModels || baseUrl !== (config?.baseUrl || '') || model !== (config?.model || '') || executable !== (config?.executable || '') || reasoningSummary !== (config?.reasoningSummary !== false) || !!apiKey || clearKey;
+  const dirty = JSON.stringify(modelToolCalls)!==JSON.stringify(config?.modelToolCalls||{}) || JSON.stringify(modelImageInputs)!==JSON.stringify(config?.modelImageInputs||{}) || webSearch !== (config?.webSearch||'disabled') || JSON.stringify(limits)!==JSON.stringify(config?.limits||{}) || JSON.stringify(modelLimits)!==JSON.stringify(config?.modelLimits||{}) || protocol !== (config?.protocol||'auto') || name !== (config?.name||'') || modelList !== savedAdditionalModels || baseUrl !== (config?.baseUrl || '') || model !== (config?.model || '') || executable !== (config?.executable || '') || reasoningSummary !== (config?.reasoningSummary !== false) || !!apiKey || clearKey;
   useEffect(()=>{onStateChange?.(dirty,busy);},[dirty,busy,onStateChange]);
   const save = async () => {
     if (!window.desktop) return;
     setBusy(true); setError(''); setMessage(''); setCapability(null);
-    try { const next = await window.desktop.saveProvider({ id:config?.id, create:!config?.id, name, limits, modelLimits, modelImageInputs, models:availableModels, baseUrl, model, executable, reasoningSummary, protocol, webSearch, ...(apiKey ? { apiKey } : {}), clearKey });
+    try { const next = await window.desktop.saveProvider({ id:config?.id, create:!config?.id, name, limits, modelLimits, modelImageInputs, modelToolCalls, models:availableModels, baseUrl, model, executable, reasoningSummary, protocol, webSearch, ...(apiKey ? { apiKey } : {}), clearKey });
       const refreshed = await window.desktop.getProvider(next.id); onSaved(refreshed); setBaseUrl(next.baseUrl); setModel(next.model); setApiKey(''); setClearKey(false); setMessage('配置已保存，可以返回工作台开始对话。');
     } catch (error) { setError(String((error as Error).message)); } finally { setBusy(false); }
   };
@@ -58,6 +59,7 @@ export default function ProviderSettings({ config, onSaved, onStateChange }: { c
       <Field><FieldLabel className="flex-col items-start w-full">{t("其他可选模型（每行一个 ID）")}<Textarea aria-label={t("可选模型")} value={modelList} onChange={e=>setModelList(e.target.value)}/></FieldLabel></Field>
       <Collapsible><CollapsibleTrigger render={<Button type="button" variant="outline"/>}>{t('模型能力与协议')}</CollapsibleTrigger><CollapsibleContent className="flex flex-col gap-4 pt-4">
       <p className="fine-print">{t('图片输入能力按模型保存。未配置或不支持时，不发送图片；生成文件不代表已完成视觉检查。')}</p>
+      {availableModels.map(id=><Field key={id}><FieldLabel>{id} · 工具调用能力<NativeSelect aria-label={id+' · 工具调用能力'} value={modelToolCalls[id]||'unknown'} onChange={e=>setModelToolCalls(previous=>({...previous,[id]:e.target.value as ImageInputCapability}))}><NativeSelectOption value="unknown">未配置（运行时尝试）</NativeSelectOption><NativeSelectOption value="unsupported">不支持工具调用</NativeSelectOption><NativeSelectOption value="supported">支持工具调用</NativeSelectOption></NativeSelect></FieldLabel></Field>)}
       {availableModels.map(id=><Field key={id}><FieldLabel className="flex-col items-start w-full">{id} · {t('图片输入能力')}<NativeSelect aria-label={`${id} · ${t('图片输入能力')}`} value={modelImageInputs[id]||'unknown'} onChange={e=>setModelImageInputs(previous=>({...previous,[id]:e.target.value as ImageInputCapability}))}><NativeSelectOption value="unknown">{t('未配置（不发送图片）')}</NativeSelectOption><NativeSelectOption value="unsupported">{t('不支持图片')}</NativeSelectOption><NativeSelectOption value="supported">{t('支持图片')}</NativeSelectOption></NativeSelect></FieldLabel></Field>)}
       <Field><FieldLabel className="flex-col items-start w-full">{t("服务协议")}<NativeSelect aria-label={t("服务协议")} value={protocol} onChange={e=>setProtocol(e.target.value as typeof protocol)}><NativeSelectOption value="auto">{t("自动（测试后记住协议）")}</NativeSelectOption><NativeSelectOption value="responses">Responses</NativeSelectOption><NativeSelectOption value="chat">Chat Completions</NativeSelectOption></NativeSelect></FieldLabel></Field>
       <Field><FieldLabel className="flex-col items-start w-full">{t('网页搜索')}<NativeSelect aria-label={t('网页搜索')} value={webSearch} onChange={e=>setWebSearch(e.target.value as 'disabled'|'live')}><NativeSelectOption value="disabled">{t('关闭原生搜索')}</NativeSelectOption><NativeSelectOption value="live">{t('启用实时搜索')}</NativeSelectOption></NativeSelect></FieldLabel></Field><p className="fine-print">{t('仅适用于支持原生搜索工具的 Responses 服务，可能产生额外费用。关闭时仍可通过命令工具申请联网。')}</p>

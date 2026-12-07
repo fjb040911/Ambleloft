@@ -106,6 +106,7 @@ if(process.isMainFrame)contextBridge.exposeInMainWorld('desktop', {
   searchWorkspace: input => ipcRenderer.invoke('workspace:search',input),
   listRuns: () => ipcRenderer.invoke('agent:list'),
   startRun: input => ipcRenderer.invoke('agent:start', input),
+  computerUse: {revokeApp:key=>ipcRenderer.invoke('computer-use:revoke-app',key),windows:()=>ipcRenderer.invoke('computer-use:windows'),probe:()=>ipcRenderer.invoke('computer-use:probe'),capabilities:()=>ipcRenderer.invoke('computer-use:capabilities'),office:input=>ipcRenderer.invoke('computer-use:office',input)},
   composerSendStatus: input => ipcRenderer.invoke('agent:composer-status', input),
   downloadArtifact: input => ipcRenderer.invoke('artifact:download', input),
   accessArtifact: input => ipcRenderer.invoke('artifact:access', input),

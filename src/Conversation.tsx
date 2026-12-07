@@ -54,6 +54,7 @@ import {CreationGuide} from './CreationGuide';
 import InputDeliveryPanel,{useInputDeliveries} from './InputDeliveryPanel';
 import {interruptedQuestion} from '../core/inputs/interrupted-question.mjs';
 import TaskAppCard from './TaskAppCard';
+import OfficeSession from './OfficeSession';
 
 import {isRunning,runStatus} from './run-status';
 export {isRunning,runStatus} from './run-status';
@@ -83,7 +84,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   openReference?(path:string):void;
   openFile?(file: import('./types').DeliveredFile): void;
   run: AgentRun; send(prompt: string,options:ComposerOptions): Promise<void>; catalog:ProviderCatalog;openSettings(section:string):void; stop(): void;
-  approve(id: string, decision: 'accept' | 'decline'): Promise<void>; submitting: boolean;
+  approve(id: string, decision: 'accept' | 'decline',remember?:boolean): Promise<void>; submitting: boolean;
 }) {
   const language=useLanguage();
   const confirm=useConfirm();
@@ -136,6 +137,8 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const savedTop=useRef(readingRecovery.current?.top||0);
   const active = !run.saveIssue && isRunning(run);
   const currentProviderId=run.providerId||catalog.providers.find(p=>p.baseUrl===run.baseUrl)?.id;
+  const officeProvider=catalog.providers.find(p=>p.id===(options.providerId||currentProviderId));
+  const officeModel=options.model||run.model;
   const modelPending=active&&!window.desktop?.switchRunModel&&(options.model!==run.model||options.providerId!==currentProviderId);
   const [older,setOlder]=useState<AgentRun|null>(null);
   const [loadingHistory,setLoadingHistory]=useState(false);
@@ -405,8 +408,14 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       else setOptions(current=>({...current,attachments:[],selectedSkillIds:[],confirmProviderChange:false,confirmedProviderBaseUrl:undefined}));
     }catch(error){setPendingMessage(null);if(requestId)await receipt.uncertain();setSendError(composerError(error));}finally{sending.current=false;setInputSending(false);void deliveries.refresh();}
   };
-  const [requestOutcome,setRequestOutcome]=useState<{key:string;label:string}|null>(null);
-  const decide = async (id:string,decision:'accept'|'decline')=>{if(approvalLock.current||!visibleRef.current||run.archivedAt||!isRunning(run)||run.status==='stopping'||!run.approvals.some(a=>a.id===id))return;approvalLock.current=true;setPending({id,decision});setApprovalError(null);try{await approve(id,decision);const fileChange=run.approvals.find(a=>a.id===id)?.method.includes('fileChange');setRequestOutcome({key:'approval:'+id,label:decision==='decline'?'已拒绝本次请求':fileChange?'已批准本次文件修改':'已批准本次命令'});}catch(e){setApprovalError({id,message:(e as Error).message});}finally{approvalLock.current=false;setPending(null);}};
+  // Briefly disarm the replacement card so a double click cannot approve two commands.
+  const [lastDecision,setLastDecision]=useState<{id:string}|null>(null);
+  useEffect(()=>{
+    if(!lastDecision)return;
+    const timer=setTimeout(()=>setLastDecision(null),500);
+    return ()=>clearTimeout(timer);
+  },[lastDecision]);
+  const decide = async (id:string,decision:'accept'|'decline',remember?:boolean)=>{if(approvalLock.current||!visibleRef.current||run.archivedAt||!isRunning(run)||run.status==='stopping'||!run.approvals.some(a=>a.id===id))return;approvalLock.current=true;setLastDecision({id});setPending({id,decision});setApprovalError(null);try{await approve(id,decision,remember);}catch(e){setApprovalError({id,message:(e as Error).message});}finally{approvalLock.current=false;setPending(null);}};
   // Temporary status belongs inside a turn, not in the scroller's direct-child
   // anchor list. Replacing a pending item with a real turn at the same count
   // makes the scroller rediscover a historical anchor and jump backwards.
@@ -469,7 +478,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const pendingCount=requestKeys.length;
   const [selectedRequest,setSelectedRequest]=useState<string|null>(null);
   const dismissedRequests=useRef(false);
-  const currentRequest=selectedRequest||requestKeys[0];
+  const currentRequest=selectedRequest && requestKeys.includes(selectedRequest)?selectedRequest:requestKeys[0];
   const requestActive=requestKeys.includes(currentRequest);
   const selectedApproval=actionableApprovals.find(r=>'approval:'+r.id===currentRequest);
   const requestRun={...run,questions:(run.questions||[]).filter(r=>'question:'+r.id===currentRequest)};
@@ -482,7 +491,6 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     previousRequests.current=new Set(keys);
     if(!keys.length){setSelectedRequest(null);setPendingOpen(false);dismissedRequests.current=false;return;}
     // A genuinely new batch must not inherit the completed request or dismissal.
-    // Existing queued requests still require an explicit next-item action.
     if(newBatch){setSelectedRequest(keys[0]);dismissedRequests.current=false;}
     if(autoOpenPending&&visible&&!hidePendingActions&&!run.archivedAt&&!dismissedRequests.current)setPendingOpen(true);
   },[autoOpenPending,visible,hidePendingActions,run.archivedAt,requestSignature]);
@@ -491,24 +499,10 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const inlineInputs=!inputsInPanel&&<SupplementalInputDock run={run} requests={deliveries.snapshot?.requests||[]} policy={deliveries.snapshot?.policy} refresh={deliveries.refresh} selection={selectedInput||inputSelection}/>;
   const pendingActions=<>
     {inputsInPanel&&<SupplementalInputDock compact run={requestRun} requests={selectedRequests} policy={deliveries.snapshot?.policy} refresh={deliveries.refresh} selection={selectedInput||inputSelection}/>}
-    {selectedApproval&&<ApprovalCard key={selectedApproval.id} approval={selectedApproval} disabled={!!pending||!visible||run.status==='stopping'||!!run.archivedAt} pending={pending?.id===selectedApproval.id?pending.decision:undefined} error={approvalError?.id===selectedApproval.id?approvalError.message:undefined} decide={decision=>void decide(selectedApproval.id,decision)}/>}
+    {selectedApproval&&<ApprovalCard key={selectedApproval.id} approval={selectedApproval} disabled={!!pending||(!!lastDecision&&lastDecision.id!==selectedApproval.id)||!visible||run.status==='stopping'||!!run.archivedAt} pending={pending?.id===selectedApproval.id?pending.decision:undefined} error={approvalError?.id===selectedApproval.id?approvalError.message:undefined} decide={(decision,remember)=>void decide(selectedApproval.id,decision,remember)}/>}
   </>;
-  const nextRequestKey=requestKeys[0];
-  const nextApproval=actionableApprovals.find(r=>'approval:'+r.id===nextRequestKey);
-  const nextQuestion=run.questions?.find(r=>'question:'+r.id===nextRequestKey);
-  const nextInput=deliveries.snapshot?.requests?.find(r=>'input:'+r.id===nextRequestKey);
-  let nextSummary=nextQuestion?.questions[0]?.question||nextInput?.template.title||'';
-  if(nextApproval){try{const detail=JSON.parse(nextApproval.detail);nextSummary=[detail.command,detail.path,detail.filePath,detail.reason].find(value=>typeof value==='string'&&value.trim())||t('查看请求详情');}catch{nextSummary=t('查看请求详情');}}
-  const nextType=nextApproval?t(nextApproval.method.includes('fileChange')?'文件修改':'终端操作'):t('待补充信息');
   const pendingSurface=<TaskRequestSurface title={requestActive?(currentRequest?.startsWith('approval:')?t('待处理授权'):t('待补充信息')):undefined} open={pendingOpen} onOpenChange={toggleRequests} count={pendingCount} floating={!actionsOnly&&!embedded} visible={visible&&!hidePendingActions&&(!floatingHost||recentOpen)}>
-    {requestActive?pendingActions:<div className="flex min-w-0 flex-col gap-3 px-2 pb-2">
-      <p className="m-0 text-sm text-muted-foreground" role="status">{t(requestOutcome&&requestOutcome.key===currentRequest?requestOutcome.label:'当前请求已处理')}</p>
-      {pendingCount>0&&<section aria-label={t('下一项请求')} className="flex min-w-0 flex-col items-start gap-2">
-        <p className="m-0 line-clamp-2 text-xs text-muted-foreground">{run.title} · {nextType}</p>
-        <p className="m-0 line-clamp-3 max-w-full whitespace-pre-wrap break-all text-sm">{nextSummary}</p>
-        <Button variant="outline" size="sm" onClick={()=>setSelectedRequest(nextRequestKey)}>{t('审核此项')}</Button>
-      </section>}
-    </div>}
+    {pendingActions}
     {requestActive&&pendingCount>1&&<div className="flex justify-end p-2"><Button variant="outline" onClick={()=>{const next=requestKeys[(requestKeys.indexOf(currentRequest)+1)%requestKeys.length];setSelectedRequest(next);}}>{t('查看下一项')} ({pendingCount})</Button></div>}
   </TaskRequestSurface>;
   if(actionsOnly){
@@ -517,6 +511,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       {saveNotice}{hasRequest&&<h3>{t(run.approvals.length?'请处理下方授权，任务将继续':'请在下方补充信息')}</h3>}
       {inlineInputs}{outboxPanel}{pendingSurface}
       {(draftStorageError||optionsStorageError)&&<ComposerErrorNotice message={draftStorageError||optionsStorageError}/>}
+      {active&&run.desktopActivity&&run.desktopActivity.turn===latestUser?.id&&<p role="status" className="m-0 px-3.5 text-xs text-muted-foreground">{t('正在操作')} {run.desktopActivity.app}</p>}
       {receipt.reconciling&&<p role="status">{t('正在确认发送结果…')}</p>}
       {sendNotice}
       {inheritModel&&!defaultService&&<Button variant="outline" onClick={()=>openSettings('providers')}>{t('添加模型服务')}</Button>}
@@ -559,6 +554,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       <TaskForms flows={dockedForms} archived={false}/>
     </div>}
     <div className="conversation-dock">
+      {active&&run.desktopActivity&&run.desktopActivity.turn===latestUser?.id&&<p role="status" className="m-0 px-3.5 text-xs text-muted-foreground">{t('正在操作')} {run.desktopActivity.app}</p>}
       {receipt.reconciling&&<p role="status">{t('正在确认发送结果…')}</p>}
       <CreationGuide hasPendingInput={!!run.questions?.length||!!deliveries.snapshot?.requests?.some(r=>r.state==='pending')} run={run} active={active||submitting} openSettings={openSettings} onPrompt={(text,skillId)=>{changePrompt(prompt.trim()?prompt+'\n\n'+text:text);setOptions(current=>({...current,selectedSkillIds:skillId?[skillId]:[]}));}}/>
       {inlineInputs}{outboxPanel}{pendingSurface}
@@ -567,6 +563,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       {inheritModel&&!defaultService&&<Button variant="outline" onClick={()=>openSettings('providers')}>{t('添加模型服务')}</Button>}
 
       {modelPending&&<p className="m-0 px-3.5 text-xs text-muted-foreground" role="status">{t('所选模型将在下一轮生效；本轮及补充消息仍使用：')}{run.model}</p>}
+      <OfficeSession recipient={{baseUrl:officeProvider?.baseUrl||run.baseUrl,model:officeModel}} vision={officeProvider?.modelImageInputs?.[officeModel]==='supported'} visible={visible} key={run.id} runId={run.id} active={active||submitting} archived={!!run.archivedAt} onPrompt={text=>changePrompt(prompt.trim()?prompt+'\n\n'+text:text)}/>
       <ExpertRecipient chat={expertChat}/>
       <ChatComposer inputRef={composerInput} expertMentions={expertChat.mentions} onPasteAttachments={files=>setOptions(current=>({...current,attachments:[...(current.attachments||[]),...files].filter((file,index,all)=>all.findIndex(other=>other.path===file.path)===index)}))} attachments={<ComposerAttachments value={options} onChange={setOptions} disabled={submitting||inputSending}/>} selectedSkillIds={options.selectedSkillIds} onSelectSkill={id=>setOptions(current=>({...current,selectedSkillIds:[...new Set([...(current.selectedSkillIds||[]),id])].slice(0,20)}))} followup keepEditable allowActiveSend={!!inputAPI} showSendLabel={!!deliveries.snapshot?.policy.paused} value={prompt} onChange={changePrompt} onSubmit={()=>void submit()} disabled={composerSending} sending={composerSending}
         label={reworkMode?t('修改要求'):t('继续对话')} placeholder={reworkMode?t('说明需要修改的内容，提交后重新执行并验收'):run.approvals.length?t('请先处理上方授权…'):t('继续这个任务…')}
@@ -725,11 +722,7 @@ class AnswerLayout extends Component<AnswerLayoutProps>{
   restoreAnswerSelection(answer,saved.selection);
   const anchor=answer.querySelectorAll<HTMLElement>(':is(.markdown,.trace-markdown) > *')[saved.index]||answer;
   const delta=anchor.getBoundingClientRect().top-saved.viewport.getBoundingClientRect().top-saved.offset;
-  // Near the top there may be too little scroll range to absorb a folded
-  // trace. Retain just that visible space above the answer in this session.
-  if(this.element&&delta < -saved.viewport.scrollTop-.5){
-   this.element.style.paddingBlockStart=((parseFloat(this.element.style.paddingBlockStart)||0)-delta-saved.viewport.scrollTop)+'px';
-  }
+  // Preserve the reading position within the available scroll range as the trace folds.
   if(Math.abs(delta)>.5)saved.viewport.scrollTop+=delta;
  }
  render(){return <div className="turn-response" ref={this.setElement}>{this.props.children}</div>;}

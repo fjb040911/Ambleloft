@@ -30,10 +30,13 @@ import type {NavTask} from './WorkspaceNavigation';
 import ProviderSettings from './ProviderSettings';
 export const settingsGroups=[
  {name:'设置',items:[{id:'general',label:'通用',icon:Settings},{id:'conversations',label:'任务',icon:MessageCircle},{id:'notifications',label:'通知',icon:NotificationSettingsIcon},{id:'accounts',label:'账号',icon:ShieldCheck},{id:'updates',label:'版本与更新',icon:Settings},{id:'storage',label:'存储空间',icon:Database}]},
- {name:'集成',items:[{id:'apps',label:'连接',icon:PlugZap}]},
+ {name:'集成',items:[{id:'apps',label:'连接',icon:PlugZap},{id:'computer-use',label:'Computer Use',icon:Monitor}]},
  {name:'模型服务',items:[{id:'providers',label:'模型提供商',icon:Cloud}]},
 ];
 export default function SettingsWorkspace({connectorLaunch,consumeConnector,openLibrary,windowsDesktop=false,initialSkillId,section,setSection,workspace,save,back,archived,restore,remove,catalog,refresh,busy}:{connectorLaunch?:ConnectorLaunch;consumeConnector():void;openLibrary?(kind:'skill'|'extension',entityId?:string):void;windowsDesktop?:boolean;initialSkillId?:string;section:string;setSection(value:string):void;workspace:Workspace;save(update:Partial<Workspace>):Promise<void>;back():void;archived:NavTask[];restore(task:NavTask):Promise<void>;remove(task:NavTask):Promise<void>;catalog:ProviderCatalog;refresh():Promise<void>;busy:boolean}){
+ const [nativeResult,setNativeResult]=useState('');
+ const [drivers,setDrivers]=useState<Awaited<ReturnType<import('./OfficeSession').ComputerUseAPI['capabilities']>>>();
+ useEffect(()=>{if(section==='computer-use')void window.desktop?.computerUse?.capabilities().then(setDrivers).catch(()=>setDrivers(undefined));},[section]);
  const initialExtensionId=section.startsWith('plugins:')?section.slice(8):undefined;
  if(initialExtensionId)section='plugins';
  useEffect(()=>{if(openLibrary&&(section==='plugins'||section==='skills'))openLibrary(section==='skills'?'skill':'extension',section==='skills'?initialSkillId:initialExtensionId);},[section,initialSkillId,initialExtensionId]);
@@ -74,6 +77,7 @@ export default function SettingsWorkspace({connectorLaunch,consumeConnector,open
  </>}{error&&<Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}<Button variant="outline" disabled={pending} onClick={dismissDelete}>{t("取消")}</Button><Button variant="destructive" disabled={pending||!impact} onClick={()=>void act(async()=>{await window.desktop!.removeProvider(provider.id!,impact!.replacementId);await refresh();setDeleting(null);})}>{t("确认删除服务")}</Button></ManagementDialog>}</SettingsCard>)}</>}</>}
  {section==='storage'&&<StorageSettings/>}
  {section==='updates'&&<UpdateCard preferences/>}
+ {section==='computer-use'&&<><h1>Computer Use</h1><SettingsCard title="浏览器与系统权限"><p>在本地任务对话中输入网页地址并授权。暂停后可直接在浏览器窗口接管操作。</p>{drivers?<><p>浏览器 · {drivers.browser}</p><p>原生桌面操作 · {drivers.platform==='darwin'?'已授权窗口的文本填写与按钮':drivers.platform==='win32'?'已授权窗口的 UIA 文本填写与按钮':'平台不可用'}</p><Button variant="outline" disabled={pending} onClick={()=>void act(async()=>{const result=await window.desktop!.computerUse!.probe();setNativeResult('语义读取 · '+result.accessibility+'　窗口截图 · '+result.capture);})}>检查当前应用窗口权限</Button><p role="status">{nativeResult}</p>{drivers.appGrants?.map(grant=><p key={grant.key}>{grant.name} · 已允许读取窗口 <Button variant="outline" disabled={pending} onClick={()=>void act(async()=>{const appGrants=await window.desktop!.computerUse!.revokeApp(grant.key);setDrivers({...drivers,appGrants});})}>撤销授权</Button></p>)}{drivers.platform==='darwin'&&<p>辅助功能 · {drivers.accessibility}　屏幕录制 · {drivers.screen}</p>}</>:<p>无法读取桌面驱动状态</p>}</SettingsCard></>}
  {section==='apps'&&<ConnectorMarket launch={connectorLaunch} consume={consumeConnector}/>}
 
  </main></div>{leaveAction&&<ManagementDialog title={t('放弃未保存的修改？')} busy={false} close={()=>setLeaveAction(null)}><p>{t('离开后，本次未保存的修改将丢失。')}</p><div className="flex justify-end gap-2"><Button variant="outline" onClick={()=>setLeaveAction(null)}>{t('继续编辑')}</Button><Button variant="destructive" onClick={()=>{const proceed=leaveAction;setLeaveAction(null);proceed();}}>{t('放弃修改')}</Button></div></ManagementDialog>}</div>;

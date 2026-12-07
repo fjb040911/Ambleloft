@@ -10,7 +10,7 @@ import type {AgentRun} from './types';
 import {t} from './i18n';
 
 // shadcn AI Elements Confirmation composition: Item + Button.
-export default function ApprovalCard({approval,disabled,pending,error,decide}:{approval:AgentRun['approvals'][number];disabled:boolean;pending?:'accept'|'decline';error?:string;decide(decision:'accept'|'decline'):void}){
+export default function ApprovalCard({approval,disabled,pending,error,decide}:{approval:AgentRun['approvals'][number];disabled:boolean;pending?:'accept'|'decline';error?:string;decide(decision:'accept'|'decline',remember?:boolean):void}){
  const [details,setDetails]=useState(false),detailsId=useId();const {status,copy}=useCopyFeedback('复制命令');
  let params:Record<string,unknown>={},raw=approval.detail;
  try{const value=JSON.parse(raw);if(value&&typeof value==='object'&&!Array.isArray(value))params=value;raw=JSON.stringify(value,null,2);}catch{/* Keep unstructured requests inspectable. */}
@@ -31,7 +31,7 @@ export default function ApprovalCard({approval,disabled,pending,error,decide}:{a
   </ItemContent>
   <ItemFooter className="flex-wrap gap-2">
    <Button variant="ghost" size="sm" aria-expanded={details} aria-controls={detailsId} onClick={()=>setDetails(value=>!value)}>{t(details?'收起请求详情':'查看请求详情')}</Button>
-   <ItemActions className="ml-auto"><Button variant="outline" size="sm" disabled={disabled} onClick={()=>decide('decline')}>{pending==='decline'&&<Spinner/>}{t(pending==='decline'?'正在拒绝…':'拒绝')}</Button><Button size="sm" disabled={disabled} onClick={()=>decide('accept')}>{pending==='accept'&&<Spinner/>}{t(pending==='accept'?'正在批准…':'批准本次')}</Button></ItemActions>
+   <ItemActions className="ml-auto">{approval.method==='computerUse/app/requestApproval'&&<Button variant="outline" size="sm" disabled={disabled} onClick={()=>decide('accept',true)}>允许并记住此应用</Button>}<Button variant="outline" size="sm" disabled={disabled} onClick={()=>decide('decline')}>{pending==='decline'&&<Spinner/>}{t(pending==='decline'?'正在拒绝…':'拒绝')}</Button><Button size="sm" disabled={disabled} onClick={()=>decide('accept')}>{pending==='accept'&&<Spinner/>}{t(pending==='accept'?'正在批准…':'批准本次')}</Button></ItemActions>
   </ItemFooter>
   {details&&<ItemContent id={detailsId} role="region" aria-label={t('授权请求详情')} className="w-full basis-full min-w-0">
    <ItemTitle>{t('授权请求详情')}</ItemTitle><ItemDescription className="line-clamp-none">{t('此授权仅用于当前请求，不会开启完全访问。')}</ItemDescription>

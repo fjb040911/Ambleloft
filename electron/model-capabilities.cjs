@@ -1,9 +1,9 @@
 const IMAGE_INPUT_VALUES=['unknown','supported','unsupported'];
-function normalizeModelImageInputs(value={}) {
-  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length>100)throw new Error('模型图片能力设置无效');
+function normalizeModelImageInputs(value={},label='模型图片能力') {
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length>100)throw new Error(label+'设置无效');
   const result={};
   for(const [model,capability] of Object.entries(value)){
-    if(!model.trim()||model.length>200||/[\r\n\x00]/.test(model)||!IMAGE_INPUT_VALUES.includes(capability))throw new Error('模型图片能力设置无效');
+    if(!model.trim()||model.length>200||/[\r\n\x00]/.test(model)||!IMAGE_INPUT_VALUES.includes(capability))throw new Error(label+'设置无效');
     Object.defineProperty(result,model,{value:capability,enumerable:true});
   }
   return result;

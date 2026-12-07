@@ -1,0 +1,53 @@
+name: Windows x64 Computer Use candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/ci-windows-computer-use-*']
+    paths-ignore: ['specs/**']
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: windows-2022
+    timeout-minutes: 50
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Compile Windows UI Automation helper
+        run: node scripts/prepare-computer-use.cjs
+      - name: Computer Use regressions
+        shell: pwsh
+        run: |
+          $tests = @(Get-ChildItem tests/computer-use-*.test.cjs -File | ForEach-Object FullName)
+          if (!$tests.Count) { throw 'No Computer Use regression suites found' }
+          node --test @tests
+          exit $LASTEXITCODE
+      - name: Build local x64 NSIS and ZIP candidates
+        run: npm run dist:win
+      - name: Verify the shipping ZIP payload and record candidate hashes
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $base = "release/Ambleloft-$version-windows-x64"
+          $payload = Join-Path $env:RUNNER_TEMP 'computer-use-candidate'
+          New-Item -ItemType Directory -Path $payload | Out-Null
+          tar -xf "$base.zip" -C $payload
+          if ($LASTEXITCODE) { throw 'Could not extract the candidate ZIP' }
+          node scripts/verify-computer-use-windows.cjs $payload
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "Verified Windows x64 candidate at commit $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($file in "$base.exe", "$base.zip") {
+            $hash = Get-FileHash $file -Algorithm SHA256
+            "$(Split-Path -Leaf $file) SHA-256 $($hash.Hash)" >> $env:GITHUB_STEP_SUMMARY
+            Write-Output "$(Split-Path -Leaf $file) SHA-256 $($hash.Hash)"
+          }

@@ -29,8 +29,8 @@ export type Theme = 'system' | 'light' | 'dark';
 export interface ModelLimits {contextWindow?:number;autoCompactTokenLimit?:number;maxOutputTokens?:number}
 export interface ProviderCatalog {removedIds?:string[];legacyDefaultRuns?:string[];defaultId:string|null;providers:ProviderConfig[]}
 export type ImageInputCapability = 'unknown'|'supported'|'unsupported';
-export interface ProviderConfig { id?:string; name?:string; models?:string[]; baseUrl: string; model: string; executable: string; hasKey: boolean; configured: boolean; detectedExecutable?: string; bundledEngine?: boolean; engineVersion?: string; engineError?: string; protocol?: 'auto'|'responses'|'chat'; webSearch?: 'disabled'|'live'; reasoningSummary?: boolean; limits?:ModelLimits; modelLimits?:Record<string,ModelLimits>; modelImageInputs?:Record<string,ImageInputCapability> }
-export interface ProviderInput { id?:string; create?:boolean; name?:string; models?:string[]; baseUrl: string; model: string; executable: string; apiKey?: string; clearKey?: boolean; protocol?: 'auto'|'responses'|'chat'; webSearch?: 'disabled'|'live'; reasoningSummary?: boolean; limits?:ModelLimits; modelLimits?:Record<string,ModelLimits>; modelImageInputs?:Record<string,ImageInputCapability> }
+export interface ProviderConfig { id?:string; name?:string; models?:string[]; baseUrl: string; model: string; executable: string; hasKey: boolean; configured: boolean; detectedExecutable?: string; bundledEngine?: boolean; engineVersion?: string; engineError?: string; protocol?: 'auto'|'responses'|'chat'; webSearch?: 'disabled'|'live'; reasoningSummary?: boolean; limits?:ModelLimits; modelLimits?:Record<string,ModelLimits>; modelImageInputs?:Record<string,ImageInputCapability>; modelToolCalls?:Record<string,ImageInputCapability> }
+export interface ProviderInput { id?:string; create?:boolean; name?:string; models?:string[]; baseUrl: string; model: string; executable: string; apiKey?: string; clearKey?: boolean; protocol?: 'auto'|'responses'|'chat'; webSearch?: 'disabled'|'live'; reasoningSummary?: boolean; limits?:ModelLimits; modelLimits?:Record<string,ModelLimits>; modelImageInputs?:Record<string,ImageInputCapability>; modelToolCalls?:Record<string,ImageInputCapability> }
 export interface TurnTiming { startedAt: string; entry?: 'new' | 'continuation'; firstResponseMs?: number; workerStartedMs?: number; firstToolMs?: number; finishedAt?: string; durationMs?: number; outcome?: 'completed' | 'failed' | 'interrupted' }
 export interface TaskPlan {turnKey:string;explanation:string;steps:{step:string;status:'pending'|'inProgress'|'completed'}[]}
 export interface DeliveredFile {kind?:'delivery'|'change';title?:string;id:string;turnKey:string;path:string;name:string;size:number;modifiedAt:string}
@@ -41,6 +41,7 @@ export type ModelChoice={providerId?:string;model:string};
 export interface ModelChange {id:string;turnKey?:string;requested:ModelChoice;previous:ModelChoice;state:'switching'|'configured'|'applied'|'failed';effective:ModelChoice|null;error?:string;startedAt?:string;finishedAt?:string}
 export interface PermissionChange {id:string;requested:'default'|'full';previous:'default'|'full';state:'switching'|'applied'|'configured'|'failed';effective:'default'|'full'|null;error?:string;startedAt?:string;finishedAt?:string}
 export interface AgentRun {
+  desktopActivity?:{turn:string;app:string};
   followDefaultProvider?:boolean;
   startingSubagents?:boolean;
   originHandoff?:{id:string;originConversationId:string;mode:'investigate'|'implement'};
@@ -77,6 +78,7 @@ declare global {
   interface Window {
     desktop?: {
       readonly platform?: string;
+      computerUse?:import('./OfficeSession').ComputerUseAPI;
       storage?:{reasoningPreview():Promise<import('./ReasoningStorage').ReasoningPreview>;cleanReasoning(tokens:string[]):Promise<{bytes:number;skipped:number}>;snapshot():Promise<import('./StorageSettings').StorageSnapshot>;clean(input:import('./StorageSettings').Cleanup):Promise<{freed:number;skipped:number}>;open():Promise<string>};
       retrySave?(id:string):Promise<void>;
       updates?: {update():Promise<import('./Updates').UpdateState>;schedule(version:string):Promise<import('./Updates').UpdateState>;cancelSchedule():Promise<import('./Updates').UpdateState>;snapshot():Promise<import('./Updates').UpdateState>;check():Promise<import('./Updates').UpdateState>;download():Promise<import('./Updates').UpdateState>;cancel():Promise<import('./Updates').UpdateState>;restart(version:string):Promise<import('./Updates').UpdateState>;preferences(input:{autoCheck?:boolean;autoDownload?:boolean}):Promise<import('./Updates').UpdateState>;onChanged(listener:(state:import('./Updates').UpdateState)=>void):()=>void};
@@ -170,7 +172,7 @@ declare global {
       switchRunPermission?(input:{runId:string;permission:'default'|'full';confirmed?:boolean}):Promise<PermissionChange>;
       stopRun(id: string): Promise<void>;
       answerRun(input:{runId:string;requestId:string;answers:Record<string,string>}):Promise<void>;
-      approveRun(input: { runId: string; approvalId: string; decision: 'accept' | 'decline' }): Promise<void>;
+      approveRun(input: { runId: string; approvalId: string; decision: 'accept' | 'decline'; remember?:boolean }): Promise<void>;
       onRunEvent?(callback:(event:unknown)=>void):()=>void;
       onRun(callback: (run: AgentRun) => void): () => void;
       openWindowMenu?(): Promise<void>;

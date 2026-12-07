@@ -18,7 +18,7 @@ const updateTest = require('../package.json').ambleloftUpdateTest === true;
 app.setName(updateTest ? 'Ambleloft Update Test' : 'Ambleloft');
 // Keep the legacy profile path so renaming the product preserves sessions and encrypted credentials.
 // Keep Electron's explicit test/profile switch usable.
-if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), updateTest ? 'Ambleloft Update Test' : 'Atelier'));
+if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), updateTest ? 'Ambleloft Update Test' : require('../package.json').ambleloftLocalCandidate === true ? 'Ambleloft Local Candidate' : 'Atelier'));
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 let pageHost;let taskApps;let profileId;let terminals;let ssh;
@@ -550,6 +550,36 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('storage:reasoning-clean',(event,tokens)=>{
     authorize(event);checkRuntime();return serializeStorage(()=>historicalReasoning.clean(runtime,spaceService,database,tokens));
+  });
+  ipcMain.handle('computer-use:windows',event=>{
+    authorize(event);return require('../core/computer-use/native-driver.cjs').listWindows();
+  });
+  ipcMain.handle('computer-use:probe',event=>{
+    const owner=authorize(event);return require('../core/computer-use/capabilities.cjs').probe(owner.window,app);
+  });
+  const appGrants=()=>new (require('../core/computer-use/app-grants.cjs').AppGrants)(runtime.directory);
+  ipcMain.handle('computer-use:revoke-app',(event,key)=>{authorize(event);checkRuntime();appGrants().revoke(key);return appGrants().list();});
+  ipcMain.handle('computer-use:capabilities',event=>{
+    authorize(event);return {...require('../core/computer-use/capabilities.cjs').capabilities(require('electron')),appGrants:appGrants().list()};
+  });
+  ipcMain.handle('computer-use:office',async(event,input)=>{
+    const owner=authorize(event);checkRuntime();
+    const run=runtime.runs.find(r=>r.id===input?.runId);
+    const service=runtime.computerUse;
+    const project=run?.projectId?(await store.read()).projects.find(p=>p.id===run.projectId):null;
+    if(!run||run.archivedAt||run.remote||run.collaboration||run.employee||run.projectId&&(!project||project.type==='ssh')){
+      if(run)await service.closeRun(run.id);
+      return {available:false,session:null};
+    }
+    const existing=service.get(run.id,owner.id);
+    if(existing&&existing.project!==run.projectId)await service.closeRun(run.id);
+    if(input.action==='status')return service.snapshot(run.id,owner.id,run.projectId);
+    if(input.action==='open'){
+      if([...runtime.contexts.values()].some(c=>c.run?.id===run.id&&!c.done))throw Error('请先结束当前轮次');
+      if(!owner.computerUseCleanupRegistered){owner.computerUseCleanupRegistered=true;owner.window.webContents.once('destroyed',()=>void service.closeOwner(owner.id));}
+      return service.open(run.id,owner.id,run.projectId,input.target,input.images===true,owner.window);
+    }
+    return service.action(run.id,owner.id,input.sessionId,input.action,['allowRead','allowReadImage'].includes(input.action)?input.recipient:input.value);
   });
   ipcMain.handle('agent:list', event => { authorize(event); checkRuntime(); return runtime.runs.map(summary); });
   ipcMain.handle('agent:composer-status',(event,input)=>{authorize(event);checkRuntime();return input?.kind==='discussion'?require('./composer-discussion.cjs').status(spaceService,input):require('./composer-start.cjs').status(runtime,input);});
