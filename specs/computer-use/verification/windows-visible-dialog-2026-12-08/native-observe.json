@@ -1,0 +1,32 @@
+{
+  "readOnly": true,
+  "results": [
+    {
+      "hwnd": 253431182,
+      "title": "选项",
+      "focused": true,
+      "probeExitCode": 0,
+      "visibleDialogTitles": [
+        "选项"
+      ],
+      "publicDialogButtons": [
+        {
+          "label": "确定",
+          "role": "UIA Button"
+        },
+        {
+          "label": "取消",
+          "role": "UIA Button"
+        }
+      ]
+    },
+    {
+      "hwnd": 983646,
+      "title": "QA-WPS-Options.rtf - WPS Office",
+      "focused": false,
+      "probeExitCode": 0,
+      "visibleDialogTitles": [],
+      "publicDialogButtons": []
+    }
+  ]
+}

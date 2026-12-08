@@ -1,0 +1,47 @@
+{
+    "session":  1,
+    "qaHostIntegritySid":  "S-1-16-12288",
+    "foregroundInWpsOwnerChain":  true,
+    "foreground":  {
+                       "hwnd":  253431182,
+                       "title":  "选项",
+                       "visible":  true,
+                       "win32Class":  "bosa_sdm_Microsoft Office Word 11.0",
+                       "owner":  983646,
+                       "rootOwner":  983646,
+                       "sameProcessAsMain":  false,
+                       "wpsExecutableName":  true
+                   },
+    "main":  {
+                 "hwnd":  983646,
+                 "title":  "QA-WPS-Options.rtf - WPS Office",
+                 "visible":  true,
+                 "win32Class":  "OpusApp",
+                 "owner":  0,
+                 "rootOwner":  983646,
+                 "sameProcessAsMain":  true,
+                 "wpsExecutableName":  true
+             },
+    "visibleOwned":  [
+                         {
+                             "hwnd":  253431182,
+                             "title":  "选项",
+                             "visible":  true,
+                             "win32Class":  "bosa_sdm_Microsoft Office Word 11.0",
+                             "owner":  983646,
+                             "rootOwner":  983646,
+                             "sameProcessAsMain":  false,
+                             "wpsExecutableName":  true
+                         },
+                         {
+                             "hwnd":  10422054,
+                             "title":  "[redacted]",
+                             "visible":  true,
+                             "win32Class":  "KLiteMainWindowShadowBorder",
+                             "owner":  983646,
+                             "rootOwner":  983646,
+                             "sameProcessAsMain":  true,
+                             "wpsExecutableName":  true
+                         }
+                     ]
+}
