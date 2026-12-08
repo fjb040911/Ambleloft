@@ -133,9 +133,10 @@ app.whenReady().then(async () => {
     epoch:require('node:crypto').randomUUID(),findRun:id=>runtime.runs.find(run=>run.id===id),
     windows:()=>windows.forProfile(profileId),project:run=>pageRun(run)
   });
+  const fileApplications=require('./file-applications.cjs').createFileApplications({getIcon:async file=>(await app.getFileIcon(file,{size:'small'})).toDataURL()});
   const services=require('../core/services.cjs').createCoreServices({
     directory:app.getPath('userData'),database,encryption:createSecureStorage(app,safeStorage),
-    fileApplications:require('./file-applications.cjs').createFileApplications({getIcon:async file=>(await app.getFileIcon(file,{size:'small'})).toDataURL()}),
+    fileApplications,
     publish:run=>runPublication.publish(run),publishChanges:(run,items)=>runPublication.publish(run,items)
   });
   store=services.workspace;runtime=services.tasks;ssh=services.ssh;
@@ -558,9 +559,51 @@ app.whenReady().then(async () => {
     const owner=authorize(event);return require('../core/computer-use/capabilities.cjs').probe(owner.window,app);
   });
   const appGrants=()=>new (require('../core/computer-use/app-grants.cjs').AppGrants)(runtime.directory);
-  ipcMain.handle('computer-use:revoke-app',(event,key)=>{authorize(event);checkRuntime();appGrants().revoke(key);return appGrants().list();});
-  ipcMain.handle('computer-use:capabilities',event=>{
-    authorize(event);return {...require('../core/computer-use/capabilities.cjs').capabilities(require('electron')),appGrants:appGrants().list()};
+  async function resolveGrantApp(name,selectedPath=false){
+    const probe=require('../core/computer-use/capabilities.cjs').executablePath(app);
+    const exec=require('node:util').promisify(require('node:child_process').execFile);
+    return JSON.parse((await exec(probe,[selectedPath?'describe-app':'resolve-app',name],{timeout:10000,windowsHide:true})).stdout);
+  }
+  async function listAppGrants(){
+    const grants=appGrants();
+    const legacy=grants.list().filter(item=>item.scope&&!item.appPath);
+    if(legacy.length){
+      const catalog=await provider.list();
+      for(const item of legacy){
+        try{
+          const resolved=await resolveGrantApp(item.name);
+          resolved.hash=await require('../core/computer-use/app-task.cjs').signatureHash(resolved.path);
+          grants.migrateSettings(resolved,catalog.providers);
+        }catch{/* Keep an unresolved legacy grant available for revocation. */}
+      }
+    }
+    return Promise.all(grants.list().map(async({key,name,scope,appPath,candidateImages})=>{
+      let icon;
+      try{
+        const file=appPath||(await resolveGrantApp(name)).path;
+        icon=(await fileApplications.describe(file)).icon;
+      }catch{/* The application may have moved or been removed. */}
+      return {key,name,scope,icon,candidateImages};
+    }));
+  }
+  ipcMain.handle('computer-use:allow-app',async(event,candidateImages)=>{
+    const owner=authorize(event);checkRuntime();
+    const win=process.platform==='win32';
+    if(!require('../core/computer-use/capabilities.cjs').supportsChatDesktop())throw Error('当前平台暂不支持普通聊天操作应用');
+    const choice=await hostDialog('showOpenDialog',owner.window,{title:'添加始终允许操作的应用',message:'本地聊天可以操作此应用并向当前模型发送窗口文字。区分候选控件时，支持图片的模型也会收到局部截图。',defaultPath:win?process.env.ProgramFiles:'/Applications',properties:['openFile'],filters:[{name:'应用程序',extensions:[win?'exe':'app']}]});
+    if(choice.canceled||!choice.filePaths.length)return listAppGrants();
+    const selected=await require('node:fs/promises').realpath(choice.filePaths[0]);
+    const name=path.basename(selected,win?'.exe':'.app');
+    const resolved=await resolveGrantApp(win?selected:name,win);
+    if(resolved.path!==selected)throw Error('所选应用与安装位置不匹配');
+    resolved.hash=await require('../core/computer-use/app-task.cjs').signatureHash(selected);
+    const grants=appGrants();
+    grants.save(grants.settingsKey(resolved),name,'本地聊天',selected,!win || candidateImages===true);
+    return listAppGrants();
+  });
+  ipcMain.handle('computer-use:revoke-app',async(event,key)=>{authorize(event);checkRuntime();appGrants().revoke(key);return listAppGrants();});
+  ipcMain.handle('computer-use:capabilities',async event=>{
+    authorize(event);return {...require('../core/computer-use/capabilities.cjs').capabilities(require('electron')),appGrants:await listAppGrants()};
   });
   ipcMain.handle('computer-use:office',async(event,input)=>{
     const owner=authorize(event);checkRuntime();

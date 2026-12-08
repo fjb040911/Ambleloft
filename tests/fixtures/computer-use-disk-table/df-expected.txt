@@ -1,0 +1,12 @@
+disk0 40G 10G 30G 25% /data/0
+disk1 40G 10G 30G 25% /data/1
+disk2 40G 10G 30G 25% /data/2
+disk3 40G 10G 30G 25% /data/3
+disk4 40G 10G 30G 25% /data/4
+disk5 40G 10G 30G 25% /data/5
+disk6 40G 10G 30G 25% /data/6
+disk7 40G 10G 30G 25% /data/7
+disk8 40G 10G 30G 25% /data/8
+disk9 40G 10G 30G 25% /data/9
+disk10 40G 10G 30G 25% /data/10
+disk11 40G 10G 30G 25% /data/11

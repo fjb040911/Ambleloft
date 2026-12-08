@@ -4,17 +4,35 @@ import Carbon
 import ScreenCaptureKit
 import Vision
 
+// Require a structured shell prompt and a separate, observed insertion point.
+let shellPromptPattern = #"^(?:[\w.-]+@[\w.-]+(?::|\s+)[^#$%]*|(?:bash|zsh|sh)-[0-9.]+)[#$%]"#
+func promptPrefix(_ line:String)->Range<String.Index>? {
+    line.range(of:shellPromptPattern,options:.regularExpression)
+}
+func isEmptyPrompt(_ line:String)->Bool {
+    guard let prefix=promptPrefix(line) else{return false}
+    return line[prefix.upperBound...].allSatisfy{$0==" "}
+}
 @available(macOS 14.0, *)
 struct WindowFrame {
     let image: CGImage
     let bounds: CGRect
 
-    static func capture(_ window: NativeWindow) async throws -> WindowFrame {
+    static func capture(_ window: NativeWindow, detail:Bool=false) async throws -> WindowFrame {
+        if CommandLine.arguments.contains("--host-capture") {
+            reply(["hostCapture":true,"owner":window.owner,"detail":detail] as [String:Any])
+            guard let line=readLine(),let r=(try? JSONSerialization.jsonObject(with:Data(line.utf8))) as? [String:Any],
+                  let base64=r["png"] as? String,let data=Data(base64Encoded:base64),
+                  let image=NSBitmapImageRep(data:data)?.cgImage,
+                  let x=r["x"] as? CGFloat,let y=r["y"] as? CGFloat,let w=r["width"] as? CGFloat,let h=r["height"] as? CGFloat,
+                  w>0,h>0 else {throw NSError(domain:"hostCapture",code:1)}
+            return WindowFrame(image:image,bounds:CGRect(x:x,y:y,width:w,height:h))
+        }
         let content=try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:true)
         guard let selected=content.windows.first(where: {
             $0.windowID==window.id && $0.owningApplication?.processID==window.owner && $0.title==window.name
         }),selected.frame.width>0,selected.frame.height>0 else {throw NSError(domain:"window",code:1)}
-        let bounds=selected.frame, scale=min(1,1000/max(bounds.width,bounds.height))
+        let bounds=selected.frame, scale=detail ? min(CGFloat(2),3000/max(bounds.width,bounds.height)) : min(1,1000/max(bounds.width,bounds.height))
         let config=SCStreamConfiguration()
         config.width=max(1,Int(bounds.width*scale));config.height=max(1,Int(bounds.height*scale))
         config.showsCursor=false;config.ignoreShadowsSingleWindow=true
@@ -37,7 +55,7 @@ struct WindowFrame {
             .sorted{$0.boundingBox.minX<$1.boundingBox.minX}
         guard let first=row.first,first.boundingBox.minX<0.06 else{return nil}
         let line=row.compactMap{$0.topCandidates(1).first?.string}.joined(separator:" ")
-        guard line.range(of:#"^[\w.-]+@[\w.-]+:[^#$]*[#$]"#,options:.regularExpression) != nil else{return nil}
+        guard promptPrefix(line) != nil else{return nil}
         guard let last=row.last,let caret=terminalCaret(after:last.boundingBox) else{return nil}
         // Render only source pixels before the measured cursor, with blank padding.
         // Masking the outline in place leaves antialiased pixels that resemble a pipe.
@@ -93,7 +111,7 @@ struct WindowFrame {
             }
         }
         let cleanLine=words.compactMap{$0.topCandidates(1).first?.string}.joined(separator:" ")
-        if cleanLine.last=="#" || cleanLine.last=="$" {
+        if isEmptyPrompt(cleanLine) {
             // Vision may omit a standalone punctuation token after the prompt.
             // Test for a separated trailing glyph before accepting an empty line.
             func ink(_ x:Int,_ y:Int)->Bool {
@@ -181,12 +199,10 @@ extension NativeWindow {
               Self.attribute(element,kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else{return nil}
         return element
     }
-    // Use the visual input path only for an actual no-value response from a
-    // Termius session window. AX errors, secure controls and dialogs fail closed.
+    // Use the visual input path only for an actual no-value response from the
+    // selected standard window. AX errors, secure controls and dialogs fail closed.
     var isCanvasTerminal:Bool {
-        guard NSRunningApplication(processIdentifier:owner)?.bundleIdentifier=="com.termius-dmg.mac",
-              name.hasPrefix("Termius - "),name.count>10,
-              let focused=Self.attribute(appElement,kAXFocusedWindowAttribute),CFEqual(focused,ax),
+        guard let focused=Self.attribute(appElement,kAXFocusedWindowAttribute),CFEqual(focused,ax),
               Self.attribute(ax,kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
               let children=Self.attribute(ax,kAXChildrenAttribute) as? [AXUIElement],
               !children.contains(where:{Self.attribute($0,kAXRoleAttribute) as? String == kAXSheetRole}),
@@ -195,7 +211,7 @@ extension NativeWindow {
         return AXUIElementCopyAttributeValue(appElement,kAXFocusedUIElementAttribute as CFString,&value) == .noValue
     }
 
-    // Termius exposes its terminal text field when its window becomes active.
+    // Some accessibility trees expose a semantic terminal input field.
     // selectedFocus already validates the AX window and excludes secure fields.
     var terminalInputFocus:AXUIElement? {
         guard let element=selectedFocus,
@@ -204,7 +220,36 @@ extension NativeWindow {
         return element
     }
 
-    private func box(_ el:AXUIElement)->CGRect? {
+    var queryFocusValid:Bool {
+        guard !IsSecureEventInputEnabled(),NSRunningApplication(processIdentifier:owner)?.isActive==true,
+              let focus=selectedFocus,let role=Self.attribute(focus,kAXRoleAttribute) as? String else{return false}
+        return CFEqual(focus,ax) || role==kAXTextAreaRole || terminalInputFocus != nil
+    }
+
+    // Read the focused insertion line only. Reject a selection, a caret in history
+    // or a caret inside existing input. The visible range limits disclosed output.
+    func terminalAX() -> (line:String,visible:String)? {
+        guard queryFocusValid,let focus=selectedFocus,
+              Self.attribute(focus,kAXRoleAttribute) as? String == kAXTextAreaRole,
+              let value=Self.attribute(focus,kAXValueAttribute) as? String else{return nil}
+        let text=value as NSString
+        func range(_ key:String)->NSRange? {
+            guard let attr=Self.attribute(focus,key),CFGetTypeID(attr)==AXValueGetTypeID() else{return nil}
+            var r=CFRange()
+            guard AXValueGetValue(attr as! AXValue,.cfRange,&r),r.location>=0,r.length>=0,
+                  r.location<=text.length,r.length<=text.length-r.location else{return nil}
+            return NSRange(location:r.location,length:r.length)
+        }
+        guard let caret=range(kAXSelectedTextRangeAttribute),caret.length==0,
+              let visible=range(kAXVisibleCharacterRangeAttribute),caret.location>=visible.location,
+              caret.location<=NSMaxRange(visible),text.substring(from:caret.location).allSatisfy({$0.isNewline}) else{return nil}
+        let shown=text.substring(with:NSRange(location:visible.location,length:caret.location-visible.location))
+        let line=shown.components(separatedBy:.newlines).last ?? ""
+        guard promptPrefix(line) != nil else{return nil}
+        return (line,shown)
+    }
+
+    func box(_ el:AXUIElement)->CGRect? {
         var p=CGPoint.zero,s=CGSize.zero
         guard let a=Self.attribute(el,kAXPositionAttribute),let b=Self.attribute(el,kAXSizeAttribute),
               CFGetTypeID(a)==AXValueGetTypeID(),CFGetTypeID(b)==AXValueGetTypeID(),
@@ -331,6 +376,55 @@ extension NativeWindow {
         return nil
     }
 
+    // Some card collections expose their items as draggable buttons. Bind the
+    // click to the item's exact name leaf, away from accessory buttons.
+    func namedCollectionItem(_ name:String,at point:CGPoint)->AXUIElement? {
+        guard !name.isEmpty else{return nil}
+        func itemRole(_ element:AXUIElement)->Bool {
+            let role=Self.attribute(element,kAXRoleAttribute) as? String
+            return role==kAXRowRole || role=="AXListItem" ||
+                (role==kAXButtonRole && Self.attribute(element,kAXRoleDescriptionAttribute) as? String=="draggable")
+        }
+        func hasPeer(_ item:AXUIElement)->Bool {
+            guard let p=Self.attribute(item,kAXParentAttribute),CFGetTypeID(p)==AXUIElementGetTypeID() else{return false}
+            let parent=p as! AXUIElement
+            let peers=Self.attribute(parent,kAXChildrenAttribute) as? [AXUIElement] ?? []
+            if peers.contains(where:{!CFEqual($0,item) && itemRole($0)}) {return true}
+            guard peers.count==1,Self.attribute(parent,kAXRoleAttribute) as? String==kAXGroupRole,
+                  let g=Self.attribute(parent,kAXParentAttribute),CFGetTypeID(g)==AXUIElementGetTypeID(),
+                  let wrappers=Self.attribute(g as! AXUIElement,kAXChildrenAttribute) as? [AXUIElement] else{return false}
+            return wrappers.prefix(128).contains { wrapper in
+                guard !CFEqual(wrapper,parent),Self.attribute(wrapper,kAXRoleAttribute) as? String==kAXGroupRole,
+                      let children=Self.attribute(wrapper,kAXChildrenAttribute) as? [AXUIElement],children.count==1 else{return false}
+                return itemRole(children[0])
+            }
+        }
+        var queue=[ax],i=0,found:AXUIElement?
+        while i<queue.count && i<1000 {
+            let node=queue[i];i+=1
+            if itemRole(node),let rect=box(node),rect.contains(point),
+               let title=Self.attribute(node,kAXTitleAttribute) as? String,
+               title==name || title.hasPrefix(name+" "),
+               hasPeer(node) {
+                var path=[node],j=0,matched=false
+                while j<path.count && j<120 {
+                    let leaf=path[j];j+=1
+                    guard let bounds=box(leaf),bounds.contains(point) else{continue}
+                    let role=Self.attribute(leaf,kAXRoleAttribute) as? String
+                    guard CFEqual(leaf,node) || role==kAXStaticTextRole || role==kAXGroupRole else{continue}
+                    if !CFEqual(leaf,node),[kAXValueAttribute,kAXDescriptionAttribute,kAXTitleAttribute].contains(where:{Self.attribute(leaf,$0) as? String==name}) {matched=true}
+                    path.append(contentsOf:(Self.attribute(leaf,kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(120))
+                }
+                if matched {
+                    guard found==nil else{return nil}
+                    found=node
+                }
+            }
+            if queue.count<1000 {queue.append(contentsOf:(Self.attribute(node,kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(1000-queue.count))}
+        }
+        return queue.count<1000 ? found:nil
+    }
+
     func pointChecks(_ point:CGPoint)->[String:String] {
         var hit:AXUIElement?
         let result=AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit)
@@ -400,7 +494,7 @@ extension NativeWindow {
             guard let before=try frame.terminalPrompt() else{return false}
             let fresh=try await WindowFrame.capture(self)
             guard fresh.bounds==frame.bounds,let after=try fresh.terminalPrompt(),
-                  before.line==after.line,after.line.last.map({$0=="#" || $0=="$"})==true,abs(before.x-after.x)<0.005,abs(before.y-after.y)<0.005 else{return false}
+                  before.line==after.line,isEmptyPrompt(after.line),abs(before.x-after.x)<0.005,abs(before.y-after.y)<0.005 else{return false}
         }
         // Capture the identity once. A later focus change must stop this operation.
         let activatedInput = canvas ? terminalInputFocus : nil
@@ -459,7 +553,8 @@ extension NativeWindow {
             let setLocation=unsafeBitCast(symbol,to:SetWindowLocation.self)
             let count=op["action"]=="doublePoint" ? 2:1
             for index in 1...count {
-                for kind in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
+                let events:[NSEvent.EventType]=[.leftMouseDown,.leftMouseUp]
+                for kind in events {
                     let location=NSPoint(x:point.x-frame.bounds.minX,y:frame.bounds.maxY-point.y)
                     let event=NSEvent.mouseEvent(with:kind,location:location,modifierFlags:[],
                         timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:Int(id),context:nil,

@@ -12,7 +12,7 @@ module.exports = {
   asarUnpack: ['node_modules/node-pty/**/*'],
   files: ['dist/**/*', 'electron/**/*', 'core/**/*', 'package.json', '!node_modules/**/*', '!specs{,/**/*}', '!**/tooling-report{,/**/*}', '!**/outputs{,/**/*}', '!**/output{,/**/*}', '!**/test-results{,/**/*}', '!**/playwright-report{,/**/*}', '!**/coverage{,/**/*}', '!**/.cache{,/**/*}', '!docs{,/**/*}', '!tests{,/**/*}', '!scripts{,/**/*}', '!electron/office-worker.cjs', ...['playwright-core','@xterm/headless','@xterm/addon-serialize','ajv','fast-uri','fast-deep-equal','json-schema-traverse','require-from-string','ssh2','asn1','bcrypt-pbkdf','safer-buffer','tweetnacl','node-pty','openid-client','oauth4webapi','jose'].map(name=>({from:'node_modules/'+name,to:'node_modules/'+name,filter:['**/*']})), { from: 'node_modules/diff', to: 'node_modules/diff', filter: ['**/*'] }],
   extraResources: [
-    ...(process.platform==='darwin' && require('node:fs').existsSync(path.join(__dirname,'agent-desktop-darwin-arm64/agent-desktop')) ? [{from:'build/agent-desktop-darwin-${arch}',to:'tools/agent-desktop-darwin-${arch}'}] : []),
+    ...(process.platform==='darwin'?[{from:'build/window-capture.node',to:'tools/window-capture.node'}]:[]),
     ...(['darwin','win32'].includes(process.platform)?[{from:'build/computer-use-probe'+(process.platform==='win32'?'.exe':''),to:'tools/computer-use-probe'+(process.platform==='win32'?'.exe':'')}]:[]),
     { from: 'build/updater.cjs', to: 'tools/updater.cjs' },
     { from: 'build/workforce-graph.cjs', to: 'tools/workforce-graph.cjs' },
