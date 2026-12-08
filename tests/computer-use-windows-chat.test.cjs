@@ -43,7 +43,7 @@ for(const mode of ['visible-dialog','direct','semantic','ocr','ocr-visual','ocr-
     return {stdout:JSON.stringify({windows})};
   };
   const driver={
-    dispose(){},open:async()=>{},observe:async()=>({visibleDialogTitles:mode==='visible-dialog'?['Display Options']:[],documents:title==='Document1'&&observedWindow===123?[{role:'UIA Document',empty:true}]:[],
+    dispose(){},open:async()=>{},observe:async()=>({visibleDialogTitles:mode==='visible-dialog'?['显示选项']:[],documents:title==='Document1'&&observedWindow===123?[{role:'UIA Document',empty:true}]:[],
       elements:(observedWindow!==123?['文字','表格']:title==='Home'?['新建']:title==='新建文档'?(useOcr?['删除']:['新建空白','删除']):recovery && title==='Document1'?['工具栏']:['选项']).map((label,index)=>({id:String(index+1),role:label==='新建空白'?'UIA Custom':'UIA Button',label,action:'click'}))}),
     async observeWindowsPixels(_token,{matches,shareImages,visualLabel,discoverLabel}){
       if(recovery && title==='Document1'){
@@ -100,19 +100,19 @@ for(const mode of ['visible-dialog','direct','semantic','ocr','ocr-visual','ocr-
     if(id==='node:child_process')return {execFile};
     return load(id);
   },{platform:'win32'});
-  const task=mod.exports.createAppTask({directory},{turnKey:'t',run:{messages:[{id:'t',role:'user',text:mode==='visible-dialog'?'打开Display Options给我看':named?'使用 Editor 打开 Destination':'新建一个空白文字文档，再打开选项给我看'}]},
+  const task=mod.exports.createAppTask({directory},{turnKey:'t',run:{messages:[{id:'t',role:'user',text:mode==='visible-dialog'?'打开显示选项给我看':named?'使用 Editor 打开 Destination':'新建一个空白文字文档，再打开选项给我看'}]},
     config:{model:'test',modelImageInputs:{test:['ocr-visual','ocr-no-grant','visual-recovery','named-image','named-image-denied'].includes(mode)?'supported':'unknown'}}},{},()=>assert.fail('Unexpected approval'),()=>true);
   t.after(()=>task.dispose());
   const signal=new AbortController().signal;
   if(mode==='visible-dialog'){
     await task.call('computer_use_open_app',{},signal);
     const result=await task.call('computer_use_open_app',{app:'Editor'},signal);
-    assert.equal(task.receipt(result).displayedDestination,'Display Options');
+    assert.equal(task.receipt(result).displayedDestination,'显示选项');
     assert.deepEqual(result.observation.allowedActions,['observe']);
     assert.deepEqual(result.observation.items,[]);
     const controls=await task.call('computer_use_app_window',{action:'observe',inspectControls:true},signal);
     assert.equal(task.receipt(controls).displayedDestination,undefined);
-    assert.deepEqual(task.receipt(controls).visibleDialogs,['Display Options']);
+    assert.deepEqual(task.receipt(controls).visibleDialogs,['显示选项']);
     assert.equal(actionCount,0);
     return;
   }

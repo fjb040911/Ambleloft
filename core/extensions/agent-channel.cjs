@@ -27,7 +27,16 @@ async function createAgentChannel({list,invoke,tools,resource,skillCatalog,forms
    }
    else if(m.method==='tools/call'){
     const args=m.params?.arguments||{};let value,direct=false,typed=false;
-    if(desktopTask?.tools.some(t=>t.name===m.params.name))value=await desktopTask.call(m.params.name,args,abort.signal);
+    if(desktopTask?.tools.some(t=>t.name===m.params.name)){
+     value=await desktopTask.call(m.params.name,args,abort.signal);
+     const observation=value?.observation??value;
+     if(Array.isArray(observation?.candidateImages)){
+       const {candidateImages,...metadata}=observation;
+       const body=value.observation?{...value,observation:metadata}:metadata;
+       value={content:[{type:'text',text:JSON.stringify(body)},...candidateImages]};
+       typed=true;
+     }
+    }
     else if(computerUse&&['computer_use_observe','computer_use_preview_draft'].includes(m.params.name)){typed=true;value=await computerUse.call(m.params.name,args,abort.signal);}
     else if(collaboration&&m.params.name?.startsWith('space_'))value=await collaboration.call(m.params.name,args);
     else if(creation&&m.params.name?.startsWith('creation_'))value=await creation.call(m.params.name,args);
@@ -55,7 +64,7 @@ async function createAgentChannel({list,invoke,tools,resource,skillCatalog,forms
    if(!closed&&!abort.signal.aborted){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({jsonrpc:'2.0',id:m.id,result}));}
   }catch(error){if(!closed&&!abort.signal.aborted&&!res.destroyed){
    if(m?.method==='tools/call'&&m.id!==undefined){
-    const failure={code:error.code||'TOOL_ERROR',message:error.message||'工具执行未完成',...(error.fields?{fields:error.fields}:{})};
+    const failure={code:error.code||'TOOL_ERROR',message:error.message||'工具执行未完成',...(error.fields?{fields:error.fields}:{}),...(error.desktop?{desktop:error.desktop}:{})};
     res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{isError:true,content:[{type:'text',text:JSON.stringify(failure)}]}}));
    }else{res.writeHead(400);res.end();}
   }}finally{controllers.delete(abort);}
