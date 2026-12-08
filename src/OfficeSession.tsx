@@ -6,16 +6,15 @@ type Session={id:string;browser?:boolean;native?:boolean;visualInput?:boolean;na
 type Frame={id:string;width:number;height:number;url:string};
 type WindowInput={observationId:string;action:string;x?:number;y?:number;value?:string};
 type Snapshot={frame?:Frame;available:boolean;records?:{id:string;at:string;kind:string}[];session:Session|null};
-type Input={action:string;runId:string;target?:string|{kind:'playwright';url:string}|{kind:'native';id:string;name:string;driver?:string};images?:boolean;sessionId?:string;value?:string|WindowInput;recipient?:Recipient};
-export type ComputerUseAPI={revokeApp(key:string):Promise<{key:string;name:string}[]>;windows():Promise<{id:string;name:string}[]>;probe():Promise<{accessibility:string;capture:string}>;capabilities():Promise<{appGrants?:{key:string;name:string}[];agentDesktop?:boolean;platform:string;browser:string;accessibility:string;screen:string}>;office(input:Input):Promise<Snapshot>};
-export default function OfficeSession({runId,active,archived,visible,vision,recipient,onPrompt}:{runId:string;active:boolean;archived:boolean;visible:boolean;vision:boolean;recipient:Recipient;onPrompt(text:string):void}){
+type Input={action:string;runId:string;target?:string|{kind:'playwright';url:string}|{kind:'native';id:string;name:string};images?:boolean;sessionId?:string;value?:string|WindowInput;recipient?:Recipient};
+type Grant={key:string;name:string;scope?:string;icon?:string;candidateImages?:boolean};
+export type ComputerUseAPI={allowApp(candidateImages?:boolean):Promise<Grant[]>;revokeApp(key:string):Promise<{key:string;name:string}[]>;windows():Promise<{id:string;name:string}[]>;probe():Promise<{accessibility:string;capture:string}>;capabilities():Promise<{appGrantScope?:'application';appSettingsAvailable?:boolean;appGrants?:Grant[];platform:string;browser:string;accessibility:string;screen:string}>;office(input:Input):Promise<Snapshot>};
+export default function OfficeSession({onClose,runId,active,archived,visible,vision,recipient,onPrompt}:{onClose?():void;runId:string;active:boolean;archived:boolean;visible:boolean;vision:boolean;recipient:Recipient;onPrompt(text:string):void}){
  const api=window.desktop?.computerUse;
  const [snapshot,setSnapshot]=useState<Snapshot>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [target,setTarget]=useState('授权网页'),[url,setUrl]=useState(''),[images,setImages]=useState(false),[manual,setManual]=useState('待办');
  const [windows,setWindows]=useState<{id:string;name:string}[]>([]),[selected,setSelected]=useState('');
- const [agentAvailable,setAgentAvailable]=useState(false),[driver,setDriver]=useState('builtin');
- useEffect(()=>{if(api)void api.capabilities().then(c=>setAgentAvailable(c.agentDesktop===true)).catch(()=>setAgentAvailable(false));},[api]);
- const web=target==='授权网页'||target==='本机 Chrome / Edge';
+ const web=target==='授权网页';
  const native=windows.find(w=>w.id===selected);
  async function chooseWindows(){try{setError('');setWindows(await api!.windows());setSelected('');}catch(e){setError(String(e));}}
  useEffect(()=>{if(!api||archived||!visible)return;let live=true;let timer:ReturnType<typeof setTimeout>;
@@ -24,12 +23,12 @@ export default function OfficeSession({runId,active,archived,visible,vision,reci
  },[api,runId,archived,visible]);
  if(!api||archived||!snapshot?.available)return null;
  const s=snapshot.session;
- async function act(action:string,value?:string|WindowInput){setBusy(true);setError('');try{const result=await api!.office({action,runId,target:target==='本机 Chrome / Edge'?{kind:'playwright',url}:target==='原生窗口'&&native?{kind:'native',...native,driver}:target==='授权网页'?url:target,images:vision&&images,sessionId:s?.id,value,recipient});setSnapshot(result);return result;}catch(e){setError(String(e));}finally{setBusy(false);}}
+ async function act(action:string,value?:string|WindowInput){setBusy(true);setError('');try{const result=await api!.office({action,runId,target:target==='原生窗口'&&native?{kind:'native',...native}:target==='授权网页'?url:target,images:vision&&images,sessionId:s?.id,value,recipient});setSnapshot(result);return result;}catch(e){setError(String(e));}finally{setBusy(false);}}
  const button=(label:string,action:string,value?:string,disabled=false)=><Button size="sm" variant="outline" disabled={(busy&&action!=='end')||disabled} onClick={()=>void act(action,value)}>{label}</Button>;
- return <section aria-label="Computer Use" className="rounded-lg border p-3 space-y-2 text-sm"><strong>Computer Use</strong>
- {!s?<div className="flex flex-wrap gap-2 items-center"><label>目标 <select aria-label="目标" value={target} onChange={e=>setTarget(e.target.value)}><option>授权网页</option><option>本机 Chrome / Edge</option><option>原生窗口</option><option>任务登记</option><option>交付复核</option></select></label>
+ return <section aria-label="Computer Use" className="rounded-lg border p-3 space-y-2 text-sm"><div className="flex items-center justify-between"><strong>手动控制窗口</strong>{onClose&&<Button size="sm" variant="ghost" onClick={onClose}>收起</Button>}</div>
+ {!s?<div className="flex flex-wrap gap-2 items-center"><label>目标 <select aria-label="目标" value={target} onChange={e=>setTarget(e.target.value)}><option>授权网页</option><option>原生窗口</option><option>任务登记</option><option>交付复核</option></select></label>
  {web&&<label>站点地址 <Input type="url" value={url} placeholder="https://…" onChange={e=>setUrl(e.target.value)}/></label>}
- {target==='原生窗口'&&<>{agentAvailable&&<label>原生驱动 <select value={driver} onChange={e=>setDriver(e.target.value)}><option value="builtin">内置驱动</option><option value="agent-desktop">agent-desktop</option></select></label>}<Button variant="outline" onClick={()=>void chooseWindows()}>列出应用窗口</Button><label>应用窗口 <select aria-label="应用窗口" value={selected} onChange={e=>setSelected(e.target.value)}><option value="">请选择</option>{windows.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label></>}
+ {target==='原生窗口'&&<><Button variant="outline" onClick={()=>void chooseWindows()}>列出应用窗口</Button><label>应用窗口 <select aria-label="应用窗口" value={selected} onChange={e=>setSelected(e.target.value)}><option value="">请选择</option>{windows.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label></>}
  {target!=='原生窗口'&&!vision&&<span>当前模型使用页面语义模式</span>}
  {target!=='原生窗口'&&vision&&<label><input type="checkbox" checked={images} onChange={e=>setImages(e.target.checked)}/> 允许模型查看此窗口截图</label>}{button('授权并打开窗口','open',undefined,active||(target==='原生窗口'&&!native)||(web&&!url.trim()))}
  <p>{web?'授权范围为该地址的整个同源站点。每次读取会把当前页面的控件名称和标题发送给当前模型。填写和点击均需逐项确认。':target==='原生窗口'?'每次读取限所选窗口，每项操作需确认。窗口名称变化后需重新授权。':'授权模型读取本地状态表。结束会话将丢弃草稿。'}</p></div>:<>

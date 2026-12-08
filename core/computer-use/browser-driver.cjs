@@ -1,5 +1,4 @@
 'use strict';
-const {randomUUID} = require('node:crypto');
 
 function targetURL(raw) {
   if(typeof raw!=='string'||raw.length>4096)throw Error('网页地址无效');
@@ -116,33 +115,4 @@ function bounded(promise,signal,timeout=10000) {
   });
 }
 
-function createBrowser(target,parent,invalidate) {
-  const {BrowserWindow,session}=require('electron');
-  const partition=session.fromPartition('browser-'+randomUUID());
-  const allowed=raw=>{try{return targetURL(raw).origin===target.origin;}catch{return false;}};
-  partition.setPermissionRequestHandler((_wc,_permission,cb)=>cb(false));
-  partition.setPermissionCheckHandler(()=>false);
-  partition.setDevicePermissionHandler(()=>false);
-  partition.on('will-download',event=>event.preventDefault());
-  partition.webRequest.onBeforeRequest((request,cb)=>cb({cancel:request.resourceType==='subFrame'||!allowed(request.url)}));
-  partition.webRequest.onHeadersReceived((request,cb)=>{
-    const headers=request.responseHeaders || {};
-    const key=Object.keys(headers).find(k=>k.toLowerCase()==='content-security-policy') || 'Content-Security-Policy';
-    cb({responseHeaders:{...headers,[key]:[...(headers[key]||[]),"frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'self'; base-uri 'self'; connect-src 'self'"]}});
-  });
-  const win=new BrowserWindow({parent,width:980,height:720,show:false,autoHideMenuBar:true,
-    webPreferences:{session:partition,sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,devTools:false,disableDialogs:true,webviewTag:false}});
-  const wc=win.webContents;
-  wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
-  wc.setWindowOpenHandler(()=>({action:'deny'}));
-  wc.on('will-frame-navigate',event=>{if(!event.isMainFrame || !allowed(event.url))event.preventDefault();});
-  wc.on('will-redirect',(event,url)=>{if(!allowed(url))event.preventDefault();});
-  wc.on('did-start-navigation',(_event,_url,_inPlace,main)=>{if(main)invalidate();});
-  wc.on('did-navigate-in-page',(_event,_url,main)=>{if(main)invalidate();});
-  const evaluate=code=>wc.executeJavaScriptInIsolatedWorld(1001,[{code}]);
-  return {win,open:()=>bounded(win.loadURL(target.href)),observe:token=>evaluate('('+inspectPage.toString()+')('+JSON.stringify(token)+')'),
-    apply:({token,id,action,value})=>evaluate('globalThis.browserAction?.(...'+JSON.stringify([token,id,action,value,Date.now()+9500])+') === true'),
-    address:()=>{try{const url=new URL(wc.getURL());return url.origin+url.pathname;}catch{return target.origin;}},
-    capture:()=>wc.capturePage(),allowed:()=>allowed(wc.getURL())};
-}
-module.exports={targetURL,createBrowser,bounded,inspectPage};
+module.exports={targetURL,bounded,inspectPage};

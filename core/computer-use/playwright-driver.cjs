@@ -17,7 +17,7 @@ function createPlaywrightDriver(target,invalidate,onClose){
     return read && read===observation && !closed && !page.isClosed() && page.url()===read.url && allowed(read.url);
   }
   const executablePath=installedBrowser();
-  if(!executablePath)throw Error('本机未安装受支持的 Chrome 或 Edge，请选择内置 Chromium');
+  if(!executablePath)throw Error('本机未安装受支持的 Chrome 或 Edge');
   const allowed=url=>{try{return targetURL(url).origin===target.origin;}catch{return false;}};
   async function dispose(){
     closed=true;invalidateObservation();proxy?.close();await browser?.close().catch(()=>{});

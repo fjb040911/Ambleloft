@@ -16,7 +16,7 @@ class OfficeSessions {
  record(s,kind){if(s.browser)this.audit.append(s,kind);s.events.push({kind,at:new Date().toISOString(),status:s.status});if(s.events.length>100)s.events.shift();}
  async open(run,owner,project,target,images,parent){
   if(this.sessions.has(run)||[...this.sessions.values()].some(x=>x.owner===owner))throw Error('请选择一个目标并先结束已有会话');
-  if(!['任务登记','交付复核'].includes(target))return openBrowser(this,run,owner,project,target,images,parent);
+  if(!['任务登记','交付复核'].includes(target))return openBrowser(this,run,owner,project,target,images);
   const {BrowserWindow,session}=require('electron');
   if(!BrowserWindow||!process.versions.chrome)throw Error('缺少离线 Electron Chromium 运行时');
   const id=randomUUID(),partition=session.fromPartition('office-'+id);

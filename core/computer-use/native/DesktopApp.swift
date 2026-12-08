@@ -5,7 +5,8 @@ import Vision
 // Resolve local application names without reading any of their windows.
 func resolveDesktopApp(_ name:String) -> [String:Any]? {
     let fm=FileManager.default
-    let roots=["/Applications","/System/Applications",NSHomeDirectory()+"/Applications"]
+    let applicationDirectories=["/Applications","/System/Applications",NSHomeDirectory()+"/Applications"]
+    let roots=applicationDirectories.flatMap{[$0,$0+"/Utilities"]}
     var matches=[[String:Any]]()
     for root in roots {
         for entry in (try? fm.contentsOfDirectory(atPath:root)) ?? [] where entry.hasSuffix(".app") {
@@ -15,6 +16,7 @@ func resolveDesktopApp(_ name:String) -> [String:Any]? {
             func add(_ info:[String:Any]?) {
                 for key in ["CFBundleName","CFBundleDisplayName"] {if let n=info?[key] as? String,!n.isEmpty {names.append(n)}}
             }
+            names.append((fm.displayName(atPath:url.path) as NSString).deletingPathExtension)
             add(bundle.infoDictionary);add(bundle.localizedInfoDictionary)
             for lang in bundle.localizations {
                 if let path=bundle.path(forResource:"InfoPlist",ofType:"strings",inDirectory:nil,forLocalization:lang){
@@ -33,15 +35,38 @@ func resolveDesktopApp(_ name:String) -> [String:Any]? {
     return matches.count==1 ? matches[0] : nil
 }
 
-func appWindows(_ path:String) -> [[String:Any]] {
+func appWindows(_ path:String, restoreMinimized:Bool) -> [String:Any] {
     let pids=Set(NSWorkspace.shared.runningApplications.filter{$0.bundleURL?.resolvingSymlinksInPath().path==path}.map{$0.processIdentifier})
     let list=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
-    return list.compactMap { row in
+    let windows:[[String:Any]]=list.compactMap { row in
         guard let pid=row[kCGWindowOwnerPID as String] as? pid_t,pids.contains(pid),
               row[kCGWindowLayer as String] as? Int==0,let id=row[kCGWindowNumber as String] as? Int,
               let title=row[kCGWindowName as String] as? String,!title.isEmpty else{return nil}
-        return ["id":id,"pid":pid,"name":title]
+        var result:[String:Any]=["id":id,"pid":pid,"name":title]
+        if let focused=NativeWindow.attribute(AXUIElementCreateApplication(pid),kAXFocusedWindowAttribute),
+           let window=NativeWindow(CGWindowID(id),host:getpid(),expected:title),CFEqual(focused,window.ax){result["focused"]=true}
+        return result
     }
+    if !windows.isEmpty {return ["windows":windows]}
+    var reason = pids.isEmpty ? "notRunning" : "noVisibleWindow"
+    if !CGPreflightScreenCaptureAccess() {reason="screenPermission"}
+    else if !AXIsProcessTrusted() {reason="accessibilityPermission"}
+    else if restoreMinimized, pids.count==1, let pid=pids.first,
+            NSWorkspace.shared.frontmostApplication?.processIdentifier==pid {
+        let application=AXUIElementCreateApplication(pid)
+        var value:CFTypeRef?
+        if AXUIElementCopyAttributeValue(application,kAXWindowsAttribute as CFString,&value) == .success,
+           let candidates=value as? [AXUIElement], candidates.count==1,
+           let window=candidates.first {
+            var minimized:CFTypeRef?
+            if AXUIElementCopyAttributeValue(window,kAXMinimizedAttribute as CFString,&minimized) == .success,
+               (minimized as? NSNumber)?.boolValue == true,
+               AXUIElementSetAttributeValue(window,kAXMinimizedAttribute as CFString,kCFBooleanFalse) == .success {
+                reason="restoringMinimized"
+            }
+        }
+    }
+    return ["windows":windows,"reason":reason]
 }
 
 func windowWords(_ data:Data) throws -> [[String:Any]] {
@@ -81,7 +106,7 @@ func windowWords(_ data:Data) throws -> [[String:Any]] {
         guard let label=box.topCandidates(1).first?.string,!label.isEmpty else{return nil}
         let rect=CGRect(x:box.boundingBox.minX*CGFloat(image.width),y:(1-box.boundingBox.maxY)*CGFloat(image.height),
                         width:box.boundingBox.width*CGFloat(image.width),height:box.boundingBox.height*CGFloat(image.height))
-        var item:[String:Any]=["label":String(label.prefix(500)),"x":Int(rect.midX),"y":Int(rect.midY)]
+        var item:[String:Any]=["label":String(label.prefix(500)),"x":Int(rect.midX),"y":Int(rect.midY),"width":Int(ceil(rect.width)),"height":Int(ceil(rect.height))]
         if hasMarker(rect){item["marker"]="colored dot on left"}
         return item
     }
