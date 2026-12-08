@@ -32,6 +32,7 @@ for(const mode of ['visible-dialog','direct','semantic','ocr','ocr-visual','ocr-
   const grants=new AppGrants(directory);
   grants.save(grants.settingsKey({...resolved,hash}),'Editor','本地聊天',exe,!['ocr-no-grant','named-image-denied'].includes(mode));
   let title='Home',actionCount=0,chooser=false,observedWindow;
+  let dialogVisible=mode==='visible-dialog';
   const execFile=()=>{throw Error('Unexpected raster OCR');};
   execFile[require('node:util').promisify.custom]=async(_cmd,args)=>{
     if(args[0]==='describe-app')return {stdout:JSON.stringify(resolved)};
@@ -43,8 +44,8 @@ for(const mode of ['visible-dialog','direct','semantic','ocr','ocr-visual','ocr-
     return {stdout:JSON.stringify({windows})};
   };
   const driver={
-    dispose(){},open:async()=>{},observe:async()=>({visibleDialogTitles:mode==='visible-dialog'?['显示选项']:[],documents:title==='Document1'&&observedWindow===123?[{role:'UIA Document',empty:true}]:[],
-      elements:(observedWindow!==123?['文字','表格']:title==='Home'?['新建']:title==='新建文档'?(useOcr?['删除']:['新建空白','删除']):recovery && title==='Document1'?['工具栏']:['选项']).map((label,index)=>({id:String(index+1),role:label==='新建空白'?'UIA Custom':'UIA Button',label,action:'click'}))}),
+    dispose(){},open:async()=>{},observe:async()=>({visibleDialogTitles:dialogVisible?['显示选项']:[],documents:title==='Document1'&&observedWindow===123?[{role:'UIA Document',empty:true}]:[],
+      elements:(mode==='visible-dialog'?['显示选项']:observedWindow!==123?['文字','表格']:title==='Home'?['新建']:title==='新建文档'?(useOcr?['删除']:['新建空白','删除']):recovery && title==='Document1'?['工具栏']:['选项']).map((label,index)=>({id:String(index+1),role:label==='新建空白'?'UIA Custom':'UIA Button',label,action:'click'}))}),
     async observeWindowsPixels(_token,{matches,shareImages,visualLabel,discoverLabel}){
       if(recovery && title==='Document1'){
         if(matches)return {label:'选项',controlLabel:'选项',role:'ControlType.MenuItem',crop:Buffer.from('verified')};
@@ -113,6 +114,11 @@ for(const mode of ['visible-dialog','direct','semantic','ocr','ocr-visual','ocr-
     const controls=await task.call('computer_use_app_window',{action:'observe',inspectControls:true},signal);
     assert.equal(task.receipt(controls).displayedDestination,undefined);
     assert.deepEqual(task.receipt(controls).visibleDialogs,['显示选项']);
+    dialogVisible=false;
+    const closed=await task.call('computer_use_app_window',{action:'observe'},signal);
+    assert.ok(closed.items.some(item=>item.label==='显示选项'));
+    assert.equal(task.receipt(closed).displayedDestination,undefined);
+    assert.equal(task.receipt(closed).visibleDialogs,undefined);
     assert.equal(actionCount,0);
     return;
   }
