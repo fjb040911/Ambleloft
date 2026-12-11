@@ -39,6 +39,7 @@ function TurnProgressContent({turn,status,duration,onToggle,paused=false,...inpu
   previousState.current={active:turn.active,outcome:turn.outcome};
   setExpanded(defaultExpanded);
  },[turn.active,turn.outcome,transitioned,defaultExpanded,setExpanded]);
+ const history=turn.user.historyTrace;
  const compact=turn.outcome==='completed'&&!hasFailure;
  const step=turn.plan?.steps.find(step=>step.status==='inProgress');
  const completed=turn.plan?.steps.filter(step=>step.status==='completed').length||0;
@@ -52,23 +53,52 @@ function TurnProgressContent({turn,status,duration,onToggle,paused=false,...inpu
      {compact ? (duration || <TraceTitle>{t(summary)}</TraceTitle>) : <><TraceIcon><Brain/></TraceIcon><TraceTitle>{t(summary)}</TraceTitle></>}
      {turn.active&&step&&<TraceTitle>{step.step}</TraceTitle>}
      {turn.active&&!!turn.plan?.steps.length&&<TraceDescription>{completed}/{turn.plan.steps.length}</TraceDescription>}
+     {turn.messages.some(m=>m.reasoningCleared)||turn.tools.some(t=>t.historyCleared)?<TraceDescription>{t('过程记录已清理')}</TraceDescription>:null}
+     {history&&<TraceDescription>{history.count} {t('条过程记录')}</TraceDescription>}
      {!compact&&duration}
      {!compact&&reasoningSteps>0&&<TraceDescription>{reasoningSteps} {t('个思考步骤')}</TraceDescription>}
      {!compact&&!turn.active&&turn.tools.length>0&&<TraceDescription>{turn.tools.length} {t('次工具调用')}</TraceDescription>}
      {!compact&&!turn.active&&agents.length>0&&<TraceDescription>{agents.length} {t('子代理')}</TraceDescription>}
     </TraceLine>
    </TraceCollapsibleTrigger>
-   {/* Fold before painting the final reply. Manual history toggles keep their transition. */}
-   {(turn.active||expanded||historyToggled.current)&&<TraceCollapsibleContent>{expanded&&<ProcessPanel turn={turn} paused={paused} {...inputs}/>}</TraceCollapsibleContent>}
+   {/* Auto-fold on completion. For manual folds, the collapsible unmounts its contents after the height transition. */}
+   {(turn.active||expanded||(historyToggled.current&&!transitioned))&&<TraceCollapsibleContent>{history ? expanded&&<HistoricalProcess key={history.generation+turn.user.id} turn={turn} {...inputs}/> : <ProcessPanel turn={turn} paused={paused} {...inputs}/>}</TraceCollapsibleContent>}
   </TraceCollapsible>
   {!expanded&&<PendingProcessInputs turn={turn} {...inputs}/>}
-  {!expanded&&(!compact||!turn.final)&&agents.map(tool=><AnalysisTask key={tool.id} tool={tool}/>)}
+  {!expanded&&(!compact||!turn.final)&&agents.map(tool=><AnalysisTask key={tool.historyItemKey??tool.id} tool={tool}/>)}
  </Trace>;
 
 }
+function HistoricalProcess({turn,...inputs}:{turn:ConversationTurn}&InputProps){
+ const history=turn.user.historyTrace!;
+ type Cursor=[number,string,number,string];
+ const [cursor,setCursor]=useState<Cursor>();
+ const [attempt,retry]=useState(0);
+ const [page,setPage]=useState<{messages:AgentRun['messages'];tools:AgentRun['tools'];next:Cursor|null}>({messages:[],tools:[],next:null});
+ const [error,setError]=useState('');
+ const [loading,setLoading]=useState(true);
+ useEffect(()=>{
+  let active=true;
+  setLoading(true);setError('');
+  window.desktop!.getHistoryTraces!({id:history.id,turnId:turn.user.id,anchorKey:history.anchorKey,generation:history.generation,cursor})
+   .then(value=>{if(active)setPage(previous=>({messages:[...previous.messages,...value.messages],tools:[...previous.tools,...value.tools],next:value.cursor}));})
+   .catch(e=>{if(active)setError(String(e.message));}).finally(()=>{if(active)setLoading(false);});
+  return ()=>{active=false;};
+ },[history.id,history.anchorKey,history.generation,turn.user.id,cursor,attempt]);
+ const messages=[...turn.messages,...page.messages],tools=[...turn.tools,...page.tools];
+ if(history.anchorKey!==undefined){
+  messages.sort((a,b)=>(a.historyPosition??0)-(b.historyPosition??0));
+  tools.sort((a,b)=>(a.historyPosition??0)-(b.historyPosition??0));
+ }
+ return <><ProcessPanel turn={{...turn,messages,tools}} {...inputs}/>
+  {loading&&<span role="status">{t('正在加载…')}</span>}
+  {error&&<p role="alert">{error} <button onClick={()=>retry(n=>n+1)}>{t('重试')}</button></p>}
+  {!loading&&!error&&page.next&&<button onClick={()=>setCursor(page.next!)}>{t('加载更多')}</button>}
+ </>;
+}
 // Actionable requests remain reachable even when the execution history is unmounted.
 function PendingProcessInputs({turn,requests=[],deliveries=[],nativePending=[],onOpenInput=()=>{}}:{turn:ConversationTurn}&InputProps){
- return <>{requests.filter(request=>request.state==='pending').map(request=><PersistentInputRecord key={request.id} request={request} deliveries={deliveries} onOpen={onOpenInput}/>)}{turn.messages.filter(message=>message.inputRecord?.state==='pending'&&nativePending.includes(message.inputRecord.requestId)).map(message=>{const record=message.inputRecord!;return <InputProcessRecord key={message.id} title={t('补充信息')} status="等待补充" questions={record.questions} onOpen={()=>onOpenInput('native:'+record.requestId)}/>;})}</>;
+ return <>{requests.filter(request=>request.state==='pending').map(request=><PersistentInputRecord key={request.id} request={request} deliveries={deliveries} onOpen={onOpenInput}/>)}{turn.messages.filter(message=>message.inputRecord?.state==='pending'&&nativePending.includes(message.inputRecord.requestId)).map(message=>{const record=message.inputRecord!;return <InputProcessRecord key={message.historyItemKey??message.id} title={t('补充信息')} status="等待补充" questions={record.questions} onOpen={()=>onOpenInput('native:'+record.requestId)}/>;})}</>;
 }
 type RunMessage = AgentRun['messages'][number];
 type RunTool = AgentRun['tools'][number];
@@ -96,13 +126,13 @@ function visibleTrace(turn:ConversationTurn,requests:PersistentInputRequest[],de
   latestOrder=Math.max(latestOrder,order);
   if((isConversationMessage(value)&&!isCompletedPlan(value,turn))||value.id===turn.final?.id)continue;
   if(value.formSubmissionId&&deliveries.some(d=>d.id===value.formSubmissionId&&(d.source==='inputRequest'||requests.some(r=>r.id===d.requestId))))continue;
-  const entry:Entry={kind:'message',value,order:turn.active?order:value.order??historyMessageIndex};
-  historyMessageIndex++;
+  const entry:Entry={kind:'message',value,order:turn.active?order:value.order??(historyMessageIndex+(value.historyHiddenBefore??0))};
+  if(!value.historyDeferred)historyMessageIndex++;
   if(!turn.active||value.kind!=='reasoning'||value.inputRecord||value.role==='user')entries.push(entry);
   else if(!value.reasoningCleared&&(!value.status||toolBusy(value.status))&&(!latestStep||order>=latestStep.order))latestStep=entry;
  }
  for(const [index,value] of turn.tools.entries()){
-  const order=value.order??turn.messages.length+index;
+  const order=value.order??value.historyToolOrder??turn.messages.length+index;
   latestOrder=Math.max(latestOrder,order);
   if(!turn.active||keepLiveTool(value)){
    entries.push({kind:'tool',value,order});
@@ -209,7 +239,7 @@ export default function ProcessPanel({turn,showAnalysis=true,paused=false,reques
  const compactionSweep=useTraceSweep<HTMLSpanElement>(slotWins&&toolInSlot?.type==='contextCompaction'?toolInSlot.id:undefined);
  if(!turn.active&&!entries.length&&!turn.plan?.steps.length)return null;
  function renderEntry(entry:Entry){
-  const key=entry.kind+'-'+entry.value.id;
+  const key=entry.kind+'-'+(entry.kind==='request'?entry.value.id:entry.value.historyItemKey??entry.value.id);
   if(entry.kind==='request')return <div className="process-entry" key={key}><PersistentInputRecord request={entry.value} deliveries={deliveries} onOpen={onOpenInput}/></div>;
   if(entry.kind==='message'){
    const message=entry.value,native=message.inputRecord;
@@ -224,7 +254,7 @@ export default function ProcessPanel({turn,showAnalysis=true,paused=false,reques
    if(message.role==='user')return <div className="process-entry input" key={key}><UserMessage message={message} text={message.text}/></div>;
    const live=turn.active&&!paused&&entry.order===latestOrder&&(!activity||entry===activity);
    if(message.kind==='reasoning')return <div className="process-entry reasoning" key={key}>
-    <ThinkingWindow source={{messageId:message.id,preview:message.textPreview,version:message.textVersion}}
+    <ThinkingWindow source={{messageId:message.historyItemKey??message.id,preview:message.textPreview,version:message.textVersion}}
      sweepKey={slotWins&&live?key:undefined} disclosureKey={turn.active?key:key+'-history'} text={message.text}
      title={live?'思考中':message.reasoningFormat==='text'?'思考过程':'思考摘要'} live={live}/>
    </div>;
@@ -242,7 +272,7 @@ export default function ProcessPanel({turn,showAnalysis=true,paused=false,reques
   const Icon=command?.kind==='read'?BookOpen:command?.kind==='listFiles'?Folder:command?.kind==='search'?Search:tool.type==='webSearch'?Globe:tool.type==='fileChange'?FilePenLine:Terminal;
   const status=!turn.active&&toolBusy(tool.status)?(turn.outcome==='completed'?'未确认完成':'已停止'):tool.status;
   return <div className={`process-entry ${tool.type}${live?' is-live':''}`} key={key}>
-   <ProcessTool highlight={(slotWins&&live&&tool===toolInSlot)||(foreground&&tool===deliverable)} type={tool.type} source={{toolId:tool.id,preview:tool.detailPreview,version:tool.detailVersion}}
+   <ProcessTool highlight={(slotWins&&live&&tool===toolInSlot)||(foreground&&tool===deliverable)} type={tool.type} source={{toolId:tool.historyItemKey??tool.id,preview:tool.detailPreview,version:tool.detailVersion}}
     disclosureKey={key} title={title} summary={command?.summary??toolSummary(tool)} status={status} live={live}
     command={command?tool.label:''} output={tool.detail} icon={live?<Spinner className="motion-reduce:animate-none"/>:<Icon/>}
     operationCatalog={tool.label==='extension_invoke_operation'?operationCatalog:undefined}

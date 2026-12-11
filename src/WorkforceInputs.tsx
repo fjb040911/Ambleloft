@@ -1,3 +1,4 @@
+import {engineErrorText} from './model-service-feedback';
 import {useState,useEffect,useCallback,useId} from 'react';
 import {CircleAlert,FolderOpen,LoaderCircle} from 'lucide-react';
 import ContentSourceInfo from './ContentSourceInfo';
@@ -60,7 +61,7 @@ export function SkillSummary({skill}:{skill:SkillDeclaration}){
 export function Failure({message,title,retry}:{message:string;title?:string;retry?():void}){
  const L=useCopy();
  if(!message)return null;
- const clean=message.replace(/Error invoking remote method ['"][^'"]+['"]:\s*(?:Error:\s*)?/g,'').replace(/^Error:\s*/,'');
+ const clean=engineErrorText(message.replace(/Error invoking remote method ['"][^'"]+['"]:\s*(?:Error:\s*)?/g,'').replace(/^Error:\s*/,''));
  return <Alert className="wf-failure min-w-0 gap-y-1 px-3 py-2.5">
   <CircleAlert aria-hidden="true" className="text-destructive"/>
   {title&&<AlertTitle>{title}</AlertTitle>}

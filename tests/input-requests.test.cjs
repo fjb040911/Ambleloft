@@ -103,7 +103,7 @@ test('total request history limit never silently evicts old records',async t=>{
 test('version 9 database upgrades in place and keeps existing chats and form queue',async t=>{
  const f=await fixture(t);await f.queue.enqueue({id:'old-form',runId:'run',flowId:'form',text:'Old answer'});await f.database.close();
  const {DatabaseSync}=require('node:sqlite'),legacy=new DatabaseSync(path.join(f.root,'atelier.sqlite'));
- legacy.exec('DROP TABLE input_requests; DROP TABLE input_mutations; PRAGMA user_version=9');legacy.close();
+ legacy.exec('DROP TABLE migration_journal; DROP TABLE input_requests; DROP TABLE input_mutations; PRAGMA user_version=9');legacy.close();
  await f.restart();assert.equal((await f.database.call('readRuns')).length,2);assert.equal((await f.queue.get('old-form')).text,'Old answer');
  assert.equal((await f.service.create('run',definition())).state,'pending');
 });

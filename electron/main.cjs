@@ -18,7 +18,7 @@ const updateTest = require('../package.json').ambleloftUpdateTest === true;
 app.setName(updateTest ? 'Ambleloft Update Test' : 'Ambleloft');
 // Keep the legacy profile path so renaming the product preserves sessions and encrypted credentials.
 // Keep Electron's explicit test/profile switch usable.
-if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), updateTest ? 'Ambleloft Update Test' : 'Atelier'));
+if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), updateTest ? 'Ambleloft Update Test' : require('../package.json').ambleloftLocalCandidate === true ? 'Ambleloft Local Candidate' : 'Atelier'));
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 let pageHost;let taskApps;let profileId;let terminals;let ssh;
@@ -28,6 +28,7 @@ let runtime;
 let runPublication;
 let extensionServiceForShutdown;
 let messageServiceForShutdown;
+let upgradeWindow;
 let authenticationForShutdown;
 let quitting = false;
 let updateService;
@@ -62,9 +63,9 @@ async function hostDialog(method,owner,options){const resume=pageHost?.suspend(o
 function createWindow() {
   const window = new BrowserWindow({
     width: 1240, height: 840, minWidth: 800, minHeight: 560,
-    title: updateTest ? `Ambleloft Update Test ${app.getVersion()}` : 'Ambleloft', backgroundColor: '#f8f9fb',
+    title: updateTest ? `Ambleloft Update Test ${app.getVersion()}` : 'Ambleloft', backgroundColor: '#fafafa',
     icon: path.join(__dirname, '../dist/brand/icon-512.png'),
-    ...(process.platform === 'win32' ? {titleBarStyle: 'hidden', titleBarOverlay: {color: '#e9ecf0', symbolColor: '#262c35', height: 38}, autoHideMenuBar: true} : process.platform === 'darwin' ? {titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 23 }} : {}),
+    ...(process.platform === 'win32' ? {titleBarStyle: 'hidden', titleBarOverlay: {color: '#ebebeb', symbolColor: '#292929', height: 38}, autoHideMenuBar: true} : process.platform === 'darwin' ? {titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 23 }} : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   if (process.platform === 'win32') window.setMenuBarVisibility(false);
@@ -73,7 +74,7 @@ function createWindow() {
     // Preserve shell control keys (interrupt, suspend, readline) on Windows/Linux.
     window.webContents.setIgnoreMenuShortcuts(!!record.terminalFocused&&input.control&&!input.meta&&['a','c','x','z','y'].includes(input.key.toLowerCase()));
   });
-  window.webContents.on('did-start-navigation',(_event,_url,inPlace,isMainFrame)=>{if(isMainFrame&&!inPlace){terminals?.detachOwner(record);runPublication?.subscribe(record,[]);pageHost?.resetOwner(record);taskApps?.closeOwner(record);}});
+  window.webContents.on('did-start-navigation',(_event,_url,inPlace,isMainFrame)=>{if(isMainFrame&&!inPlace){terminals?.detachOwner(record);record.subscriptionSerial=(record.subscriptionSerial||0)+1;runPublication?.subscribe(record,[]);pageHost?.resetOwner(record);taskApps?.closeOwner(record);}});
   window.webContents.on('render-process-gone',()=>terminals?.detachOwner(record));
   window.once('closed',()=>{terminals?.closeOwner(record);pageHost?.resetOwner(record);taskApps?.closeOwner(record);});
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -124,28 +125,71 @@ app.whenReady().then(async () => {
   if(app.isPackaged&&updateTransaction?.status==='installing'&&updateTransaction.target===app.getVersion()){
     try{await inspectEngine();}catch(error){dialog.showErrorBox('更新后引擎检查失败','请重新安装当前版本；用户数据和更新备份已保留。'+error.message);app.quit();return;}
   }
-  database = new Database(app.getPath('userData'));
-  try { await database.call('ready'); } catch (error) {
-    dialog.showErrorBox('无法打开数据库', error.message);
-    await database.close().catch(() => {}); app.quit(); return;
+  try {
+    const upgrade=await require('./storage-upgrade-dialog.cjs').openStorageUpgrade(dataRoot,{BrowserWindow,ipcMain});
+    upgradeWindow=upgrade?.window;
+    if(upgrade&&!await upgrade.start()){upgradeWindow?.destroy();app.quit();return;}
+    database=new Database(dataRoot,{onMigration:upgrade?.progress});
+    await database.call('ready');
+    if(upgrade)await upgrade.complete();
+  } catch (error) {
+    dialog.showErrorBox('无法打开数据库',error.message);
+    await database?.close().catch(()=>{});upgradeWindow?.destroy();app.quit();return;
   }
   runPublication=createRunPublication({
     epoch:require('node:crypto').randomUUID(),findRun:id=>runtime.runs.find(run=>run.id===id),
     windows:()=>windows.forProfile(profileId),project:run=>pageRun(run)
   });
+  const fileApplications=require('./file-applications.cjs').createFileApplications({getIcon:async file=>(await app.getFileIcon(file,{size:'small'})).toDataURL()});
   const services=require('../core/services.cjs').createCoreServices({
     directory:app.getPath('userData'),database,encryption:createSecureStorage(app,safeStorage),
-    fileApplications:require('./file-applications.cjs').createFileApplications({getIcon:async file=>(await app.getFileIcon(file,{size:'small'})).toDataURL()}),
+    fileApplications,
     publish:run=>runPublication.publish(run),publishChanges:(run,items)=>runPublication.publish(run,items)
   });
   store=services.workspace;runtime=services.tasks;ssh=services.ssh;
   const runSnapshot=runPublication.snapshot;
+  const pendingPages=new WeakMap();
+  async function readPage(id,before,limit){
+    const run=runtime.runs.find(r=>r.id===id),repo=require('./task-history.cjs'),state=repo.cold.get(run);
+    if(!state)return pageRun(run,before,limit);
+    const generation=state.generation??=require('node:crypto').randomUUID();
+    const result=await database.call('readHistoryPage',{id,before,limit,generation});
+    if(repo.cold.get(run)!==state||generation!==state.generation||!runtime.runs.includes(run))throw Error('历史记录已更新，请重新打开会话');
+    return result||pageRun(run,before,limit);
+  }
+  async function prepareSnapshot(id,valid=()=>true){
+    const run=runtime.runs.find(r=>r.id===id);
+    if(!run||!require('./task-history.cjs').cold.has(run))return runSnapshot(id);
+    const cached=runPublication.cached(id);
+    if(cached)return cached;
+    let work=pendingPages.get(run);
+    if(!work){work=readPage(id);pendingPages.set(run,work);}
+    try{
+      const view=await work;
+      if(valid())return runPublication.cached(id)||runPublication.prime(run,view);
+    }finally{if(pendingPages.get(run)===work)pendingPages.delete(run);}
+  }
   windows.configureRunDelivery(runSnapshot);
   ipcMain.on('agent:subscribe',(event,ids)=>{
     let owner;
     try{owner=windows.authorize(event);}catch{return;}
     if(owner.profileId!==profileId||!Array.isArray(ids)||ids.length>256||!ids.every(id=>typeof id==='string'&&id.length<=200))return;
-    try{runPublication.subscribe(owner,ids);}catch(error){console.error('Could not subscribe to run details',error);}
+    const serial=owner.subscriptionSerial=(owner.subscriptionSerial||0)+1;
+    runPublication.subscribe(owner,[...owner.runDetails].filter(id=>ids.includes(id)));
+    const current=()=>serial===owner.subscriptionSerial&&!owner.window.isDestroyed();
+    void (async()=>{
+      for(const id of ids){
+        if(!current())return;
+        if(owner.runDetails.has(id))continue;
+        try{
+          await prepareSnapshot(id,current);
+          if(current())runPublication.subscribe(owner,[...owner.runDetails,id]);
+        }catch(error){
+          if(current()&&runtime.runs.some(run=>run.id===id))
+            runPublication.subscribe(owner,[...owner.runDetails,id]);
+        }
+      }
+    })().catch(error=>console.warn('无法订阅历史页面',error.code||error.name));
   });
   for(const action of ['ack','ready'])ipcMain.on('agent:'+action,(event,value)=>{try{const owner=windows.authorize(event);if(action==='ack')owner.delivery?.ack(value);else owner.delivery?.reset();}catch{/* Untrusted/stale frames cannot grant delivery credit. */}});
   ssh.publish=()=>windows.broadcast(profileId,'ssh:event');
@@ -486,11 +530,11 @@ app.whenReady().then(async () => {
     configBusy = true;
     try { return await probeProvider(await provider.secret(id)); } finally { configBusy = false; }
   });
-  ipcMain.handle('agent:edit', (event, input) => { authorize(event); checkRuntime(); return runtime.edit(input).then(list=>list.map(summary)); });
+  ipcMain.handle('agent:edit', (event, input) => { authorize(event); checkRuntime(); return runtime.edit(input,{summaries:true}); });
   ipcMain.handle('agent:export-diagnostics', async (event, input) => {
     const owner=authorize(event);checkRuntime();
     const run=runtime.runs.find(r=>r.id===input?.id);if(!run)throw new Error('任务不存在');
-    const report={...require('./run-diagnostics.cjs').diagnosticReport(run,app.getVersion()),performance:{...metrics.snapshot(),runtimeTextCache:database.textCache?.stats(),activeTextSpool:database.textSpool?.stats(),runPublisher:runPublication.stats(),runDelivery:owner.delivery?.stats()}};
+    const report={...require('./run-diagnostics.cjs').diagnosticReport(require('./active-history.cjs').diagnostics(run),app.getVersion()),performance:{...metrics.snapshot(),runtimeTextCache:database.textCache?.stats(),activeTextSpool:database.textSpool?.stats(),runPublisher:runPublication.stats(),runDelivery:owner.delivery?.stats()}};
     if(run.collaboration?.mode==='discussion' && runtime.spaces){
       const state=await runtime.spaces.read();
       const round=state.requests.find(r=>r.id===run.collaboration.requestId);
@@ -502,19 +546,33 @@ app.whenReady().then(async () => {
     return {saved:true};
   });
   ipcMain.handle('project:open', async (event, id) => { authorize(event); const project = (await store.read()).projects.find(item => item.id === id); if (!project) throw new Error('项目不存在');if(project.type==='ssh')throw Error('请通过项目文件面板浏览远端目录'); const error = await shell.openPath(project.path); if (error) throw new Error(error); });
-  ipcMain.handle('agent:tool-text',(event,input)=>{authorize(event);checkRuntime();const run=runtime.runs.find(r=>r.id===input?.id);if(run&&!['preparing','running','waiting','stopping'].includes(run.status)&&!runtime.dirtyRuns.has(run.id))return database.call('readToolText',input);return require('./tool-previews.cjs').toolText(run,input);});
-  ipcMain.handle('agent:snapshot',(event,input)=>{authorize(event);checkRuntime();const snapshot=runSnapshot(input?.id);if(!snapshot)throw Error('会话不存在');return snapshot;});
-  ipcMain.handle('agent:message-text',(event,input)=>{authorize(event);checkRuntime();const message=runtime.runs.find(r=>r.id===input?.id)?.messages.find(m=>m.id===input?.messageId);if(!message)throw Error('消息不存在');return require('./runtime-text-cache.cjs').range(message,'text',input.offset,input.limit);});
-  ipcMain.handle('agent:copy-messages',(event,input)=>{authorize(event);checkRuntime();const run=runtime.runs.find(r=>r.id===input?.id);if(!run||!Array.isArray(input.messageIds)||!input.messageIds.length||input.messageIds.length>1000)throw Error('消息不存在');const texts=input.messageIds.map(id=>{const message=run.messages.find(m=>m.id===id);if(!message)throw Error('消息不存在');return message.text;});clipboard.writeText(texts.join('\n\n'));});
+  ipcMain.handle('agent:tool-text',(event,input)=>{
+    authorize(event);checkRuntime();
+    const run=runtime.runs.find(r=>r.id===input?.id);
+    if(run&&!['preparing','running','waiting','stopping'].includes(run.status)&&!runtime.dirtyRuns.has(run.id))return database.call('readToolText',input);
+    const tool=run&&require('./active-history.cjs').lookup(run,'tools',input.toolId);
+    return require('./tool-previews.cjs').toolText({tools:tool?[tool]:[]},{...input,toolId:tool?.id});
+  });
+  ipcMain.handle('agent:snapshot',async(event,input)=>{authorize(event);checkRuntime();const snapshot=await prepareSnapshot(input?.id);if(!snapshot)throw Error('会话不存在');return snapshot;});
+  ipcMain.handle('agent:message-text',(event,input)=>{authorize(event);checkRuntime();const run=runtime.runs.find(r=>r.id===input?.id),message=run&&require('./active-history.cjs').lookup(run,'messages',input.messageId);if(!message)throw Error('消息不存在');return require('./runtime-text-cache.cjs').range(message,'text',input.offset,input.limit);});
+  ipcMain.handle('agent:copy-messages',(event,input)=>{authorize(event);checkRuntime();const run=runtime.runs.find(r=>r.id===input?.id);if(!run||!Array.isArray(input.messageIds)||!input.messageIds.length||input.messageIds.length>1000)throw Error('消息不存在');const texts=input.messageIds.map(id=>{const message=require('./active-history.cjs').lookup(run,'messages',id);if(!message)throw Error('消息不存在');return message.text;});clipboard.writeText(texts.join('\n\n'));});
   ipcMain.handle('agent:request-state',(event,input)=>{authorize(event);checkRuntime();return require('./history-pages.cjs').requestState(runtime.runs.find(r=>r.id===input?.id));});
-  ipcMain.handle('agent:history', (event,input)=>{
+  ipcMain.handle('agent:history-traces',async(event,input)=>{
+   authorize(event);checkRuntime();
+   const run=runtime.runs.find(r=>r.id===input?.id),getState=()=>require('./task-history.cjs').cold.get(run)||require('./active-history.cjs').active.get(run),state=getState();
+   if(!state?.generation||state.generation!==input.generation)throw Error('历史记录已更新，请重新打开会话');
+   const result=await database.call('readHistoryTraces',input);
+   if(getState()!==state||state.generation!==input.generation)throw Error('历史记录已更新，请重新打开会话');
+   return result;
+  });
+  ipcMain.handle('agent:history', async(event,input)=>{
    authorize(event);checkRuntime();
    if(input?.before===undefined&&input?.limit===undefined){
-    const snapshot=runSnapshot(input?.id);
+    const snapshot=await prepareSnapshot(input?.id);
     if(!snapshot)throw Error('会话不存在');
     return snapshot.run;
    }
-   return pageRun(runtime.runs.find(run=>run.id===input.id),input.before,input.limit);
+   return readPage(input.id,input.before,input.limit);
   });
   const searchSnapshots=new Map();
   const recentSearchUse=await database.call('readSetting',{key:'workspace.searchRecent'})||{};
@@ -538,18 +596,196 @@ app.whenReady().then(async () => {
       if(!snapshot||snapshot.expertFingerprint!==expertFingerprint||snapshot.token!==token||snapshot.query!==query||snapshot.kind!==kind||!Number.isInteger(offset)||offset<0)throw Error('搜索分页已失效，请重新搜索');
     }else{
       const {searchWorkspace}=require('./workspace-search.cjs');
-      snapshot={token:require('node:crypto').randomUUID(),query,kind,expertFingerprint,items:searchWorkspace({expertChats,runs:runtime.runs,workspace:await store.read(),extensions:extensionService().snapshot(),skills:await skills.list(),recent:recentSearchUse},query,kind)};
+      const cold=require('./task-history.cjs').cold;
+      const active=require('./active-history.cjs').active,storedRun=run=>cold.has(run)||active.has(run);
+      const indexed=runtime.runs.filter(run=>storedRun(run)&&!run.archivedAt),ids=indexed.map(run=>run.id);
+      const overlays=Object.fromEntries(indexed.filter(run=>active.has(run)&&['all','task'].includes(kind)).map(run=>[run.id,{
+        before:active.get(run).offsets.messages,meta:{title:run.title,status:run.status,updatedAt:run.updatedAt},
+        messages:run.messages.filter(m=>!m.kind&&['user','assistant'].includes(m.role)).map(m=>({id:m.id,role:m.role,turnKey:m.turnKey,phase:m.phase,timing:m.timing,text:m.text}))
+      }]));
+      const stored=ids.length&&['all','task'].includes(kind)?await database.call('searchTaskHistory',{ids,query,recent:recentSearchUse,expertChats,overlays}):[];
+      const items=searchWorkspace({expertChats,runs:runtime.runs.filter(run=>!ids.includes(run.id)&&!cold.has(run)),workspace:await store.read(),extensions:extensionService().snapshot(),skills:await skills.list(),recent:recentSearchUse},query,kind);
+      const stillHistorical=new Set(runtime.runs.filter(run=>!run.archivedAt).map(run=>run.id));
+      items.push(...stored.filter(item=>stillHistorical.has(item.id)));
+      items.sort(require('./workspace-search.cjs').compareResults);
+      snapshot={token:require('node:crypto').randomUUID(),query,kind,expertFingerprint,items};
       if(!searchSnapshots.has(event.sender.id))event.sender.once('destroyed',()=>searchSnapshots.delete(event.sender.id));
       searchSnapshots.set(event.sender.id,snapshot);
     }
     return {items:snapshot.items.slice(offset,offset+20),total:snapshot.items.length,next:offset+20<snapshot.items.length?snapshot.token+':'+(offset+20):null};
   });
   const historicalReasoning=require('./historical-reasoning.cjs');
+  ipcMain.handle('storage:export-migration',async event=>{
+    const owner=authorize(event);
+    const selected=await dialog.showSaveDialog(owner.window,{title:'导出本地迁移报告',defaultPath:'Ambleloft-storage-migration.json',filters:[{name:'JSON',extensions:['json']}]});
+    if(selected.canceled||!selected.filePath)return;
+    const report=await database.call('migrationReport');
+    await require('node:fs/promises').writeFile(selected.filePath,JSON.stringify(report,null,2)+'\n',{mode:0o600});
+  });
+  const reminderKey='storage.traceReminders';
+  ipcMain.handle('storage:trace-retention',async(event,days)=>{
+    authorize(event);checkRuntime();const key='storage.traceRetentionDays';
+    if(days===undefined)return (await database.call('readSetting',{key}))??60;
+    if(!Number.isSafeInteger(days)||days<1||days>36500)throw Error('保留期限应为 1 至 36500 天');
+    await database.call('writeSetting',{key,value:days});return days;
+  });
+  ipcMain.handle('storage:trace-reminders',async(event,enabled)=>{
+    authorize(event);checkRuntime();
+    if(enabled===undefined)return (await database.call('readSetting',{key:reminderKey}))!==false;
+    if(typeof enabled!=='boolean')throw Error('提醒设置无效');
+    await database.call('writeSetting',{key:reminderKey,value:enabled});return enabled;
+  });
+  let checkingReminders=false;
+  async function remindTraces(){
+    if(checkingReminders||runtimeError||runtime.closing||database.closed)return;
+    checkingReminders=true;
+    try{
+      if(await database.call('readSetting',{key:reminderKey})===false)return;
+      const last=await database.call('readSetting',{key:'storage.traceLastCheck'})||0;
+      const now=Date.now();if(now-last<7*86400000)return;
+      const review=await database.call('previewTraceCleanup',{exclude:historicalReasoning.exclude(runtime)});
+      if(review.count)await services.messages.postSystem({eventKey:'trace-maintenance-'+Math.floor(now/(7*86400000)),category:'notice',title:'可清理历史执行过程',
+        body:`有 ${review.turns} 轮、${review.count} 条历史记录符合 ${review.retentionDays} 天保留规则。可在设置的存储页面预览并确认清理，或关闭提醒。`});
+      await database.call('writeSetting',{key:'storage.traceLastCheck',value:now});
+    }catch(error){console.warn('存储提醒检查失败',error.code||error.name);}
+    finally{checkingReminders=false;}
+  }
+  const firstReminder=setTimeout(remindTraces,60000),reminderInterval=setInterval(remindTraces,86400000);
+  firstReminder.unref();reminderInterval.unref();app.once('before-quit',()=>{clearTimeout(firstReminder);clearInterval(reminderInterval);});
+  ipcMain.handle('storage:trace-preview',(event,input)=>{
+    authorize(event);checkRuntime();
+    return database.call('previewTraceCleanup',{ownerId:event.sender.id,projectId:input?.projectId,exclude:historicalReasoning.exclude(runtime)});
+  });
+  function runCleanupBatch(method,input){
+    return serializeStorage(async()=>{
+      if(runtime.editing||runtime.closing||runtime.historyMaintenance)throw Error('请等待当前操作结束');
+      const work=Promise.all([runtime.writes,spaceService.queue]).then(async()=>{
+        const result=await database.call(method,{...input,exclude:historicalReasoning.exclude(runtime)});
+        for(const update of result.updates){
+          const run=runtime.runs.find(r=>r.id===update.id);
+          if(!run)continue;
+          const state=require('./task-history.cjs').cold.get(run);
+          if(state)state.generation=require('node:crypto').randomUUID();
+          else for(const name of ['messages','tools']){
+            const ids=new Set(update[name]);
+            run[name]=run[name].map(item=>ids.has(require('./task-history.cjs').physicalKeys.get(item)??item.id)?require('./trace-maintenance.cjs').cleared(item,name):item);
+          }
+          runtime.publishRun(run);
+        }
+        const {updates,...receipt}=result;return receipt;
+      });
+      runtime.historyMaintenance=runtime.writes=spaceService.queue=work.catch(()=>{});
+      try{return await work;}finally{delete runtime.historyMaintenance;}
+    });
+  }
+  let cleanupTimer;
+  function scheduleCleanup(job){
+    if(job?.status!=='running'||cleanupTimer||runtime.closing)return;
+    cleanupTimer=setTimeout(async()=>{
+      cleanupTimer=undefined;
+      if(runtime.closing)return;
+      try{
+        const next=await runCleanupBatch('stepTraceCleanup',{token:job.token,sequence:job.sequence});
+        scheduleCleanup(next);
+      }catch(error){
+        console.warn('历史清理已暂停',error.code||error.name);
+        await database.call('controlTraceCleanup',{token:job.token,action:'pause'}).catch(()=>{});
+      }
+    },50);
+    cleanupTimer.unref();
+  }
+  app.once('before-quit',()=>clearTimeout(cleanupTimer));
+  if(!runtimeError)database.call('traceCleanupStatus').then(scheduleCleanup).catch(error=>console.warn('清理状态读取失败',error.message));
+  ipcMain.handle('storage:trace-clean',async(event,input)=>{
+    authorize(event);checkRuntime();
+    const job=await runCleanupBatch('executeTraceCleanup',{token:input.token,ownerId:event.sender.id,confirmed:input.confirmed});
+    scheduleCleanup(job);return job;
+  });
+  ipcMain.handle('storage:trace-status',(event,token)=>{
+    authorize(event);return database.call('traceCleanupStatus',{token});
+  });
+  ipcMain.handle('storage:trace-control',async(event,input)=>{
+    authorize(event);checkRuntime();
+    const job=await database.call('controlTraceCleanup',input);
+    scheduleCleanup(job);return job;
+  });
   ipcMain.handle('storage:reasoning-preview',event=>{
     authorize(event);checkRuntime();return database.call('previewHistoricalReasoning',{exclude:historicalReasoning.exclude(runtime)});
   });
   ipcMain.handle('storage:reasoning-clean',(event,tokens)=>{
     authorize(event);checkRuntime();return serializeStorage(()=>historicalReasoning.clean(runtime,spaceService,database,tokens));
+  });
+  ipcMain.handle('computer-use:windows',event=>{
+    authorize(event);return require('../core/computer-use/native-driver.cjs').listWindows();
+  });
+  ipcMain.handle('computer-use:probe',event=>{
+    const owner=authorize(event);return require('../core/computer-use/capabilities.cjs').probe(owner.window,app);
+  });
+  const appGrants=()=>new (require('../core/computer-use/app-grants.cjs').AppGrants)(runtime.directory);
+  async function resolveGrantApp(name,selectedPath=false){
+    const probe=require('../core/computer-use/capabilities.cjs').executablePath(app);
+    const exec=require('node:util').promisify(require('node:child_process').execFile);
+    return JSON.parse((await exec(probe,[selectedPath?'describe-app':'resolve-app',name],{timeout:10000,windowsHide:true})).stdout);
+  }
+  async function listAppGrants(){
+    const grants=appGrants();
+    const legacy=grants.list().filter(item=>item.scope&&!item.appPath);
+    if(legacy.length){
+      const catalog=await provider.list();
+      for(const item of legacy){
+        try{
+          const resolved=await resolveGrantApp(item.name);
+          resolved.hash=await require('../core/computer-use/app-task.cjs').signatureHash(resolved.path);
+          grants.migrateSettings(resolved,catalog.providers);
+        }catch{/* Keep an unresolved legacy grant available for revocation. */}
+      }
+    }
+    return Promise.all(grants.list().map(async({key,name,scope,appPath,candidateImages})=>{
+      let icon;
+      try{
+        const file=appPath||(await resolveGrantApp(name)).path;
+        icon=(await fileApplications.describe(file)).icon;
+      }catch{/* The application may have moved or been removed. */}
+      return {key,name,scope,icon,candidateImages};
+    }));
+  }
+  ipcMain.handle('computer-use:allow-app',async(event,candidateImages)=>{
+    const owner=authorize(event);checkRuntime();
+    const win=process.platform==='win32';
+    if(!require('../core/computer-use/capabilities.cjs').supportsChatDesktop())throw Error('当前平台暂不支持普通聊天操作应用');
+    const choice=await hostDialog('showOpenDialog',owner.window,{title:'添加始终允许操作的应用',message:'本地聊天可以操作此应用并向当前模型发送窗口文字。区分候选控件时，支持图片的模型也会收到局部截图。',defaultPath:win?process.env.ProgramFiles:'/Applications',properties:['openFile'],filters:[{name:'应用程序',extensions:[win?'exe':'app']}]});
+    if(choice.canceled||!choice.filePaths.length)return listAppGrants();
+    const selected=await require('node:fs/promises').realpath(choice.filePaths[0]);
+    const name=path.basename(selected,win?'.exe':'.app');
+    const resolved=await resolveGrantApp(win?selected:name,win);
+    if(resolved.path!==selected)throw Error('所选应用与安装位置不匹配');
+    resolved.hash=await require('../core/computer-use/app-task.cjs').signatureHash(selected);
+    const grants=appGrants();
+    grants.save(grants.settingsKey(resolved),name,'本地聊天',selected,!win || candidateImages===true);
+    return listAppGrants();
+  });
+  ipcMain.handle('computer-use:revoke-app',async(event,key)=>{authorize(event);checkRuntime();appGrants().revoke(key);return listAppGrants();});
+  ipcMain.handle('computer-use:capabilities',async event=>{
+    authorize(event);return {...require('../core/computer-use/capabilities.cjs').capabilities(require('electron')),appGrants:await listAppGrants()};
+  });
+  ipcMain.handle('computer-use:office',async(event,input)=>{
+    const owner=authorize(event);checkRuntime();
+    const run=runtime.runs.find(r=>r.id===input?.runId);
+    const service=runtime.computerUse;
+    const project=run?.projectId?(await store.read()).projects.find(p=>p.id===run.projectId):null;
+    if(!run||run.archivedAt||run.remote||run.collaboration||run.employee||run.projectId&&(!project||project.type==='ssh')){
+      if(run)await service.closeRun(run.id);
+      return {available:false,session:null};
+    }
+    const existing=service.get(run.id,owner.id);
+    if(existing&&existing.project!==run.projectId)await service.closeRun(run.id);
+    if(input.action==='status')return service.snapshot(run.id,owner.id,run.projectId);
+    if(input.action==='open'){
+      if([...runtime.contexts.values()].some(c=>c.run?.id===run.id&&!c.done))throw Error('请先结束当前轮次');
+      if(!owner.computerUseCleanupRegistered){owner.computerUseCleanupRegistered=true;owner.window.webContents.once('destroyed',()=>void service.closeOwner(owner.id));}
+      return service.open(run.id,owner.id,run.projectId,input.target,input.images===true,owner.window);
+    }
+    return service.action(run.id,owner.id,input.sessionId,input.action,['allowRead','allowReadImage'].includes(input.action)?input.recipient:input.value);
   });
   ipcMain.handle('agent:list', event => { authorize(event); checkRuntime(); return runtime.runs.map(summary); });
   ipcMain.handle('agent:composer-status',(event,input)=>{authorize(event);checkRuntime();return input?.kind==='discussion'?require('./composer-discussion.cjs').status(spaceService,input):require('./composer-start.cjs').status(runtime,input);});
@@ -686,6 +922,7 @@ app.whenReady().then(async () => {
   if(app.isPackaged && !runtimeError && !extensionError)void serializeStorage(()=>storage.prune(dataRoot,undefined,true)).catch(error=>console.warn('Backup retention:',error.code||error.message));
   for(const action of ['snapshot','check','download','update','cancel','preferences','restart','schedule','cancelSchedule'])ipcMain.handle('update:'+action,(event,input)=>{authorize(event);return updateService[action](input);});
   createWindow();
+  if(upgradeWindow){upgradeWindow.destroy();upgradeWindow=undefined;}
   if(!extensionError)for(const item of services.extensions.items)extensionHosts.reconcile(item.id);
   app.on('activate', () => { if (!windows.records.size) createWindow(); });
 });

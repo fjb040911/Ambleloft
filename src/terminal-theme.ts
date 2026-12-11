@@ -1,10 +1,10 @@
 import type {ITheme,Terminal} from '@xterm/xterm';
 
 const light: ITheme = {
- black:'#262c35',red:'#b42318',green:'#216e39',yellow:'#805600',
- blue:'#2456a6',magenta:'#8040a0',cyan:'#096b72',white:'#58616f',
- brightBlack:'#606773',brightRed:'#c42b24',brightGreen:'#28783e',brightYellow:'#896000',
- brightBlue:'#3265b4',brightMagenta:'#9250ad',brightCyan:'#147780',brightWhite:'#737b88',
+ red:'#b42318',green:'#216e39',yellow:'#805600',
+ blue:'#2456a6',magenta:'#8040a0',cyan:'#096b72',white:'#606060',
+ brightRed:'#c42b24',brightGreen:'#28783e',brightYellow:'#896000',
+ brightBlue:'#3265b4',brightMagenta:'#9250ad',brightCyan:'#147780',
 };
 const dark: ITheme = {
  black:'#454b58',red:'#f48781',green:'#8fca96',yellow:'#e5c07b',
@@ -20,7 +20,8 @@ export function followTerminalTheme(term:Terminal) {
   const style=getComputedStyle(root),token=(name:string)=>style.getPropertyValue(name).trim();
   const background=token('--surface'),foreground=token('--text');
   term.options.theme={
-   ...(style.colorScheme==='dark'?dark:light),background,foreground,
+   ...(style.colorScheme==='dark'?dark:{...light,black:foreground,brightBlack:token('--secondary'),brightWhite:token('--muted')}),
+   background,foreground,
    cursor:foreground,cursorAccent:background,
    selectionBackground:token('--selection'),selectionInactiveBackground:token('--selection'),selectionForeground:foreground,
   };

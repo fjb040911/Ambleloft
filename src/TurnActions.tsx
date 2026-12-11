@@ -13,7 +13,7 @@ export default function TurnActions({turn,runId}:{turn:ConversationTurn;runId?:s
   const [detail,setDetail]=useState<'skills'|'model'|null>(null);
   const skills=turn.user.skills||[];
   const messages=turn.final?[turn.final]:turn.messages.filter(message=>message.role==='assistant'&&!message.kind);
-  const fullCopy=messages.some(message=>message.textPreview)&&runId&&window.desktop?.copyRunMessages?()=>window.desktop!.copyRunMessages!({id:runId,messageIds:messages.map(message=>message.id)}):undefined;
+  const fullCopy=messages.some(message=>message.textPreview)&&runId&&window.desktop?.copyRunMessages?()=>window.desktop!.copyRunMessages!({id:runId,messageIds:messages.map(message=>message.historyItemKey??message.id)}):undefined;
   const text=turn.final?.text||turn.messages.filter(message=>message.role==='assistant'&&!message.kind).map(message=>message.text).join('\n\n');
   return <><div className="turn-actions" role="group" aria-label={t('回复操作')}>
     <Button variant="ghost" size="icon" disabled={!text} title={t(status)} aria-label={t(status)} onClick={()=>void copy(fullCopy||text)}>{status==='已复制'?<Check size={18}/>:<Copy size={18}/>}<span className="sr-only" aria-live="polite">{t(status)}</span></Button>

@@ -35,7 +35,7 @@ class FormService{
   for(const flow of rows){
    if(flow.kind==='ui')continue;
    const synced=await this.syncInput(flow);
-   const recovered=!flow.submission?.asyncInput&&flow.status==='unknown'&&this.runtime.runs.find(r=>r.id===runId)?.messages.some(m=>m.formSubmissionId===flow.submission?.id);
+   const recovered=!flow.submission?.asyncInput&&flow.status==='unknown'&&require('../../electron/active-history.cjs').receipt(this.runtime.runs.find(r=>r.id===runId),flow.submission?.id,{form:true});
    if(recovered){flow.status='completed';flow.submission.status='succeeded';}
    // Repair successful records persisted by older hosts with a stale failure message.
    const staleError=flow.status==='completed'&&flow.submission?.status==='succeeded'&&flow.error;

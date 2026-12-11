@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {makeLongChatHistory, checkLongChatHistory} from './fixtures/long-chat-history';
 
 test.beforeEach(async({page})=>{
  await page.addInitScript(()=>{
@@ -165,4 +166,19 @@ test('a standalone send cannot consume a restored remote project draft',async({p
  expect(target.projectId).toBeNull();
  expect(target.draftId).toBeUndefined();
  expect(target.runId).toBeUndefined();
+});
+
+for (const width of [1280, 390]) test(`ordinary project chat keeps long history stable while scrolling and folding at ${width}px`, async ({page}) => {
+  await page.evaluate(history => {
+    const api = window.desktop!;
+    const getRunPage = api.getRunPage!.bind(api);
+    api.getRunPage = async input => {
+      const run = await getRunPage(input);
+      return run.id === 'project-run' ? {...run, ...history} : run;
+    };
+  }, makeLongChatHistory());
+  await page.locator('.tree-task > button:first-child').filter({hasText: '项目内任务'}).click();
+  await expect(page.locator('.tree-task.selected')).toContainText('项目内任务');
+  await page.setViewportSize({width, height: 900});
+  await checkLongChatHistory(page, page.locator('.conversation-scroll:visible'));
 });

@@ -18,6 +18,7 @@ test('full replacements, summaries, other runs and disjoint pages are not treate
  const previous={id:'r',turnOffset:0,historyBefore:null,messages:[...turn(0),...turn(1)],tools:[]};
  for(const incoming of [
   {...previous,messages:turn(0)},
+  {...previous,historyGeneration:'after-cleanup',turnOffset:1,historyBefore:'u1'},
   {...previous,id:'other',turnOffset:1,historyBefore:'u1'},
   {...previous,summaryOnly:true,turnOffset:1,historyBefore:'u1'},
   {...previous,turnOffset:9,historyBefore:'u9',messages:turn(9)},

@@ -268,7 +268,7 @@ for(const direct of [false,true])for(const width of [390,1280])test(`discussion 
  await page.getByRole('button',{name:/产品发布 准备新版/}).click();await page.getByRole('tab',{name:'讨论',exact:true}).click();
  if(direct){await page.getByRole('button',{name:'本条发送给',exact:true}).click();await page.getByRole('dialog',{name:'本条消息的接收者'}).getByRole('checkbox').check();await page.keyboard.press('Escape');}
  const composer=page.locator('.wf-discussion-composer');
- await composer.getByRole('button',{name:'添加内容',exact:true}).click();await page.getByRole('button',{name:'文件和文件夹',exact:true}).click();await expect(composer.getByRole('button',{name:'移除附件 讨论资料.md'})).toBeVisible();
+ await composer.getByRole('button',{name:'添加内容',exact:true}).click();await page.getByRole('button',{name:'添加图片或文件',exact:true}).click();await expect(composer.getByRole('button',{name:'移除附件 讨论资料.md'})).toBeVisible();
  await composer.getByRole('button',{name:'添加内容',exact:true}).click();await page.getByRole('button',{name:'技能',exact:true}).click();await page.getByRole('option',{name:/资料核对/}).click();await page.keyboard.press('Escape');await expect(composer.getByLabel('已选技能')).toContainText('资料核对');
  await composer.getByRole('button',{name:'默认权限',exact:true}).click();const permissions=page.getByRole('dialog',{name:'权限模式'});await expect(permissions).toBeVisible();await permissions.getByRole('button',{name:'完全访问',exact:true}).click();
  const confirmation=page.getByRole('alertdialog');await expect(confirmation).toBeVisible();await confirmation.getByRole('button',{name:'允许完全访问',exact:true}).click();await expect(composer.getByRole('button',{name:'完全访问',exact:true})).toBeVisible();

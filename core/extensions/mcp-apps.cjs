@@ -6,7 +6,7 @@ const VERSION='2026-01-26';
 const MIME='text/html;profile=mcp-app';
 const CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms";
 const fault=code=>Object.assign(Error(code),{code});
-function toolResult(result){return result.ok?{content:[{type:'text',text:JSON.stringify(result.value)}],structuredContent:result.value}:{content:[{type:'text',text:result.error.message}],isError:true,_meta:{ambleError:result.error}};}
+function toolResult(result){return result.ok?{content:[{type:'text',text:JSON.stringify(result.query?{query:result.query,receipt:result.receipt,value:result.value}:result.value)}],structuredContent:result.value}:{content:[{type:'text',text:result.error.message}],isError:true,_meta:{ambleError:result.error}};}
 function toolDescriptor(op){return {name:op.id,title:op.title,description:op.description,inputSchema:op.inputSchema,...(op._meta?{_meta:{...op._meta,ui:{...op._meta.ui,visibility:op.exposeTo?op.exposeTo.map(c=>c==='agent'?'model':'app'):['model','app']}}}:{})};}
 class McpApps {
  constructor({service,router,runtime,locale=()=> 'en',theme=()=> 'light'}){Object.assign(this,{service,router,runtime,locale,theme});this.sessions=new Map();}

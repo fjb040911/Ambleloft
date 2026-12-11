@@ -10,7 +10,7 @@ test('packaged application never falls back to an external executable', async t 
   const resourcesPath = await fs.mkdtemp(path.join(os.tmpdir(), 'atelier-isolation-'));
   t.after(() => fs.rm(resourcesPath, { recursive: true, force: true }));
   const runtime = { packaged: true, resourcesPath };
-  await assert.rejects(findCodex(process.execPath, runtime), /不会使用系统 Codex/);
+  await assert.rejects(findCodex(process.execPath, runtime), /请重新安装 Ambleloft/);
   const engine = path.join(resourcesPath, 'engine');
   await fs.mkdir(path.join(engine, 'bin'), { recursive: true });
   await fs.writeFile(path.join(engine, 'manifest.json'), JSON.stringify({ version: ENGINE_VERSION, platform: process.platform, arch: process.arch }));
@@ -18,11 +18,11 @@ test('packaged application never falls back to an external executable', async t 
   await fs.writeFile(executable, 'fixture', { mode: 0o755 });
   assert.equal(await findCodex(process.execPath, runtime), await fs.realpath(executable));
   await fs.writeFile(path.join(engine, 'manifest.json'), JSON.stringify({ version: 'wrong', platform: process.platform, arch: process.arch }));
-  await assert.rejects(findCodex(process.execPath, runtime), /不会使用系统 Codex/);
+  await assert.rejects(findCodex(process.execPath, runtime), /请重新安装 Ambleloft/);
   await fs.writeFile(path.join(engine, 'manifest.json'), JSON.stringify({ version: ENGINE_VERSION, platform: process.platform, arch: process.arch }));
   await fs.unlink(executable);
   await fs.symlink(process.execPath, executable);
-  await assert.rejects(findCodex('', runtime), /不会使用系统 Codex/);
+  await assert.rejects(findCodex('', runtime), /请重新安装 Ambleloft/);
 });
 
 test('Codex home cannot redirect writes to another installation through a symlink', async t => {

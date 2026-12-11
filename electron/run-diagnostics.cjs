@@ -23,7 +23,7 @@ function discussionTiming(round,runs) {
   let firstWorker;
   for (const run of runs) {
     if (run.collaboration?.requestId!==round.id)continue;
-    const root=run.messages?.find(m=>m.role==='user' && !m.turnKey && Number.isFinite(m.timing?.workerStartedMs));
+    const root=require('./active-history.cjs').records(run,'messages',{where:" AND json_extract(data,'$.role')='user' AND json_extract(data,'$.timing.workerStartedMs') IS NOT NULL"}).find(m=>m.role==='user' && !m.turnKey && Number.isFinite(m.timing?.workerStartedMs));
     if (!root)continue;
     const at=Date.parse(root.timing.startedAt)+root.timing.workerStartedMs;
     if(Number.isFinite(at) && (firstWorker===undefined || at<firstWorker))firstWorker=at;

@@ -33,9 +33,9 @@ test('small incremental appends pack into bounded chunks instead of creating one
 });
 test('migration backs up version 15 and lazily externalizes old text without changing user input',async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'run-migration-'));let db=new Database(dir);await db.call('ready');await db.call('saveRuns',[run()]);await db.close();
- const sql=new DatabaseSync(path.join(dir,'atelier.sqlite'));sql.exec('PRAGMA foreign_keys=OFF; DROP TABLE run_text_chunks; DROP TABLE run_texts; DROP TABLE run_patch_receipts; PRAGMA user_version=15;');const text='USER '+('旧消息'.repeat(4000));sql.prepare("UPDATE run_items SET data=? WHERE item_key='u'").run(JSON.stringify({id:'u',role:'user',inputSource:'user',inputDeliveryState:'delivered',text}));sql.close();
+ const sql=new DatabaseSync(path.join(dir,'atelier.sqlite'));sql.exec('DROP TABLE migration_journal; PRAGMA foreign_keys=OFF; DROP TABLE run_text_chunks; DROP TABLE run_texts; DROP TABLE run_patch_receipts; PRAGMA user_version=15;');const text='USER '+('旧消息'.repeat(4000));sql.prepare("UPDATE run_items SET data=? WHERE item_key='u'").run(JSON.stringify({id:'u',role:'user',inputSource:'user',inputDeliveryState:'delivered',text}));sql.close();
  db=new Database(dir);t.after(async()=>{await db.close();await fs.rm(dir,{recursive:true,force:true});});const rows=await db.call('readRuns');assert.equal(rows[0].messages[0].text,text);await db.call('saveRunUpdates',rows);
- assert.equal((await db.call('inputRequest',{action:'messages',runId:'r'}))[0].text,text);assert.equal((await fs.readdir(dir)).filter(f=>f.includes('before-v17')).length,1);
+ assert.equal((await db.call('inputRequest',{action:'messages',runId:'r'}))[0].text,text);assert.equal((await fs.readdir(dir)).filter(f=>f.includes('before-v18')).length,1);
 });
 test('disk detail pagination reads exact ranges including native activity and split emoji',async t=>{
  const {db}=await fixture(t),r=run();await db.call('saveRuns',[r]);
@@ -121,7 +121,7 @@ test('v16 activity bodies follow their IDs across a rolling window, retry and te
  const old = new DatabaseSync(path.join(dir, 'atelier.sqlite'));
  const revisions = old.prepare("SELECT field,revision FROM run_texts WHERE field LIKE '%nativeActivity%' ORDER BY field").all();
  assert.equal(revisions.length, 4);
- old.exec('PRAGMA user_version=16');
+ old.exec('DROP TABLE migration_journal; PRAGMA user_version=16');
  old.close();
 
  db = new Database(dir);

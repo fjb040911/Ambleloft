@@ -53,12 +53,12 @@ function runSources(run,state){
  }
  return result;
 }
-function reviewSources(state,runs=[]){
+function reviewSources(state,runs=[],storedReview){
  const result=[];
  for(const plan of state.plans||[])for(const p of plan.packages||[])for(const attempt of p.attempts||[]){
   const review=attempt.review||(p.acceptance?.attemptId===attempt.id?p.acceptance:null);if(!review)continue;
-  const run=runs.find(r=>r.id===attempt.runId);
-  const actualHash=run&&hash(JSON.stringify({messages:run.messages,tools:run.tools,fileChanges:run.fileChanges,workEvidence:run.workEvidence}));
+  const run=storedReview?storedReview(attempt.runId):runs.find(r=>r.id===attempt.runId);
+  const actualHash=storedReview?run?.hash:run&&hash(JSON.stringify({messages:run.messages,tools:run.tools,fileChanges:run.fileChanges,workEvidence:run.workEvidence}));
   const resultState=!run?'unverifiable':run.status==='completed'&&actualHash===attempt.resultHash?'matched':'changed';
   const current=p.acceptance?.attemptId===attempt.id&&p.acceptance?.resultHash===attempt.resultHash&&!p.stale&&resultState==='matched';
   result.push(source('plan-review',[plan.id,p.id,attempt.id],hash(review),JSON.stringify(canonical(review)),{title:p.definition?.title||'',reviewSource:review.source||'unknown',accepted:review.accepted===true,sourceRefs:attempt.inputRefs||[]},

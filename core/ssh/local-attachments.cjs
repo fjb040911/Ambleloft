@@ -17,6 +17,10 @@ function selectedAttachment(context, id) {
     const file = match(message);
     if (file) return file;
   }
+  for(const message of require('../../electron/active-history.cjs').past(context.run,{reverse:true,
+    where:" AND json_extract(data,'$.role')='user' AND EXISTS (SELECT 1 FROM json_each(data,'$.attachments') a WHERE json_extract(a.value,'$.attachmentId')=?)",args:[id]})){
+    const file=match(message);if(file)return file;
+  }
   throw Error('当前任务中没有这个附件');
 }
 

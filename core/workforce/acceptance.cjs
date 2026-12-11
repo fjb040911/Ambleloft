@@ -27,7 +27,8 @@ function checks(values){
 const str={type:'string'};
 const policySchema={type:'object',additionalProperties:false,required:['mode','maxRepairs','maxRetries'],properties:{mode:{type:'string',enum:['auto','manual','complete']},maxRepairs:{type:'integer',minimum:0,maximum:3},maxRetries:{type:'integer',minimum:0,maximum:3}}};
 const checksSchema={type:'array',maxItems:12,items:{type:'object',additionalProperties:false,required:['id','kind','requirement','evidence','target','expected','operator'],properties:{id:str,kind:{type:'string',enum:['rubric','output-equals','tool-exit','metric']},requirement:str,evidence:str,target:str,expected:str,operator:{type:'string',enum:['eq','gte','lte']}}}};
-const rawResultHash=run=>hash({messages:run.messages,tools:run.tools,fileChanges:run.fileChanges,workEvidence:run.workEvidence});
+const history=require('../../electron/active-history.cjs');
+const rawResultHash=run=>history.evidenceHash(run)??hash({messages:run.messages,tools:run.tools,fileChanges:run.fileChanges,workEvidence:run.workEvidence});
 function commandMatches(recorded,target){
  if(recorded===target)return true;
  // The engine may display an argv wrapper rather than the submitted script.
@@ -49,19 +50,19 @@ function toolData(tool){
 function evidenceFor(run){
  const records=[];let remaining=45000;
  const add=(id,kind,body)=>{const full=typeof body==='string'?body:JSON.stringify(body);if(!full||remaining<=0)return;const value=full.slice(0,Math.min(12000,remaining));remaining-=value.length;records.push({id,kind,body:value,truncated:value.length<full.length});};
- (run.messages||[]).filter(m=>m.role==='assistant'&&m.kind!=='reasoning').slice(-5).forEach((m,i)=>add('output:'+i,'delivery',m.text));
- (run.tools||[]).slice(-30).forEach((t,i)=>add('tool:'+i,'tool',t));
+ Array.from(history.outputs(run,true).take(5)).reverse().forEach((m,i)=>add('output:'+i,'delivery',m.text));
+ Array.from(history.records(run,'tools',{reverse:true}).take(30)).reverse().forEach((t,i)=>add('tool:'+i,'tool',t));
  return records;
 }
 function deterministic(check,run){
  if(check.kind==='rubric')return null;
  const result={id:check.id,outcome:'indeterminate',reason:'缺少完整、匹配的执行证据',evidence:[]};
  if(check.kind==='output-equals'){
-  const output=(run.messages||[]).filter(m=>m.role==='assistant'&&m.kind!=='reasoning').at(-1)?.text;
+  const output=history.outputs(run,true).find(()=>true)?.text;
   if(typeof output!=='string')return result;
   return {...result,outcome:output.trim()===check.expected.trim()?'pass':'fail',reason:'核对最终输出与约定文本',evidence:['final-output']};
  }
- const tool=[...(run.tools||[])].reverse().map(toolData).find(t=>commandMatches(t.command,check.target));
+ const tool=history.records(run,'tools',{reverse:true}).map(toolData).find(t=>commandMatches(t.command,check.target));
  if(!tool||!tool.complete||tool.truncated||tool.error||!Number.isInteger(tool.exitCode))return result;
  let actual=tool.exitCode;
  if(check.kind==='metric'){

@@ -108,7 +108,7 @@ async function attach(kind, file, text, submit, input = editor()) {
       };
     }, file);
     await composer.getByRole('button', {name:'添加内容',exact:true}).click();
-    await button('文件和文件夹').click();
+    await button('添加图片或文件').click();
     await exec(binary, [String(app.process().pid), kind, file], { timeout: 18000 });
   }
   const chip = kind === 'paste' ? /移除附件/ : '移除附件 ' + path.basename(file);

@@ -46,7 +46,7 @@ test('SSH turns send selected client images as image inputs and keep host paths 
  t.after(async()=>{await runtime.shutdown();await fs.rm(root,{recursive:true,force:true});});
  await runtime.init();
  const request={projectId:project.id,prompt:'What is in the screenshot?',attachments:[{path:file}]};
- config.modelImageInputs.vision='supported';
+ // The service has never declared image support.
  const run=await runtime.start(request);
  await waitForTurn(1);
  assert.equal(inputs[0][0].type,'text');
@@ -88,7 +88,7 @@ async function sshWorkerFixture(t, vision = false) {
  const ssh={connected:async()=>client,connect:async()=>client,directory:async()=>remote};
  const project={id:'remote',type:'ssh',connectionId:'test',path:remote};
  const inputs=[],steers=[],config={id:'fixture',model:'test',baseUrl:'http://127.0.0.1:1/v1',protocol:'chat',executable:process.execPath};
- if (vision) config.modelImageInputs={test:'supported'};
+ if (!vision) config.modelImageInputs={test:'unsupported'};
  const runtime=new AgentRuntime({directory:root,provider:{secret:async()=>({...config})},workspace:{read:async()=>({projects:[project],tasks:[]})},publish(){},
   rpcFactory:()=>({send(){},close(){},async call(method,params){
    if(method==='thread/start'||method==='thread/resume')return {thread:{id:'thread'}};

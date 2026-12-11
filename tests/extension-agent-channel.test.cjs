@@ -107,3 +107,14 @@ test('the compact capability view keeps every authorized ID and effect while omi
   assert.deepEqual(JSON.parse(result.content[0].text),args.view?operations.map(({id,title,effect})=>({id,title,effect})):operations);
  }
 });
+
+test('desktop candidate crops are MCP images alongside their scoped reference metadata',async t=>{
+ const image={type:'image',mimeType:'image/png',data:'Y3JvcA=='};
+ const observation={items:[{ref:'2.1',imageIndex:0}],candidateImages:[image]};
+ const channel=await createAgentChannel({desktopTask:{tools:[{name:'computer_use_open_app'}],dispose(){},call:async()=>({observation})}});
+ t.after(()=>channel.close());
+ const response=await fetch(channel.config.url,{method:'POST',headers:channel.config.http_headers,
+   body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'computer_use_open_app',arguments:{}}})});
+ const {result}=await response.json();
+ assert.deepEqual(result.content,[{type:'text',text:JSON.stringify({observation:{items:observation.items}})},image]);
+});

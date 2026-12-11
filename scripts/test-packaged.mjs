@@ -110,27 +110,57 @@ try {
     while (Date.now() < until) {
       if (errors.length) throw new Error(errors.join('\n'));
       const run = await page.evaluate(id => window.desktop.getRunPage({ id }), runId);
-      if (statuses.includes(run.status)) return run;
+      if (statuses.includes(run.status)) {
+        for(const user of run.messages.filter(m=>m.historyTrace)){
+          let cursor;
+          do{
+            const pageOfTools=await page.evaluate(input=>window.desktop.getHistoryTraces(input),{id:runId,turnId:user.id,generation:user.historyTrace.generation,cursor});
+            run.tools.push(...pageOfTools.tools);
+            cursor=pageOfTools.cursor;
+          }while(cursor);
+        }
+        return run;
+      }
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     throw new Error(`Packaged task timed out (${mode})`);
   }
   const first = await start('Packaged first turn');
   assert.equal((await wait(first.id)).status, 'completed');
+  const longHistory=process.env.AMBLELOFT_TEST_LONG_STORAGE==='1';
+  if(longHistory){
+    await app.close();app=null;
+    const db=new(require('../electron/database.cjs').Database)(dataDir);
+    try{
+      const run=await db.call('readRun',{id:first.id});
+      assert.ok(run.threadId);
+      const messages=[],tools=[];
+      for(let i=0;i<2048;i++){
+        const turnKey='storage-user-'+i;
+        messages.push({id:turnKey,role:'user',text:'历史需求 '+i},{id:'storage-answer-'+i,role:'assistant',phase:'final_answer',text:'历史答复 '+i});
+        tools.push({id:'storage-tool-'+i,turnKey,order:1,type:'commandExecution',status:'completed',detail:('历史输出 '+i+' 😀').repeat(1000)});
+      }
+      run.messages=messages.concat(run.messages);run.tools=tools.concat(run.tools);
+      await db.call('saveRunUpdates',[run]);
+    }finally{await db.close();}
+    app=await launch();page=await app.firstWindow();
+    const prior=await page.evaluate(id=>window.desktop.getRunPage({id,limit:1}),first.id);
+    assert.equal(prior.totalTurns,2049);
+  }
   await start('Packaged resumed turn', first.id);
   assert.equal((await wait(first.id)).status, 'completed');
   assert.ok(JSON.stringify(requests.at(-1).input).includes('Packaged first turn'));
   console.log('PASS packaged: bundled engine, isolated environment, database, two-turn history');
   for (const next of ['shell', 'plan', 'approval']) {
     mode = next; issued = false;
-    const task = await start(`Verify ${mode}`);
+    const task = await start(`Verify ${mode}`,longHistory?first.id:undefined);
     if (mode === 'approval') {
       const pending = await wait(task.id, ['waiting', 'failed', 'completed']);
       assert.equal(pending.status, 'waiting'); assert.equal(pending.approvals.length, 1);
       await page.evaluate(input => window.desktop.approveRun(input), { runId: task.id, approvalId: pending.approvals[0].id, decision: 'decline' });
     }
     const result = await wait(task.id); assert.equal(result.status, 'completed', result.error);
-    if (mode === 'plan') assert.equal(result.plans[0].steps[0].step, 'Verify packaged MCP');
+    if (mode === 'plan') assert.equal(result.plans.at(-1).steps[0].step, 'Verify packaged MCP');
     if (mode === 'shell') assert.ok(result.tools.some(t => t.type === 'commandExecution' && t.status === 'completed' && t.detail.includes('scratch')), JSON.stringify(result.tools));
     console.log(`PASS packaged: ${mode}`);
   }
@@ -173,7 +203,7 @@ try {
   assert.equal((await wait(crashed.id)).status, 'failed');
   assert.ok((await other.call('model/list', {})).data);
   const count = requests.length;
-  const exiting = await start('Fixture exit during turn');
+  const exiting = await start('Fixture exit during turn',longHistory?first.id:undefined);
   for (let i = 0; i < 100 && requests.length === count; i++) await new Promise(resolve => setTimeout(resolve, 100));
   const exitPid = await waitForOwnEngine();
   await mkdir(path.join(root, 'test-results'), { recursive: true });
@@ -191,7 +221,7 @@ try {
   assert.deepEqual(await fingerprints(), before, 'external configuration/auth must remain unchanged');
   assert.ok((await readdir(path.join(dataDir, 'codex-home'))).includes('sessions'));
   console.log('PASS packaged: errors, stop, engine crash, exit cleanup, restart, coexistence and unchanged external configuration');
-  await writeFile(path.join(root, 'test-results/packaged-result.json'), JSON.stringify({ appPath, engineVersion: provider.engineVersion, publicHttpsVerified: realNetwork, checks: ['bundled-engine', 'independent-home', 'history', 'shell', 'mcp', 'approval-decline', 'network-approval-resume', 'error', 'stop', 'engine-crash', 'exit-cleanup', 'restart', 'coexistence', 'external-config-unchanged'], passed: true }, null, 2));
+  await writeFile(path.join(root, 'test-results/packaged-result.json'), JSON.stringify({ appPath, engineVersion: provider.engineVersion, publicHttpsVerified: realNetwork, syntheticHistoryTurns:longHistory?2048:0, checks: ['bundled-engine', 'independent-home', 'history', 'shell', 'mcp', 'approval-decline', 'network-approval-resume', 'error', 'stop', 'engine-crash', 'exit-cleanup', 'restart', 'coexistence', 'external-config-unchanged'], passed: true }, null, 2));
 } finally {
   await app?.close(); other?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   await rm(directory, { recursive: true, force: true });

@@ -1,7 +1,23 @@
 // Only confirmed snapshots and question labels belong in model context; never drafts.
 async function resumeInputContext(run, requests=[],currentMessageId){
  const {interruptedQuestion}=await import('../core/inputs/interrupted-question.mjs');
- const last=interruptedQuestion(run.messages||[],currentMessageId)?.inputRecord;
+ const messages=run.messages||[];
+ let reminder=interruptedQuestion(messages,currentMessageId);
+ if(!messages.some(message=>message.inputRecord)){
+  const {past}=require('./active-history.cjs');
+  let record;
+  for(const item of past(run,{reverse:true,where:" AND json_type(data,'$.inputRecord')='object'"})){record=item;break;}
+  if(record?.inputRecord?.state==='pending'){
+   reminder=interruptedQuestion([record,...messages],currentMessageId);
+   if(reminder){
+    const repo=require('./task-history.cjs'),after={position:repo.locations.get(record).position,item_key:repo.physicalKeys.get(record)};
+    for(const message of past(run,{after,where:" AND json_extract(data,'$.role')='user'"})){
+     if(!interruptedQuestion([record,message],currentMessageId)){reminder=undefined;break;}
+    }
+   }
+  }
+ }
+ const last=reminder?.inputRecord;
  const native=last?.state==='pending'?last.questions.map(q=>({question:q.label})):[];
  const pending=requests.filter(r=>r.state==='pending').map(r=>({requestId:r.id,title:r.template?.title,questions:(r.template?.steps||[]).flatMap(s=>s.fields||[]).map(f=>f.label)}));
  if(!native.length&&!pending.length)return '';

@@ -2,7 +2,7 @@ const {streamInterruption,streamRecovery}=require('../core/models/stream-recover
 const {TextSpool,append:appendText,spoolObject}=require('./text-spool.cjs');
 const {packets}=require('./stream-json.cjs');
 const {writeChunk}=require('./byte-stream.cjs');
-const {applyImageInputPolicy}=require('./model-capabilities.cjs');
+const {applyImageInputPolicy,currentImageMessages}=require('./model-capabilities.cjs');
 const {resolveBudget,recoverBudget,estimateInput,thinking,limitErrorKind}=require('../core/models/budget.cjs');
 const {discoverCapacity}=require('../core/models/capacity.cjs');
 // Codex owns tool execution and approvals. The bridge translates protocols,
@@ -26,8 +26,10 @@ function normalizeToolSelection(body) {
   const {tools,tool_choice,parallel_tool_calls,...withoutTools}=body;
   return withoutTools;
 }
-function translateRequest(data, config) {
-  data=applyImageInputPolicy(data,config);
+function translateRequest(data,config){
+  return translateChatRequest(applyImageInputPolicy(data,config),config);
+}
+function translateChatRequest(data, config) {
   if(data.previous_response_id)throw new Error('协议适配需要完整会话历史，不能使用 previous_response_id');
   const definitions = new Map();
   const tools=[];
@@ -125,6 +127,15 @@ function sanitizeError(value,key){
     .replace(/[a-zA-Z0-9+/=_-]{128,}/g,'[DATA REDACTED]')
     .replace(/[\x00-\x1f\x7f]/g,' ').slice(0,600);
 }
+function modelRejectsImages(message,code){
+  if(/^(image_input_not_supported|unsupported_image_input|model_does_not_support_images)$/i.test(code))return true;
+  // A rejected file format, URL or size says nothing about the model's modality.
+  if(/format|mime|encoding|dimensions?|resolution|image urls?\b|remote urls?\b|too (?:large|small)|格式|尺寸|大小/i.test(message))return false;
+  return /(?:model|endpoint)\b[^.\n]{0,64}?(?:does not support|doesn't support|cannot (?:accept|process)) (?:images?\b|vision\b|multimodal\b)/i.test(message)
+    || /(?:image inputs?|image_url|input_image|images|vision)\b['"]? (?:is |are )?(?:not supported|unsupported|only supported by certain models)\b/i.test(message)
+    || /(?:model|endpoint)\b[^.\n]{0,48}?(?:is text.only|only supports? text)\b/i.test(message)
+    || /模型.{0,18}(?:仅支持文[字本]|不支持(?:接收|输入|处理)?(?:图片|图像|视觉))/.test(message);
+}
 async function readUpstreamError(response,key){
   const reader=response.body?.getReader();let raw='';let size=0;let timer;
   if(reader){
@@ -138,15 +149,17 @@ async function readUpstreamError(response,key){
   const code=sanitizeError(error?.code||error?.type,key);
   const hint=message+' '+code;
   const limitKind=limitErrorKind(hint);
-  const category=limitKind==='context'?'context_length_exceeded':limitKind==='output'?'output_budget_rejected':
+  const rejectsImages=[400,415,422].includes(response.status)&&modelRejectsImages(message,code);
+  const category=rejectsImages?'model_rejects_images':limitKind==='context'?'context_length_exceeded':limitKind==='output'?'output_budget_rejected':
     /image|vision|multimodal/i.test(hint)?'image_request_error':'upstream_error';
-  const label=category==='context_length_exceeded'?'上下文超限':category==='output_budget_rejected'?'输出预算不受服务支持':category==='image_request_error'?'图片请求不受支持或格式无效':'请求被模型服务拒绝';
+  const label=rejectsImages?'当前模型不支持图片输入':category==='context_length_exceeded'?'上下文超限':category==='output_budget_rejected'?'输出预算不受服务支持':category==='image_request_error'?'图片请求不受支持或格式无效':'请求被模型服务拒绝';
   return {upstreamCode:code||category,errorCategory:category,upstreamMessage:message?`${label}；${message}`:label};
 }
 async function startChatBridge(config, sessionId = randomUUID(), passthrough = false, onDiagnostic = () => {}, onUsage = () => {}, options = {}) {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(sessionId)) throw new Error("模型会话 ID 无效");
   // Make discovered context capacity available before the engine is launched.
   await discoverCapacity(config);
+  const registeredImages=new Map();
   const token=randomUUID();const active=new Set();
   // Only a validated, terminal answer may flush an unmatched secret prefix.
   // Entries normally live until the engine echoes output_item.done via RPC.
@@ -169,7 +182,9 @@ async function startChatBridge(config, sessionId = randomUUID(), passthrough = f
     let seq=0;const emit=async(type,fields)=>{for(const part of packets(Object.defineProperties({type,sequence_number:seq++},Object.getOwnPropertyDescriptors(fields)),65536,{prefix:`event: ${type}\ndata: `,suffix:'\n\n'}))await forward(part);};
     try {
       const parts=[];let requestBytes=0;for await(const chunk of req){requestBytes+=chunk.length;if(requestBytes>32*1024*1024)throw Object.assign(new Error('请求过大：会话请求超过 32 MiB 传输预算；历史未截断，请缩小上下文或新建任务'),{code:'request_body_limit',httpStatus:413});parts.push(chunk);}const raw=Buffer.concat(parts,requestBytes).toString('utf8');parts.length=0;
-      let data=applyImageInputPolicy(JSON.parse(raw),config);
+      const rawData=JSON.parse(raw);
+      const attachedMessages=currentImageMessages(rawData.input,registeredImages);
+      let data=applyImageInputPolicy(rawData,config,attachedMessages);
       diagnostic.diagnosticVersion=1;
       const fingerprint=value=>loopGuard.fingerprint(value);
       diagnostic.tools=toolCatalog(data.tools,fingerprint);
@@ -186,7 +201,7 @@ async function startChatBridge(config, sessionId = randomUUID(), passthrough = f
       let budget=resolveBudget(config,{profile:options.profile||'chat',requested:data.max_output_tokens,reasoning:thinking(config,data),inputTokens:estimateInput({input:data.input,instructions:data.instructions,tools:data.tools})});
       data.max_output_tokens=budget.maxOutputTokens;
       diagnostic.budget=budget;diagnostic.outputBudgets=[budget.maxOutputTokens];
-      const {body,definitions}=passthrough ? {body:normalizeToolSelection(data)} : translateRequest(data,config);
+      const {body,definitions}=passthrough ? {body:normalizeToolSelection(data)} : translateChatRequest(data,config);
       const requestBody=JSON.stringify(body);
       diagnostic.requestBytes=Buffer.byteLength(requestBody);
       if(!passthrough){
@@ -204,6 +219,8 @@ async function startChatBridge(config, sessionId = randomUUID(), passthrough = f
         if(!result.ok){
           const detail=await readUpstreamError(result,config.apiKey);
           Object.assign(diagnostic,detail);
+          if(detail.errorCategory==='model_rejects_images'&&attachedMessages.size)
+            diagnostic.rejectedImageMessageId=attachedMessages.values().next().value;
           throw Object.assign(Error(`模型服务返回 HTTP ${result.status}：${detail.upstreamMessage}`),{httpStatus:result.status,code:detail.upstreamCode});
         }
         usageAttempt.providerRequestId=result.headers.get('x-request-id')||undefined;
@@ -404,6 +421,7 @@ async function startChatBridge(config, sessionId = randomUUID(), passthrough = f
   });
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   return {config:{...config,baseUrl:`http://127.0.0.1:${server.address().port}/v1`,apiKey:token},
+    registerAttachedMessage(text,id){registeredImages.set(text,id);},
     takeFinalTextId:id=>finalTextIds.delete(id),
     close(){finalTextIds.clear();for(const controller of active)controller.abort();server.close();server.closeAllConnections();}};
 }

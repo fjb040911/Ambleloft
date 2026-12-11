@@ -150,7 +150,7 @@ class PlanService {
        const receipt=attempt.routeReceipt;
        if(receipt&&(receipt.runId!==run.id||receipt.attemptId!==attempt.id))throw Error('路由回执与本次执行不匹配');
        if(!receipt&&attempt.requiresRouteReceipt)throw Error('任务已交付，等待补交路由回执');
-       attempt.route=receipt?routing.select(p.definition.branches,receipt.labels):routing.decide(p.definition.branches,run.messages);
+       attempt.route=receipt?routing.select(p.definition.branches,receipt.labels):routing.decide(p.definition.branches,Array.from(require('../../electron/active-history.cjs').outputs(run,true).take(1)));
       }
       catch(error){p.status='failed';attempt.status='failed';p.reason=error.message;attempt.routeError=error.message;}
      }if(p.stale)p.status='stale';}
@@ -201,7 +201,7 @@ class PlanService {
        run?.status!=='completed'||acceptance.resultHash(run)!==receipt.resultHash){
      return {...delivery,summaryUnavailable:true};
     }
-    const content=run.messages.filter(m=>m.role==='assistant'&&m.kind!=='reasoning').map(m=>m.text).join('\n');
+    const content=Array.from(require('../../electron/active-history.cjs').outputs(run),m=>m.text).join('\n');
     const limit=Math.min(5000,Math.floor(6000/p.definition.dependencies.length));
     return {...delivery,summary:content.slice(-limit),summaryTruncated:content.length>limit};
    });

@@ -77,3 +77,8 @@ coverage/
 /build/updater.cjs
 /build/workforce-graph.cjs
 /build/workforce-graph-LICENSES.txt
+
+/build/computer-use-probe
+/build/computer-use-probe.exe
+
+/build/window-capture.node

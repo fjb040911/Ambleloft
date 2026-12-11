@@ -144,15 +144,17 @@ test('unsupported image and non-JSON gateway errors remain actionable without re
  let mode='image';const records=[];
  const server=http.createServer(async(req,res)=>{
   for await(const chunk of req)void chunk;
-  res.writeHead(mode==='image'?400:503,{'Content-Type':mode==='image'?'application/json':'text/html'});
-  res.end(mode==='image'?JSON.stringify({error:{code:'invalid_request_error',message:'This model does not support image input'}}):'<html>private-gateway-content'+'x'.repeat(20000));
+  res.writeHead(mode==='html'?503:400,{'Content-Type':mode==='html'?'text/html':'application/json'});
+  res.end(mode!=='html'?JSON.stringify({error:{code:'invalid_request_error',message:mode==='image'?'This model does not support image input':'This model does not support this image format'}}):'<html>private-gateway-content'+'x'.repeat(20000));
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const bridge=await startChatBridge({baseUrl:`http://127.0.0.1:${server.address().port}`},randomUUID(),false,d=>records.push(d));
  try{
   const options={method:'POST',headers:{Authorization:'Bearer '+bridge.config.apiKey},body:JSON.stringify({model:'fixture',input:'test'})};
   let response=await fetch(bridge.config.baseUrl+'/responses',options);
-  assert.equal(response.status,400);assert.match((await response.json()).error.message,/图片请求/);
+  assert.equal(response.status,400);assert.match((await response.json()).error.message,/当前模型不支持图片输入/);
+  assert.equal(records.at(-1).errorCategory,'model_rejects_images');
+  mode='format';response=await fetch(bridge.config.baseUrl+'/responses',options);await response.text();
   assert.equal(records.at(-1).errorCategory,'image_request_error');
   mode='html';response=await fetch(bridge.config.baseUrl+'/responses',options);
   assert.equal(response.status,503);assert.match((await response.json()).error.message,/请求被模型服务拒绝/);

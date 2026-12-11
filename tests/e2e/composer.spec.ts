@@ -12,7 +12,7 @@ test('composer groups models, adds context, preserves draft through settings',as
  await page.getByRole('button',{name:'选择模型',exact:true}).click();const menu=page.getByRole('dialog',{name:'模型列表'});
  await expect(menu.getByText('本地模型',{exact:true})).toHaveCount(0);await expect(page.getByText('自定义模型',{exact:true})).toHaveCount(0);
  await menu.getByRole('option',{name:'Model B 服务 A'}).click();await expect(page.getByRole('button',{name:'选择模型',exact:true})).toContainText('Model B');
- await page.getByRole('button',{name:'添加内容',exact:true}).click();await expect(page.getByRole('button',{name:'关闭添加菜单'})).toBeVisible();await page.getByRole('button',{name:'文件和文件夹',exact:true}).click();await expect(page.locator('[data-align=block-start] [data-slot=attachment]')).toContainText('brief.txt');await expect(page.getByRole('combobox',{name:'当前项目'})).toContainText('不关联项目');
+ await page.getByRole('button',{name:'添加内容',exact:true}).click();await expect(page.getByRole('button',{name:'关闭添加菜单'})).toBeVisible();await page.getByRole('button',{name:'添加图片或文件',exact:true}).click();await expect(page.locator('[data-align=block-start] [data-slot=attachment]')).toContainText('brief.txt');await expect(page.getByRole('combobox',{name:'当前项目'})).toContainText('不关联项目');
  await page.getByRole('button',{name:'设置',exact:true}).click();await page.getByRole('button',{name:'返回应用',exact:true}).click();await expect(page.getByRole('textbox',{name:'任务内容',exact:true})).toHaveValue('我的草稿');
  await page.getByRole('button',{name:'发送任务',exact:true}).click();const sent=await page.evaluate(()=>(window as any).__sent);expect(sent.model).toBe('Model B');expect(sent.attachments[0].path).toBe('/tmp/brief.txt');
 });
@@ -35,10 +35,10 @@ test('composer popovers move and restore keyboard focus without overflowing',asy
  await page.keyboard.press('Escape');await expect(trigger).toBeFocused();await expect(menu).toHaveCount(0);
  await trigger.click();await page.getByRole('option',{name:'Model B 服务 A'}).click();await expect(trigger).toBeFocused();
  await page.getByRole('button',{name:'添加内容',exact:true}).click();
- await expect(page.getByRole('button',{name:'文件和文件夹',exact:true})).toBeFocused();
+ await expect(page.getByRole('button',{name:'添加图片或文件',exact:true})).toBeFocused();
  await page.keyboard.press('Escape');await expect(page.getByRole('button',{name:'添加内容',exact:true})).toBeFocused();
  await page.evaluate(()=>{(window as any).desktop.selectAttachments=async()=>[{name:'很长的文件名'.repeat(35)+'.md',path:'/tmp/long.md'}];});
- await page.getByRole('button',{name:'添加内容',exact:true}).click();await page.getByRole('button',{name:'文件和文件夹',exact:true}).click();
+ await page.getByRole('button',{name:'添加内容',exact:true}).click();await page.getByRole('button',{name:'添加图片或文件',exact:true}).click();
  const chip=page.getByRole('button',{name:/移除附件/});await expect(chip).toBeVisible();
  expect(await page.locator('.composer:visible').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
  await page.emulateMedia({reducedMotion:'reduce'});await trigger.click();
@@ -249,8 +249,24 @@ test('Windows composer can select both files and directories in separate native 
   desktop.selectAttachments=async kind=>kind==='folder'?[{name:'资料',path:'C:/资料'}]:[{name:'brief.bin',path:'C:/brief.bin'}];
  });
  const menu=page.getByRole('button',{name:'添加内容',exact:true});
- await menu.click();await page.getByRole('button',{name:'选择文件',exact:true}).click();
+ await menu.click();await page.getByRole('button',{name:'添加图片或文件',exact:true}).click();
  await menu.click();await page.getByRole('button',{name:'选择文件夹',exact:true}).click();
  await page.getByRole('button',{name:'发送任务',exact:true}).click();
  expect(await page.evaluate(()=>(window as any).__sent.attachments)).toEqual([{name:'brief.bin',path:'C:/brief.bin'},{name:'资料',path:'C:/资料'}]);
+});
+
+test('model image rejection restores the original draft once and lets the user choose another model',async({page})=>{
+ await setup(page);await page.locator('.tree-task > button:first-child').filter({hasText:'现有任务'}).click();
+ await page.evaluate(async()=>{
+  const [run]=await window.desktop!.listRuns();
+  (window as any).__notifyRun({...run,status:'failed',error:'HTTP 400',imageInputFailure:{id:'turn',text:'请读图',attachments:[{name:'sample.png',path:'/tmp/sample.png'}],providerId:'a',model:'Model A',baseUrl:run.baseUrl}});
+ });
+ const input=page.getByRole('textbox',{name:'继续对话'}),send=page.getByRole('button',{name:'发送后续消息'});
+ await expect(input).toHaveValue('请读图');await expect(send).toBeDisabled();
+ await input.fill('补充后的问题');
+ await page.getByRole('button',{name:'选择可读图模型'}).click();
+ await page.getByRole('option',{name:'Model B 服务 A'}).click();
+ await expect(input).toHaveValue('补充后的问题');await expect(send).toBeEnabled();
+ await expect(page.getByRole('button',{name:'预览图片 sample.png'})).toBeVisible();
+ expect(await page.evaluate(()=>(window as any).__sent)).toBeUndefined();
 });

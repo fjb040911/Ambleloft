@@ -10,7 +10,7 @@ const parse=(text:string)=>{try{return JSON.parse(text);}catch{return null;}};
 async function evidence(runId:string,tool:Tool):Promise<Group|null>{
  let raw=tool.detail||'';
  if(tool.detailPreview){
-  const page=await window.desktop!.getToolText!({id:runId,toolId:tool.id,offset:0,limit:64000});
+  const page=await window.desktop!.getToolText!({id:runId,toolId:tool.historyItemKey??tool.id,offset:0,limit:64000});
   raw=page.text;
   if(page.total>raw.length && raw.includes('local.weknora.search'))throw Error('证据记录过长');
  }
