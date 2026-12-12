@@ -25,6 +25,11 @@ for(const theme of ['light','dark'])test(`sidebar rows have one surface through 
  await page.addInitScript(theme=>localStorage.setItem('atelier.workspace.v1',JSON.stringify({theme,layoutMode:'activity',language:'zh-CN',projects:[{id:'p',name:'Project',path:'/tmp',createdAt:new Date().toISOString()}],tasks:[{id:'t',projectId:'p',title:'Task',prompt:'Draft',status:'draft',modelId:'',createdAt:new Date().toISOString()}]})),theme);
  await page.goto('/');
  const nav=page.locator('.workspace-navigation');
+ const rowShape=(selector:string)=>nav.locator(selector).first().evaluate(el=>{
+  const {left,right}=el.getBoundingClientRect();
+  return {left,right,radius:getComputedStyle(el).borderRadius};
+ });
+ expect(await rowShape('.tree-task')).toEqual(await rowShape('.project-tree-row'));
  for(const row of [nav.locator('.project-tree-row').first(),nav.locator('.tree-task').first()]){
   const title=row.locator(':scope > [data-slot=sidebar-menu-button]');
   await title.hover();await expect(title).toHaveCSS('background-color','rgba(0, 0, 0, 0)');

@@ -92,3 +92,25 @@ test('layout preference persists with settings revisions and rejects invalid val
  await assert.rejects(f.patch([{kind:'settings',action:'patch',expectedRevision:result.settingsRevision,value:{layoutMode:'invalid'}}]),/INVALID_ARGUMENT/);
  assert.equal((await f.read()).layoutMode,'activity');
 });
+
+test('project order survives restart, prepends new projects and rejects stale or incomplete reorders',async t=>{
+ const f=await fixture(t);
+ await f.patch([put('project',project('a',f.root)),put('project',project('b',f.root)),put('draft',draft('task','b'))]);
+ // Earlier versions had only insertion order in the projects table.
+ const legacy=new DatabaseSync(path.join(f.root,'atelier.sqlite'));
+ legacy.prepare("DELETE FROM settings WHERE key='projectOrder'").run();legacy.close();
+ const ids=state=>state.projects.map(p=>p.id);
+ assert.deepEqual(ids(await f.read()),['a','b']);
+ const reorder=(expected,ids)=>f.db.call('patchWorkspace',{changes:[],projectOrder:{expected,ids}});
+ const created=await f.patch([put('project',project('c',f.root))]);
+ assert.deepEqual(ids(created),['c','a','b']);
+ const moved=await reorder(ids(created),['b','c','a']);
+ assert.deepEqual(moved.projects[0],created.projects[2]);
+ assert.deepEqual(moved.tasks,created.tasks);
+ await assert.rejects(reorder(ids(created),['a','c','b']),/CONFLICT/);
+ await assert.rejects(reorder(ids(moved),['a','b','b']),/INVALID_ARGUMENT/);
+ await f.restart();
+ assert.deepEqual(await f.read(),moved);
+ const removed=await f.patch([{kind:'project',action:'delete',id:'c',expectedRevision:created.projects[0].revision}]);
+ assert.deepEqual(ids(removed),['b','a']);
+});

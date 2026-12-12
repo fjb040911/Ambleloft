@@ -28,7 +28,7 @@ try {
  await showTasks(page);
  await page.getByRole('button',{name:'管理任务：品牌视觉方向'}).click();await page.getByLabel('所属项目').selectOption('project');await page.getByRole('button',{name:'保存修改'}).click();await page.getByRole('dialog').waitFor({state:'detached'});
  await page.locator('.activity-rail').getByRole('button',{name:'项目',exact:true}).click();
- await page.getByRole('button',{name:'管理项目：品牌视觉设计'}).click();await page.getByRole('button',{name:'删除项目',exact:true}).click();await page.getByRole('button',{name:'确认删除项目'}).click();await page.getByRole('dialog').waitFor({state:'detached'});
+ await page.getByRole('button',{name:'管理项目：品牌视觉设计'}).click();await page.getByRole('button',{name:'更多操作',exact:true}).click();await page.getByRole('menuitem',{name:'删除项目',exact:true}).click();await page.getByRole('button',{name:'确认删除项目'}).click();await page.getByRole('dialog').waitFor({state:'detached'});
  assert.equal((await page.evaluate(()=>window.desktop.readWorkspace())).projects.length,0);
  await page.reload();
  await page.getByRole('button',{name:'设置',exact:true}).click();

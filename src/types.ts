@@ -182,7 +182,7 @@ declare global {
       getDevice(): Promise<Device>;
       readWorkspace(): Promise<Workspace>;
       saveWorkspace(state: Workspace): Promise<void>;
-      patchWorkspace?(input:{changes:WorkspaceChange[]}):Promise<Workspace>;
+      patchWorkspace?(input:{changes:WorkspaceChange[];projectOrder?:{expected:string[];ids:string[]}}):Promise<Workspace>;
       onWorkspace?(callback:(state:Workspace)=>void):()=>void;
       selectFolder(): Promise<{ name: string; path: string } | null>;
       onCommand(callback: (command: string) => void): () => void;
