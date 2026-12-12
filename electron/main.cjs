@@ -126,12 +126,10 @@ app.whenReady().then(async () => {
     try{await inspectEngine();}catch(error){dialog.showErrorBox('更新后引擎检查失败','请重新安装当前版本；用户数据和更新备份已保留。'+error.message);app.quit();return;}
   }
   try {
-    const upgrade=await require('./storage-upgrade-dialog.cjs').openStorageUpgrade(dataRoot,{BrowserWindow,ipcMain});
+    const upgrade=await require('./storage-upgrade-dialog.cjs').openStorageUpgrade(dataRoot,{BrowserWindow});
     upgradeWindow=upgrade?.window;
-    if(upgrade&&!await upgrade.start()){upgradeWindow?.destroy();app.quit();return;}
     database=new Database(dataRoot,{onMigration:upgrade?.progress});
     await database.call('ready');
-    if(upgrade)await upgrade.complete();
   } catch (error) {
     dialog.showErrorBox('无法打开数据库',error.message);
     await database?.close().catch(()=>{});upgradeWindow?.destroy();app.quit();return;

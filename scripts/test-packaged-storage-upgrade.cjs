@@ -41,16 +41,24 @@ exec /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound 
       }));
       assert.ok(['EPERM','EACCES'].includes(networkError),String(networkError));
     }
-    const wizard=await app.firstWindow();
-    await expect(wizard.getByText('数据库版本 17 → 18')).toBeVisible();
-    await wizard.screenshot({path:path.join(output,'migration-start.png')});
-    await wizard.getByRole('button',{name:'备份并升级'}).click();
-    await expect(wizard.getByText('存储升级完成')).toBeVisible();
-    await wizard.screenshot({path:path.join(output,'migration-complete.png')});
-    const opened=app.waitForEvent('window');
-    await wizard.getByRole('button',{name:'继续'}).click();
-    const page=await opened;
-    await page.waitForFunction(()=>!!window.desktop?.getRunPage);
+    // The migration window can already be gone when Playwright attaches.
+    // Require unattended startup and verify the original records before cleanup.
+    let page;
+    await expect.poll(async()=>{
+      for(const candidate of app.windows()){
+        if(await candidate.evaluate(()=>!!window.desktop?.getRunPage).catch(()=>false)){
+          page=candidate;return true;
+        }
+      }
+      return false;
+    },{timeout:30000}).toBe(true);
+    const installVersion=await app.evaluate(({app})=>app.getVersion());
+    const migrated=new DatabaseSync(path.join(profile,'atelier.sqlite'),{readOnly:true});
+    try{
+      assert.equal(migrated.prepare('PRAGMA user_version').get().user_version,18);
+      assert.equal(migrated.prepare("SELECT count(*) AS n FROM run_items WHERE collection='tools'").get().n,545);
+      assert.equal(migrated.prepare('SELECT count(*) AS n FROM trace_cleanup_receipts').get().n,0);
+    }finally{migrated.close();}
     const first=await page.evaluate(()=>window.desktop.getRunPage({id:'chat'}));
     assert.equal(first.messages.length,2);assert.equal(first.tools.length,0);
     const history=first.messages[0].historyTrace;assert.equal(history.count,34);
@@ -73,7 +81,7 @@ exec /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound 
     const dialog=page.getByRole('dialog');
     await expect(dialog).toContainText('513');
     await dialog.screenshot({path:path.join(output,'cleanup-confirm.png')});
-    await dialog.getByRole('button',{name:/确认清理.*513/}).click();
+    await dialog.getByRole('button',{name:'清理 513 条记录'}).click();
     await card.getByRole('button',{name:'暂停清理'}).click();
     await expect(card).toContainText('清理已暂停');
     const paused=await page.evaluate(()=>window.desktop.storage.traceStatus());
@@ -105,6 +113,19 @@ exec /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound 
     const receipt=await resumed.evaluate(token=>window.desktop.storage.traceStatus(token),paused.token);
     assert.equal(receipt.count,513);assert.equal(receipt.turns,1);
     assert.deepEqual(await resumed.evaluate(token=>window.desktop.storage.cleanTrace(token),paused.token),receipt);
+    await expect(async()=>{
+      await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send('menu:command','settings'));
+      await expect(resumed.getByRole('button',{name:'存储空间',exact:true})).toBeVisible({timeout:1200});
+    }).toPass({timeout:10000});
+    await resumed.getByRole('button',{name:'存储空间',exact:true}).click();
+    await resumed.getByText('历史执行过程',{exact:true}).locator('..').locator('..').getByRole('button',{name:'预览清理',exact:true}).click();
+    const empty=resumed.getByRole('dialog',{name:'目前没有可清理的记录'});
+    await expect(empty).toBeVisible();
+    await expect(empty.getByRole('button',{name:/清理/})).toHaveCount(0);
+    await empty.screenshot({path:path.join(output,'cleanup-empty.png')});
+    await resumed.evaluate(()=>{document.documentElement.dataset.theme='dark';});
+    await empty.screenshot({animations:'disabled',path:path.join(output,'cleanup-empty-dark.png')});
+    await empty.getByRole('button',{name:'完成'}).click();
     await app.close();app=null;
     const sql=new DatabaseSync(path.join(profile,'atelier.sqlite'),{readOnly:true});
     try{
@@ -113,7 +134,7 @@ exec /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound 
       assert.deepEqual(get('archive','final'),messages.at(-1));assert.equal(get('archive','t0').historyCleared,true);assert.equal(get('chat','t0').historyCleared,undefined);
       assert.equal(sql.prepare('SELECT count(*) AS n FROM trace_cleanup_receipts').get().n,1);
     }finally{sql.close();}
-    console.log(JSON.stringify({upgrade:'17→18',offline,realRenderer:true,disclosureCycles:50,pagedRecords:34,cleaned:receipt.count,pausedAfter:paused.count,killedAfter:checkpoint.count,receiptSequence:receipt.sequence,rendererHeapAfterGC:heap,expansionMs:expansions,installVersion:await fs.readFile(path.join(executablePath,'../../Info.plist'),'utf8').then(xml=>xml.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]*)/)[1])}));
+    console.log(JSON.stringify({upgrade:'17→18',offline,realRenderer:true,disclosureCycles:50,pagedRecords:34,cleaned:receipt.count,pausedAfter:paused.count,killedAfter:checkpoint.count,receiptSequence:receipt.sequence,rendererHeapAfterGC:heap,expansionMs:expansions,installVersion}));
   }catch(error){
     for(const w of app?.windows()||[])if(!w.isClosed())console.error((await w.locator('body').innerText().catch(()=>'' )).slice(0,2500));
     throw error;
