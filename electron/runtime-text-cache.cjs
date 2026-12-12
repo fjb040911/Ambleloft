@@ -45,6 +45,7 @@ class RuntimeTextCache {
    }
   }
  }
+ invalidateRun(id){for(const [key,text] of this.values)if(JSON.parse(key)[0]===id){this.values.delete(key);this.bytes-=text.length*2;}}
  stats(){return {bytes:this.bytes,entries:this.values.size,loads:this.loads,maxBytes:this.maxBytes};}
  close(){this.values.clear();this.bytes=0;this.db?.close();this.db=null;}
 }
@@ -55,7 +56,7 @@ function range(owner,key,offset,limit=64000){
  const text=owner[key]||'',start=Math.min(offset??Math.max(0,text.length-limit),text.length);return {text:text.slice(start,start+limit),offset:start,total:text.length,version:createHash('sha256').update(text).digest('hex').slice(0,20)};
 }
 function preview(owner,key,limit){
- const ref=reference(owner,key);if(ref)return {text:tail(ref.preview,limit),length:ref.length,version:ref.revision};
+ const ref=reference(owner,key);if(ref)return {text:ref.preview===undefined?range(owner,key,undefined,Math.min(2048,limit)).text:tail(ref.preview,limit),length:ref.length,version:ref.revision};
  const text=owner[key]||'',old=previews.get(owner);if(old?.source===text&&old.limit===limit)return old.value;
  const value={text:tail(text,limit),length:text.length,version:createHash('sha256').update(text).digest('hex').slice(0,20)};
  // While a field is live, this avoids rehashing on unrelated control updates.

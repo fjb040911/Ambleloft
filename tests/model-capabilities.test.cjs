@@ -31,13 +31,13 @@ test('text-only policy preserves history and tool associations while removing ev
   assert.ok(!serialized.includes('SECRET_IMAGE'));assert.ok(!serialized.includes('private.png'));
   assert.equal(result.input[1].call_id,'old-image');assert.equal(result.input[1].output[0].text,'keep this text');
   assert.equal(result.tools.length,1);assert.deepEqual(result.tools[0].tools.map(t=>t.name),['exec_command']);
-  assert.match(result.input[1].output[1].text,capability==='unknown'?/未配置/:/不支持图片/);
-  assert.match(imageInputInstructions(config),/do not claim to have seen images/);
+  assert.match(result.input[1].output[1].text,capability==='unknown'?/历史或工具图片/:/不支持图片/);
+  assert.match(imageInputInstructions(config),/claim to have seen/i);
  }
  assert.equal(JSON.stringify(history),original);
  assert.equal(applyImageInputPolicy(history,{model:'fixture',modelImageInputs:{fixture:'supported'}}),history);
 });
-test('both wire protocols enforce unknown and unsupported capabilities at the HTTP boundary',async()=>{
+test('both wire protocols allow newly attached images in auto mode and filter tools and history',async()=>{
  const received=[];const server=http.createServer(async(req,res)=>{
   let raw='';for await(const chunk of req)raw+=chunk;received.push(JSON.parse(raw));
   res.writeHead(200,{'Content-Type':'text/event-stream'});
@@ -46,8 +46,11 @@ test('both wire protocols enforce unknown and unsupported capabilities at the HT
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  try{for(const passthrough of [false,true])for(const capability of ['unknown','unsupported']){
   const bridge=await startChatBridge({baseUrl:`http://127.0.0.1:${server.address().port}`,model:'fixture',modelImageInputs:{fixture:capability}},'text-only-history',passthrough);
-  try{const res=await fetch(bridge.config.baseUrl+'/responses',{method:'POST',headers:{Authorization:'Bearer '+bridge.config.apiKey},body:JSON.stringify(history)});
+  bridge.registerAttachedMessage('new screenshot','new-user');
+  const request={...history,input:[...history.input,{role:'user',content:[{type:'input_text',text:'new screenshot'},{type:'input_image',image_url:'data:image/png;base64,NEW_IMAGE'}]}]};
+  try{const res=await fetch(bridge.config.baseUrl+'/responses',{method:'POST',headers:{Authorization:'Bearer '+bridge.config.apiKey},body:JSON.stringify(request)});
    assert.equal(res.status,200);await res.text();const body=JSON.stringify(received.at(-1));
+   assert.equal(body.includes('NEW_IMAGE'),capability==='unknown');
    assert.ok(!body.includes('SECRET_IMAGE'));assert.ok(!body.includes('private.png'));assert.ok(body.includes('keep this text'));
    assert.ok(!JSON.stringify(received.at(-1).tools).includes('view_image'));
   }finally{bridge.close();}

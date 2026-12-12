@@ -64,9 +64,38 @@ function hydrateItem(db,runId,collection,row){
 function readItems(db,runId,collection){return db.prepare('SELECT item_key,data FROM run_items WHERE run_id=? AND collection=? ORDER BY position').all(runId,collection).map(row=>hydrateItem(db,runId,collection,row));}
 // Indexing and bounded automation snapshots consume these references in chunks;
 // fetching metadata must not hydrate reasoning, tools or unrelated message text.
-function readRunReferences(db,id){
+function reviewFingerprint(db,id,workEvidence){
+ const hash=require('node:crypto').createHash('sha256');
+ const {storedText,jsonChunks}=require('./stored-json.cjs');
+ const rows=db.prepare('SELECT item_key,data FROM run_items WHERE run_id=? AND collection=? ORDER BY position');
+ const refs=db.prepare('SELECT field FROM run_texts WHERE run_id=? AND collection=? AND item_key=?');
+ hash.update('{');
+ for(const name of ['messages','tools','fileChanges']){
+  if(name!=='messages')hash.update(',');
+  hash.update('"'+name+'":[');
+  let first=true;
+  for(const row of rows.iterate(id,name)){
+   const value=JSON.parse(row.data);
+   for(const {field} of refs.iterate(id,name,row.item_key)){
+    const target=locate(value,field);
+    if(!target)throw Error('INVALID_TEXT_PATH');
+    target.owner[target.key]=storedText(db,[id,name,row.item_key,field]);
+   }
+   if(!first)hash.update(',');first=false;
+   for(const chunk of jsonChunks(value))hash.update(chunk);
+  }
+  hash.update(']');
+ }
+ if(workEvidence!==undefined)hash.update(',"workEvidence":'+JSON.stringify(workEvidence));
+ return hash.update('}').digest('hex');
+}
+function readRunReferences(db,id,turnId){
  const row=db.prepare('SELECT data FROM runs WHERE id=?').get(id);if(!row)return null;const run=JSON.parse(row.data);
- run.messages=db.prepare("SELECT item_key,data FROM run_items WHERE run_id=? AND collection='messages' ORDER BY position").all(id).map(row=>{
+ if(!run.projectId)return run;
+ const anchor=db.prepare("SELECT position,item_key FROM run_items WHERE run_id=? AND collection='messages' AND json_extract(data,'$.id')=? ORDER BY position,item_key LIMIT 1").get(id,turnId);
+ if(!anchor){run.messages=[];return run;}
+ const next=db.prepare("SELECT ordinal,id FROM turn_records WHERE task_id=? AND (ordinal,id)>(?,?) ORDER BY ordinal,id LIMIT 1").get(id,anchor.position,anchor.item_key);
+ run.messages=db.prepare("SELECT item_key,data FROM run_items WHERE run_id=? AND collection='messages' AND (position,item_key)>=(?,?)"+(next?' AND (position,item_key)<(?,?)':'')+" ORDER BY position,item_key").all(id,anchor.position,anchor.item_key,...next?[next.ordinal,next.id]:[]).map(row=>{
   const item=JSON.parse(row.data),field='["text"]';
   if(db.prepare("SELECT 1 FROM run_texts WHERE run_id=? AND collection='messages' AND item_key=? AND field=?").get(id,row.item_key,field))item.text=require('./stored-json.cjs').storedText(db,[id,'messages',row.item_key,field]);
   return item;
@@ -86,4 +115,4 @@ function readToolText(db,{id,toolId,activityId,offset,limit=64000}){
  const text=rows.map(row=>Buffer.from(row.text).subarray(Math.max(0,start-row.start)*2,Math.min(Buffer.byteLength(row.text)/2,end-row.start)*2).toString('utf16le')).join('');
  return {text,offset:start,total:stored.length,version:stored.revision};
 }
-module.exports={schema,migrateActivityFields,writeText,hydrateItem,readItems,readRun,readRunReferences,readToolText};
+module.exports={schema,reviewFingerprint,migrateActivityFields,writeText,hydrateItem,readItems,readRun,readRunReferences,readToolText};

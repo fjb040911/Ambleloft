@@ -93,17 +93,52 @@ test('upward scrolling stays stable through a medium-length rich transcript',asy
  expect(result).toBeLessThan(4);
 });
 
-test('long history preserves the visible turn across measured window changes',async({page})=>{
+async function openLongHistory(page:import('@playwright/test').Page,headingsIn=-1){
  await prepare(page,'Initial answer');
- await page.evaluate(()=>{
+ await page.evaluate(headingsIn=>{
   const w=window as any,r=w.__demoRun;r.status='completed';r.approvals=[];r.tools=[];
   r.messages=Array.from({length:60},(_,i)=>[
    {id:'edge-u'+i,role:'user',text:'Question '+i},
-   {id:'edge-a'+i,role:'assistant',phase:'final_answer',text:Array.from({length:[8,40,17,30,6][i%5]},(_,j)=>`**历史记录 ${i}.${j}** ${'逐项检查并汇总 Markdown 内容。'.repeat(8)}\n\n`).join('')},
+   {id:'edge-a'+i,role:'assistant',phase:'final_answer',text:Array.from({length:i===headingsIn?30:[8,40,17,30,6][i%5]},(_,j)=>
+    i===headingsIn&&j%3===0?`### 章节 ${j}\n\n`:`**历史记录 ${i}.${j}** ${'逐项检查并汇总 Markdown 内容。'.repeat(8)}\n\n`).join('')},
   ]).flat();w.__emit();
- });
+ },headingsIn);
  const viewport=page.locator('.conversation-scroll:visible');
  await expect(viewport.locator('[data-turn-id="edge-u59"] .markdown')).toBeVisible();
+ return viewport;
+}
+
+for(const [scenario,headingsIn] of [['paragraphs',-1],['headings above the prompt',58],['inside a long answer',59]] as const)
+test(`immediate upward wheel in a cold long history retains the reading position (${scenario})`,async({page})=>{
+ let release!:()=>void;
+ const gate=new Promise<void>(resolve=>{release=resolve;});
+ await page.route('**/MarkdownContent.tsx*',async route=>{await gate;await route.continue();});
+ try{
+  const viewport=await openLongHistory(page,headingsIn);
+  const last=viewport.locator('[data-turn-id="edge-u59"]');
+  const distance=()=>viewport.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);
+  await expect.poll(distance).toBeLessThan(2);
+  await viewport.hover();
+  await page.mouse.wheel(0,-170);
+  await expect.poll(distance).toBeGreaterThan(150);
+  const blocks=last.locator('.markdown > *');
+  const marker=headingsIn===59?blocks.nth(await blocks.evaluateAll(nodes=>{
+   const top=nodes[0].closest('.conversation-scroll')!.getBoundingClientRect().top;
+   return nodes.findIndex(node=>node.getBoundingClientRect().bottom>top);
+  })):last;
+  await expect(marker).toBeInViewport();
+  const offset=()=>marker.evaluate(el=>el.getBoundingClientRect().top-el.closest('.conversation-scroll')!.getBoundingClientRect().top);
+  const before=await offset();
+  release();
+  await expect(last.locator('.markdown strong').first()).toHaveText(headingsIn===59?'历史记录 59.1':'历史记录 59.0');
+  await viewport.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  expect(Math.abs(await offset()-before)).toBeLessThan(4);
+  expect(await distance()).toBeGreaterThan(150);
+ }finally{release();}
+});
+
+test('long history preserves the visible turn across measured window changes',async({page})=>{
+ const viewport=await openLongHistory(page);
  const result=await viewport.evaluate(async el=>{
   const frame=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
   const rows=()=>[...el.querySelectorAll<HTMLElement>('[data-turn-id]')];
@@ -665,7 +700,7 @@ test('markdown file dialog follows dark, light and system themes in both sizes',
   await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);
   const dark=theme!=='light';
   await expect.poll(()=>dialog.evaluate(el=>getComputedStyle(el).backgroundColor)).toBe(dark?'rgb(36, 36, 36)':'rgb(255, 255, 255)');
-  await expect.poll(()=>dialog.locator('.markdown').evaluate(el=>getComputedStyle(el).color)).toBe(dark?'rgb(237, 237, 237)':'rgb(38, 44, 53)');
+  await expect.poll(()=>dialog.locator('.markdown').evaluate(el=>getComputedStyle(el).color)).toBe(dark?'rgb(237, 237, 237)':'rgb(41, 41, 41)');
   await expect.poll(()=>dialog.locator('.hljs-keyword').evaluate(el=>getComputedStyle(el).color)).toBe(dark?'rgb(213, 165, 245)':'rgb(128, 64, 160)');
   await dialog.getByRole('button',{name:'最大化',exact:true}).click();
   await expect.poll(()=>dialog.evaluate(el=>getComputedStyle(el).backgroundColor)).toBe(dark?'rgb(36, 36, 36)':'rgb(255, 255, 255)');
@@ -948,6 +983,33 @@ test('activity and thinking sweeps preserve text, stop on attention and respect 
  await expect(status).toContainText('等待审批');await expect(page.locator('[data-trace-sweeping]')).toHaveCount(0);await expect(status.locator('[data-slot="spinner"]')).toHaveCount(0);
 });
 
+test('finishing a short reply closes the space between the prompt and the duration',async({page})=>{
+ await page.setViewportSize({width:1280,height:1000});
+ await prepare(page,'');
+ await page.evaluate(()=>{
+  const w=window as any,run=w.__demoRun;
+  run.status='running';run.approvals=[];
+  run.tools=Array.from({length:6},(_,i)=>({id:'check-'+i,type:'commandExecution',turnKey:'u',order:i+1,label:'check '+i,status:'completed',detail:''}));
+  run.messages=[run.messages[0],{id:'conversation:u',role:'assistant',agentRole:'conversation',phase:'commentary',text:'核对日历。\n\n'.repeat(5)},{id:'calendar-result',role:'assistant',order:8,text:'已创建并验证，日历应用也已打开。'}];
+  w.__emit();
+ });
+ const turn=page.locator('[data-turn-id="u"]'),summary=turn.locator('.turn-progress-toggle');
+ await expect(turn.locator('.process-panel [data-answer-id="calendar-result"]')).toBeInViewport();
+ await expect(turn.locator('[data-answer-id="conversation:u"] p')).toHaveCount(5);
+ await page.evaluate(()=>{
+  const w=window as any,run=w.__demoRun;
+  run.status='completed';run.messages[0].timing={durationMs:28000,outcome:'completed'};
+  run.messages.at(-1).phase='final_answer';w.__emit();
+ });
+ await expect(summary).toHaveAccessibleName(/用时.*28.*秒/);
+ const gap=()=>turn.evaluate(el=>el.querySelector('.turn-progress-toggle')!.getBoundingClientRect().top-el.querySelector('[data-slot=bubble-content]')!.getBoundingClientRect().bottom);
+ await expect.poll(gap).toBeLessThan(48);
+ await summary.click();
+ await expect(turn.locator('.process-panel')).toBeVisible();
+ await summary.click();
+ await expect.poll(gap).toBeLessThan(48);
+});
+
 test('a long direct reply keeps its opening in view through completion and delayed Markdown layout',async({page})=>{
  let release!:()=>void;
  const markdownReady=new Promise<void>(resolve=>{release=resolve;});
@@ -999,7 +1061,13 @@ test('streamed tool prose keeps its reading position when promoted to the final 
  await page.evaluate(()=>{const w=window as any;w.__demoRun.messages.at(-1).text+='结束。';w.__demoRun.messages.at(-1).phase='final_answer';w.__demoRun.status='completed';w.__emit();});
  await expect(prose).toContainText('结束。');
  await page.waitForTimeout(300);
- expect(Math.abs(await offset()-before)).toBeLessThan(2);
+ // Folding can move the paragraph above its old position even at scrollTop=0.
+ // Its previous offset is preserved whenever that position is reachable.
+ const topmostOffset=await prose.evaluate(el=>{
+  const viewport=el.closest('.conversation-scroll')!;
+  return el.getBoundingClientRect().top-viewport.getBoundingClientRect().top+viewport.scrollTop;
+ });
+ expect(Math.abs(await offset()-Math.min(before,topmostOffset))).toBeLessThan(2);
 });
 
 for(const resume of ['button','wheel'] as const)test(`message scroller follows output, pauses for reading, and resumes at the latest message via ${resume}`,async({page})=>{
@@ -1548,6 +1616,21 @@ test('user Bubble keeps message theme and typography across themes and narrow la
  }
 });
 
+for (const language of ['zh-CN','en'] as const) test(`legacy engine timeouts use the current product wording (${language})`,async({page})=>{
+  await prepare(page,'Codex CLI',language);
+  await page.evaluate(()=>{
+    const w=window as any;
+    w.__demoRun.status='failed';
+    w.__demoRun.approvals=[];
+    w.__demoRun.error='Codex 请求超时：initialize';
+    w.__emit();
+  });
+  const alert=page.getByRole('alert');
+  await expect(alert).toContainText(language==='en'?'Engine initialization timed out':'引擎初始化超时');
+  await expect(alert).not.toContainText('Codex');
+  await expect(page.getByText('Codex CLI',{exact:true})).toBeVisible();
+});
+
 for (const language of ['zh-CN','en'] as const) test(`loop pause offers diagnostic export and manual continuation (${language})`,async({page})=>{
   await prepare(page,'Fixture answer',language);
   await page.evaluate(()=>{
@@ -1599,9 +1682,10 @@ for(const width of [1240,390])test(`concurrent approvals share one review surfac
  await surface.getByRole('button',{name:'查看并处理',exact:true}).click();
  await surface.getByRole('button',{name:'批准本次',exact:true}).click();
  await expect.poll(()=>page.evaluate(()=>(window as any).__calls.map((c:any)=>c.approvalId))).toEqual(['a0']);
- await expect(surface).toContainText('已批准本次命令');await expect(surface.getByRole('button',{name:'批准本次',exact:true})).toHaveCount(0);
- await expect(surface.getByRole('region',{name:'下一项请求'})).toContainText('echo 1');
- await surface.getByRole('button',{name:'审核此项',exact:true}).click();await expect(surface.getByLabel('待执行命令')).toHaveText('echo 1');
+ await expect(surface.getByLabel('待执行命令')).toHaveText('echo 1');
+ await expect(surface.getByRole('button',{name:'拒绝',exact:true})).toBeEnabled();
+ await expect(surface.getByRole('button',{name:'批准本次',exact:true})).toBeEnabled();
+ await expect(surface).not.toContainText('已批准本次命令');
  await surface.getByRole('button',{name:/查看下一项/}).click();await expect(surface.getByLabel('待执行命令')).toHaveText('echo 2');
  expect(await page.evaluate(()=>(window as any).__calls.length)).toBe(1);
  expect(await input.boundingBox()).toEqual(initial);
@@ -1976,9 +2060,10 @@ test('chat palette distinguishes inline code, links and the input surface',async
  await page.evaluate(()=>document.fonts.ready);
  await reply.screenshot({path:testInfo.outputPath('inline.png')});
  await expect(reply.locator('code').first()).toHaveCSS('background-color','rgb(240, 240, 240)');
+ await expect(reply).toHaveCSS('color','rgb(41, 41, 41)');
  await expect(reply.getByRole('link')).toHaveCSS('color','rgb(65, 108, 194)');
  await expect(page.locator('main.chat-main')).toHaveCSS('background-color','rgb(255, 255, 255)');
- await expect(page.locator('.workspace-sidebar-container [data-slot=sidebar-inner]:visible')).toHaveCSS('background-color','rgb(246, 246, 246)');
+ await expect(page.locator('.workspace-sidebar-container [data-slot=sidebar-inner]:visible')).toHaveCSS('background-color','rgb(248, 248, 248)');
 });
 
 for (const sample of [

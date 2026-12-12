@@ -1,0 +1,12 @@
+tmpfs 358M 2.0M 356M 1% /run
+/dev/vda3 40G 19G 20G 49% /
+tmpfs 1.8G 0 1.8G 0% /dev/shm
+tmpfs 5.0M 0 5.0M 0% /run/lock
+/dev/vda2 197M 6.1M 191M 4% /boot/efi
+overlay 40G 19G 20G 49% /var/lib/docker/rootfs/overlayfs/716481521d69666c135fc1405e322fe716c36a9f3b247c60658c71f4c628d23b
+overlay 40G 19G 20G 49% /var/lib/docker/rootfs/overlayfs/bdafcdab11c02694df225253ac818051ab72fc4a581b5f2180a30d57a3d6305a
+overlay 40G 19G 20G 49% /var/lib/docker/rootfs/overlayfs/649f91388fb13b8f3a8d7a8c82e72e6e00a1b8168299640abeb8a7f23ec8318e
+overlay 40G 19G 20G 49% /var/lib/docker/rootfs/overlayfs/fb3dc541aae7537668b57813dd3f1da6140166ed6681521b26f9258bf54404eb
+tmpfs 358M 4.0K 358M 1% /run/user/0
+overlay 40G 19G 20G 49% /var/lib/docker/rootfs/overlayfs/3c45b733eca00f73d83fc5ee4f331d71059933562b6f5b24a1dfdf20beabbe3b
+overlay 40G 19G 20G 49% /var/lib/docker/rootfs/overlayfs/56017d50834f60f1b34d60a53d20ca93ade74b944b2d517b0413202b59acbdfd

@@ -6,10 +6,12 @@ function excerpt(owner, key, limit) {
   return ref ? range(owner, key, undefined, limit).text : (owner[key] || '').slice(-limit);
 }
 
-function recentHistory(messages, exclude, budget, perMessage, end = messages.length) {
+function* backwards(messages,end){for(let i=end-1;i>=0;i--)yield messages[i];}
+function recentHistory(run, exclude, budget, perMessage, end = run.messages?.length||0) {
+  const sources=[backwards(run.messages,end),require('./active-history.cjs').past(run,{reverse:true,where:" AND coalesce(json_extract(data,'$.kind'),'')<>'reasoning'"})];
   const history = [];
-  for (let i = end - 1; i >= 0 && budget > 0 && history.length < 24; i--) {
-    const message = messages[i];
+  scan: for(const source of sources)for(const message of source){
+    if(budget<=0||history.length===24)break scan;
     if (exclude(message) || message.kind === 'reasoning') continue;
     const text = excerpt(message, 'text', Math.min(perMessage, budget));
     if (!text) continue;
@@ -40,7 +42,7 @@ function snapshot(run, turnKey, {initial = false, inputId, config, envelope} = {
   }
   const task = {status:run.status, queued:!!run.queued, ...(run.queueReason?{queueReason:run.queueReason.kind}:{}), ...(run.observing?{observing:true}:{}),
     objective:!initial && root ? root.text : undefined,
-    history:recentHistory(messages, m => m === root || ids.has(m.userInputId || m.formSubmissionId) || (m.inputDeliveryState && m.inputDeliveryState !== 'delivered') || (inputId && m.userInputId === inputId), 6400, 1600),
+    history:recentHistory(run, m => m === root || ids.has(m.userInputId || m.formSubmissionId) || (m.inputDeliveryState && m.inputDeliveryState !== 'delivered') || (inputId && m.userInputId === inputId), 6400, 1600),
     plans:plan ? [{explanation:plan.explanation?.slice(0,320), steps:plan.steps?.slice(0,24).map(s=>({step:s.step?.slice(0,200),status:s.status}))}] : [],
     activity:activity.reverse(), approvals:run.approvals?.length || 0,
     questions:(run.questions || []).slice(-8).flatMap(q=>(q.questions || []).slice(0,4).map(item=>item.question?.slice(0,240)))};
@@ -63,17 +65,21 @@ function workerHandoff(run, turnKey) {
   const exclude = m => m.id === turnKey || pending(m) ||
     (m.agentRole === 'conversation' && m.id === 'conversation:'+m.turnKey && m.phase === 'commentary');
   let history;
-  if (index < 0 && (run.threadId || messages.some(m => m.role === 'assistant' && m.agentRole !== 'conversation'))) {
+  const state=require('./active-history.cjs').active.get(run),db=state?.cache.database();
+  const savedCursor=index<0&&db&&checkpoint?.threadId===run.threadId&&typeof checkpoint?.messageId==='string'
+    ?db.prepare("SELECT position,item_key FROM run_items WHERE run_id=? AND collection='messages' AND position<? AND json_extract(data,'$.id')=? ORDER BY position DESC,item_key DESC LIMIT 1").get(run.id,state.offsets.messages,checkpoint.messageId):null;
+  const oldWorkerAnswer=()=>db?.prepare("SELECT 1 FROM run_items WHERE run_id=? AND collection='messages' AND position<? AND json_extract(data,'$.role')='assistant' AND coalesce(json_extract(data,'$.agentRole'),'')<>'conversation' LIMIT 1").get(run.id,state.offsets.messages);
+  if (index < 0 && !savedCursor && (run.threadId || messages.some(m => m.role === 'assistant' && m.agentRole !== 'conversation') || oldWorkerAnswer())) {
     // Existing threads without a confirmed cursor retain the old recovery window.
-    history = recentHistory(messages, exclude, 144000, 6000, end);
+    history = recentHistory(run, exclude, 144000, 6000, end);
   } else {
     history = [];
     const steered = new Set((run.conversation?.updates || []).filter(u =>
       u.action === 'execute' && ['delivered','applied'].includes(u.state)).map(u => u.inputId));
-    for (let i = index + 1; i < end; i++) {
-      const m = messages[i];
+    const old=index<0?require('./active-history.cjs').past(run,{after:savedCursor,where:" AND coalesce(json_extract(data,'$.kind'),'')<>'reasoning' AND (json_extract(data,'$.role')='user' OR json_extract(data,'$.agentRole')='conversation' OR json_extract(data,'$.id')='observation:'||json_extract(data,'$.turnKey'))"}):[];
+    for(const source of [old,messages.slice(index+1,end)])for(const m of source){
       if (exclude(m) || m.kind === 'reasoning' || (m.role !== 'user' && m.agentRole !== 'conversation' && m.id!=='observation:'+m.turnKey)) continue;
-      if (index >= 0 && (steered.has(m.userInputId) || m.formSubmissionId && m.inputDeliveryState === 'delivered')) continue;
+      if ((index >= 0 || savedCursor) && (steered.has(m.userInputId) || m.formSubmissionId && m.inputDeliveryState === 'delivered')) continue;
       const text = m.text;
       if (text) history.push({role:m.role,text});
     }

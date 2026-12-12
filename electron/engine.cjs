@@ -29,7 +29,7 @@ async function findCodex(explicit = '', runtime = engineRuntime()) {
     if (manifest.version !== ENGINE_VERSION || manifest.platform !== process.platform || manifest.arch !== process.arch) throw new Error('Engine version/architecture mismatch');
     return resolved;
   } catch {
-    throw new Error(runtime.packaged ? '应用内置引擎缺失、版本不匹配或不可执行，请重新安装 Ambleloft；不会使用系统 Codex' : '项目引擎尚未准备，请运行 npm run engine:prepare；不会使用系统 Codex');
+    throw new Error(runtime.packaged ? '应用内置引擎缺失、版本不匹配或不可执行，请重新安装 Ambleloft' : '项目引擎尚未准备，请运行 npm run engine:prepare');
   }
 }
 async function probeVersion(executable) {

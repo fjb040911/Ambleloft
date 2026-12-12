@@ -4,8 +4,8 @@ import type {AgentRun} from './types';
 // the prefix before that page; the incoming page remains authoritative for edits,
 // removals and current requests/status. Never merge unrelated or disjoint runs.
 export function retainRunHistory(previous:AgentRun,incoming:AgentRun):AgentRun{
- if(previous.id!==incoming.id||previous.summaryOnly||incoming.summaryOnly||!incoming.historyBefore||(incoming.turnOffset??0)<=(previous.turnOffset??0))return incoming;
- const boundary=previous.messages.findIndex(message=>message.id===incoming.historyBefore);
+ if(previous.id!==incoming.id||previous.historyGeneration!==incoming.historyGeneration||previous.summaryOnly||incoming.summaryOnly||!incoming.historyBefore||(incoming.turnOffset??0)<=(previous.turnOffset??0))return incoming;
+ const boundary=previous.messages.findIndex(message=>(message.historyItemKey??message.id)===incoming.historyBefore);
  if(boundary<=0)return incoming;
  const prefix=previous.messages.slice(0,boundary),keys=new Set(prefix.filter(message=>message.role==='user'&&!message.turnKey).map(message=>message.id));
  const retain=<T extends {turnKey?:string}>(old:T[]|undefined,next:T[]|undefined)=>[...(old||[]).filter(item=>!!item.turnKey&&keys.has(item.turnKey)),...(next||[])];

@@ -22,16 +22,23 @@ const id=v=>{if(typeof v!=='string'||!v||v.length>180)fail('INVALID_ARGUMENT');r
 const array=v=>{if(!Array.isArray(v)||v.length>100)fail('INVALID_ARGUMENT');return v;};
 const text=(v,max=10000)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('INVALID_ARGUMENT');return v;};
 function createPersistence(db,transaction,root){
- const readRun=(id,collections=['messages'])=>{const row=db.prepare('SELECT data FROM runs WHERE id=?').get(id);if(!row)return null;const run=JSON.parse(row.data);for(const collection of collections)run[collection]=require('../../electron/run-text-store.cjs').readItems(db,id,collection);return run;};
- const lookupRuns={find:predicate=>{for(const row of db.prepare('SELECT id FROM runs').iterate()){const meta=db.prepare('SELECT data FROM runs WHERE id=?').get(row.id);if(predicate(JSON.parse(meta.data)))return readRun(row.id,['messages','tools','fileChanges']);}}};
+
+ const lookupReview=id=>{
+  if(typeof id!=='string')return;
+  const row=db.prepare('SELECT data FROM runs WHERE id=?').get(id);
+  if(!row)return;
+  const run=JSON.parse(row.data);
+  return {status:run.status,hash:run.status==='completed'?require('../../electron/run-text-store.cjs').reviewFingerprint(db,id,run.workEvidence):null};
+ };
  const hydrate=s=>{
   const current=state(),locator=s.locator;let candidates=[];
-  if(s.kind==='run-message'||s.kind==='discussion-statement'){const run=readRun(locator.runId);if(run)candidates=runSources(run,current);}
+  if(s.kind==='run-message'||s.kind==='discussion-statement'){const row=db.prepare('SELECT data FROM runs WHERE id=?').get(locator.runId);
+   if(row)candidates=Array.from(storedRunSources(JSON.parse(row.data),current,locator.hostTurnKey));}
   else if(s.kind==='space-document')candidates=documentSources({...current,documents:(current.documents||[]).filter(d=>d.id===locator.documentId&&d.spaceId===locator.spaceId).map(d=>({...d,versions:d.versions.filter(v=>v.revision===locator.revision)}))},root);
-  else if(s.kind==='plan-review')candidates=reviewSources({...current,plans:(current.plans||[]).filter(p=>p.id===locator.planId)},lookupRuns);
+  else if(s.kind==='plan-review')candidates=reviewSources({...current,plans:(current.plans||[]).filter(p=>p.id===locator.planId)},[],lookupReview);
   else if(s.kind==='expert-contribution')candidates=expertChatSources(db,locator.conversationId);
   const value=candidates.find(v=>v.id===s.id);if(!value||value.contentHash!==s.contentHash)fail('SOURCE_CHANGED');
-  return {...s,body:value.body};
+  return {...s,body:require('../../electron/stored-json.cjs').isText(value.body)?Array.from(value.body.chunks()).join(''):value.body};
  };
  const setting=key=>{const row=db.prepare('SELECT data FROM settings WHERE key=?').get(key);return row?JSON.parse(row.data):{};};
  const state=()=>setting('workforce.spaces.v1');
@@ -46,18 +53,42 @@ function createPersistence(db,transaction,root){
  const objects=kind=>db.prepare('SELECT data FROM continuity_objects WHERE kind=? ORDER BY id').all(kind).map(r=>JSON.parse(r.data));
  const sourceById=sourceId=>{const r=db.prepare('SELECT data FROM continuity_sources WHERE id=?').get(sourceId);return r?JSON.parse(r.data):null;};
  const sourceRows=()=>db.prepare('SELECT data FROM continuity_sources ORDER BY id').all().map(r=>JSON.parse(r.data));
+ // Recovery can invalidate the source index for a long run. Scan only
+ // source-bearing messages and retain one logical turn at a time. Group by
+ // the original prompt ID so repeated legacy anchors keep their old meaning.
+ function* storedRunSources(run,s,hostTurnKey){
+  if(run.originHandoff)return;
+  const rows=db.prepare(`WITH candidates AS (
+   SELECT item_key,position,data,
+    CASE WHEN json_extract(data,'$.role')='user' AND coalesce(json_extract(data,'$.turnKey'),'')='' THEN 1 ELSE 0 END AS anchor
+   FROM run_items WHERE run_id=? AND collection='messages' AND
+    (json_extract(data,'$.role')='user' OR (json_extract(data,'$.role')='assistant' AND coalesce(json_extract(data,'$.kind'),'')=''))
+  ), numbered AS (
+   SELECT *,sum(anchor) OVER (ORDER BY position,item_key ROWS UNBOUNDED PRECEDING) AS group_id FROM candidates
+  ), grouped AS (
+   SELECT *,first_value(json_extract(data,'$.id')) OVER (PARTITION BY group_id ORDER BY position,item_key) AS prompt FROM numbered WHERE group_id>0
+  ) SELECT item_key,data,prompt FROM grouped WHERE prompt IS NOT NULL ${hostTurnKey===undefined?'':'AND prompt=?'} ORDER BY min(position) OVER (PARTITION BY prompt),prompt,position,item_key`);
+  const ref=db.prepare("SELECT 1 FROM run_texts WHERE run_id=? AND collection='messages' AND item_key=? AND field=?");
+  let prompt,messages=[];
+  for(const row of rows.iterate(run.id,...hostTurnKey===undefined?[]:[hostTurnKey])){
+   if(row.prompt!==prompt&&messages.length){yield* runSources({...run,messages},s);messages=[];}
+   prompt=row.prompt;
+   const message=JSON.parse(row.data),args=[run.id,'messages',row.item_key,'["text"]'];
+   if(ref.get(run.id,row.item_key,args[3]))message.text=require('../../electron/stored-json.cjs').storedText(db,args);
+   messages.push(message);
+  }
+  if(messages.length)yield* runSources({...run,messages},s);
+ }
  function* sourceValues(s){
   for(const doc of s.documents||[])yield* documentSources({...s,documents:[doc]},root);
-  yield* reviewSources(s,lookupRuns);
+  yield* reviewSources(s,[],lookupReview);
   const policy=hash(s);
   for(const row of db.prepare('SELECT id,data FROM runs').iterate()){
-   const signature=require('node:crypto').createHash('sha256').update(policy).update(row.data);
-   for(const item of db.prepare("SELECT item_key,data FROM run_items WHERE run_id=? AND collection='messages' ORDER BY position").iterate(row.id))signature.update(JSON.stringify(item));
-   for(const field of db.prepare("SELECT item_key,field,revision FROM run_texts WHERE run_id=? AND collection='messages' ORDER BY item_key,field").iterate(row.id))signature.update(JSON.stringify(field));
-   const fingerprint=signature.digest('hex'),old=db.prepare('SELECT signature,source_ids FROM continuity_source_scans WHERE run_id=?').get(row.id);
+   const fingerprint='v18:'+hash([policy,row.data]),old=db.prepare('SELECT signature,source_ids FROM continuity_source_scans WHERE run_id=?').get(row.id);
    if(old?.signature===fingerprint){for(const id of JSON.parse(old.source_ids)){const source=sourceById(id);if(source)yield source;}continue;}
-   const sources=runSources(require('../../electron/run-text-store.cjs').readRunReferences(db,row.id),s);yield* sources;
-   db.prepare('INSERT INTO continuity_source_scans VALUES(?,?,?) ON CONFLICT(run_id) DO UPDATE SET signature=excluded.signature,source_ids=excluded.source_ids').run(row.id,fingerprint,JSON.stringify(sources.map(v=>v.id)));
+   const ids=[];
+   for(const source of storedRunSources(JSON.parse(row.data),s)){ids.push(source.id);yield source;}
+   db.prepare('INSERT INTO continuity_source_scans VALUES(?,?,?) ON CONFLICT(run_id) DO UPDATE SET signature=excluded.signature,source_ids=excluded.source_ids').run(row.id,fingerprint,JSON.stringify(ids));
   }
   db.exec('DELETE FROM continuity_source_scans WHERE run_id NOT IN (SELECT id FROM runs)');
   for(const row of db.prepare('SELECT id FROM expert_chats').iterate())yield* expertChatSources(db,row.id);

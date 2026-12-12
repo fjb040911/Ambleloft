@@ -1,3 +1,4 @@
+import {engineErrorText} from './model-service-feedback';
 import {useTraceSweep} from './useTraceSweep';
 import ChatDisclosure from './ChatDisclosure';
 import {Message, MessageContent, MessageHeader} from './components/ui/message';
@@ -32,7 +33,7 @@ export function DiscussionFollowups({request,pending}:{request:SpaceRequest;pend
    {f.reply&&<div data-discussion-answer={f.id}><Markdown text={f.reply}/></div>}
    {['queued','processing'].includes(f.state)&&<p role="status" className="wf-muted">{L('主持人正在处理这条消息，专家继续工作。','The host is processing this message while experts keep working.')}</p>}
    {f.state==='superseded'&&<p className="wf-muted">{L('已处理重新发送的消息。','The resent message has been processed.')}</p>}
-   {f.error&&<Alert variant="destructive"><AlertDescription>{f.error}</AlertDescription></Alert>}
+   {f.error&&<Alert variant="destructive"><AlertDescription>{engineErrorText(f.error)}</AlertDescription></Alert>}
    {f.state==='interrupted'&&<p className="wf-muted">{L('消息已保留，处理已停止。','Message preserved; processing stopped.')}</p>}
    {f.deliveries.length>0&&<ul className="m-0 list-none p-0 text-sm text-muted-foreground">{f.deliveries.map(d=><li key={d.id}>{request.participants.find(p=>p.employeeId===d.employeeId)?.role?.name||request.participants.find(p=>p.employeeId===d.employeeId)?.contribution?.author.name||d.employeeId} · {labels[d.state]||d.state}</li>)}</ul>}
   </MessageContent></Message>}
@@ -89,7 +90,7 @@ export function DiscussionHostReply({requestId,host,participants,children}:{requ
   {live&&<LiveTraceActivity activityId={activity?.id} highlight={!showStepSweep&&host.status!=='stopping'} waiting hasProgress={host.steps.length>0} label={phaseLabel}>
    {thinking&&activity?.reasoning?<ThinkingWindow sweepKey={activity.id} text={activity.reasoning} title="思考中" live disclosure={{open:reasoningOpen,onOpenChange:setReasoningOpen}}/>:null}
   </LiveTraceActivity>}
-  {host.error&&<Alert variant="destructive"><AlertDescription>{host.error==='terminated'?L('模型连接中断，本轮回复未完成。','The model connection was interrupted before this reply finished.'):host.error}</AlertDescription></Alert>}
+  {host.error&&<Alert variant="destructive"><AlertDescription>{host.error==='terminated'?L('模型连接中断，本轮回复未完成。','The model connection was interrupted before this reply finished.'):engineErrorText(host.error)}</AlertDescription></Alert>}
   {host.retryPass===undefined&&['failed','interrupted'].includes(host.status)&&<p className="wf-muted">{L('已保留本轮结果。在输入框补充或发送“继续”，主持人会重新评估下一步。','Results are preserved. Add a message or send “continue” to reassess the next step.')}</p>}
   {host.task&&!host.task.restarted&&<p className="wf-muted">{L('计划草稿','Plan draft')} · v{host.task.draftRevision}{host.task.changes&&<> · {L('新增','Added')} {host.task.changes.added.length} · {L('调整','Changed')} {host.task.changes.changed.length} · {L('移除','Removed')} {host.task.changes.removed.length}</>}</p>}
   {host.progress&&<p className="wf-muted">{L('状态查询时间：','Status checked: ')}{new Date(host.progress.observedAt).toLocaleString()} · {L('已验收','Accepted')} {host.progress.nodes.filter(n=>n.accepted).length}/{host.progress.nodes.length}</p>}

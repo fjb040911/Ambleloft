@@ -1,5 +1,12 @@
+import type {ProviderCatalog} from './types';
 export type ChatAttachment={name:string;path:string};
 export const isImageAttachment=(file:ChatAttachment)=>/\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(file.path);
+
+export function blocksImageSend(catalog:ProviderCatalog, target:{providerId?:string;model?:string}, attachments?:ChatAttachment[]){
+ if(!attachments?.some(isImageAttachment))return false;
+ const provider=catalog.providers.find(p=>p.id===(target.providerId||catalog.defaultId));
+ return provider?.modelImageInputs?.[target.model||provider.model]==='unsupported';
+}
 
 // Older messages stored attachment paths as a final, host-generated text block.
 // Only recognize a complete block of absolute paths, never inline prose or URLs.

@@ -6,7 +6,7 @@ function retainedBytes(value,seen=new Set()){
  if(ArrayBuffer.isView(value))return value.byteLength;let bytes=32;for(const key of Object.keys(value))bytes+=key.length*2+retainedBytes(value[key],seen);return bytes;
 }
 class Database {
- constructor(directory,{highBytes=16*1024*1024,lowBytes=4*1024*1024,maxBytes=64*1024*1024}={}){
+ constructor(directory,{onMigration,highBytes=16*1024*1024,lowBytes=4*1024*1024,maxBytes=64*1024*1024}={}){
   this.pendingBytes=0;this.highBytes=highBytes;this.lowBytes=lowBytes;this.maxBytes=maxBytes;this.pressure=false;this.pressureListeners=new Set();
   this.file=path.join(directory,'atelier.sqlite');
   this.worker=new Worker(path.join(__dirname,'database-worker.cjs'),{workerData:{file:path.join(directory,'atelier.sqlite')}});
@@ -14,7 +14,7 @@ class Database {
   this.pending=new Map();this.sequence=0;this.failed=null;this.closed=false;
   const fail=error=>{this.failed=error;for(const p of this.pending.values())p.reject(error);this.pending.clear();};
   this.worker.on('error',fail);this.worker.on('exit',code=>{if(!this.closed)fail(new Error(`数据库进程已退出（${code}）`));});
-  this.worker.on('message',message=>{if(message.fatal){fail(new Error(message.fatal));return;}const p=this.pending.get(message.id);if(!p)return;this.pending.delete(message.id);this.lastTimings=message.timings||{};for(const [name,value]of Object.entries(this.lastTimings))metrics.record(name,value);metrics.record('databaseMs',performance.now()-p.started);if(message.error)p.reject(Object.assign(new Error(message.error),{code:message.code,errcode:message.errcode}));else p.resolve(message.value);});
+  this.worker.on('message',message=>{if(message.migration){onMigration?.(message.migration);return;}if(message.fatal){fail(new Error(message.fatal));return;}const p=this.pending.get(message.id);if(!p)return;this.pending.delete(message.id);this.lastTimings=message.timings||{};for(const [name,value]of Object.entries(this.lastTimings))metrics.record(name,value);metrics.record('databaseMs',performance.now()-p.started);if(message.error)p.reject(Object.assign(new Error(message.error),{code:message.code,errcode:message.errcode}));else p.resolve(message.value);});
  }
  call(method,args,options){
   let captured,saveOptions;
@@ -42,9 +42,25 @@ class Database {
    }
    const result=await this.request(method,args);
     if(method==='deleteRun')this.runPatches.forget(args.id);
-   if(method==='cleanHistoricalReasoning')this.runPatches.acknowledgeReasoning(result.updates);
+   if(method==='cleanHistoricalReasoning'||method==='executeTraceCleanup'||method==='stepTraceCleanup'){this.runPatches.acknowledgeReasoning(result.updates);for(const change of result.updates)this.textCache?.invalidateRun(change.id);}
    return result;
   });const tracked=operation.finally(()=>{this.queuedCalls--;this.pendingBytes-=bytes;this.updatePressure();});this.operations=tracked.catch(()=>{});return tracked;
+ }
+ releaseRun(run){
+  if(!this.textCache||run.originHandoff)return;
+  const repository=require('./task-history.cjs');
+  try{
+   const rows=repository.navigationRows(this.textCache.database(),run.id);
+   if(rows.length&&!rows[0].recover){
+    repository.attach(this,rows,run);
+    if(repository.cold.has(run))this.runPatches.forget(run.id);
+   }
+  }catch(error){console.warn('已保存任务暂未回收',error.code||error.name);}
+ }
+ async readTaskNavigation(options){
+  const rows=await this.call('readTaskNavigation',options);
+  this.textCache??=new(require('./runtime-text-cache.cjs').RuntimeTextCache)(this.file);
+  return require('./task-history.cjs').attach(this,rows);
  }
  async waitForWrites(){await this.operations;if(this.failed)throw this.failed;}
  getSpool(){return this.textSpool??=new(require('./text-spool.cjs').TextSpool)(path.dirname(this.file));}

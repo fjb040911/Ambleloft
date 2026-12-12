@@ -1,3 +1,4 @@
+import {engineErrorText} from './model-service-feedback';
 import {Message, MessageContent, MessageHeader} from './components/ui/message';
 import ChatDisclosure from './ChatDisclosure';
 import {Alert, AlertDescription} from './components/ui/alert';
@@ -61,7 +62,7 @@ export function ExpertTranscript({chat,standalone=false}:{chat:ExpertChatControl
    {!!turn.unresolvedQuestions?.length&&<div><strong>待确认</strong><ul>{turn.unresolvedQuestions.map((q,i)=><li key={i}>{q}</li>)}</ul></div>}
    {turn.contextUnavailable&&<p role="status">此回答的背景已失效或被排除，不再展示或用于后续回复。</p>}
    {['preparing','responding'].includes(turn.status)&&<p role="status">{turn.status==='preparing'?(turn.phase==='ready'?'上下文已就绪，等待同轮准备…':'正在核对授权背景…'):'专家正在回复…'} <Button size="sm" variant="ghost" onClick={()=>void chat.stop(turn.id)}>停止回复</Button></p>}
-   {turn.error&&<Alert variant="destructive"><AlertDescription>{turn.error}</AlertDescription></Alert>}
+   {turn.error&&<Alert variant="destructive"><AlertDescription>{engineErrorText(turn.error)}</AlertDescription></Alert>}
    {['failed','cancelled','interrupted'].includes(turn.status)&&(turn.roundId||turn.id)===(chat.state?.turns.at(-1)?.roundId||chat.state?.turns.at(-1)?.id)&&<Button size="sm" variant="outline" onClick={()=>void chat.retry(turn.id)}>重试此专家</Button>}
    {turn.status==='completed'&&!turn.contextUnavailable&&!turn.taskContextInfo&&<Button size="sm" variant="ghost" disabled={chat.busy} onClick={()=>chat.setReplyTo(turn.id)}>作为下一轮回应对象</Button>}
    {turn.status==='completed'&&turn.taskContextInfo&&<p className="text-xs text-muted-foreground">此发言使用了本轮任务委托，暂不转交给其他专家；可邀请其他专家独立评审现场。</p>}

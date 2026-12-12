@@ -41,7 +41,7 @@ test('live discussion keeps follow-ups visible, experts running and unsubmitted 
  const composer=page.locator('.wf-discussion-composer');
  await expect(composer.getByRole('button',{name:'移除附件 screen.png'})).toBeVisible();
  await composer.getByRole('button',{name:'添加内容',exact:true}).click();
- await page.getByRole('button',{name:'文件和文件夹',exact:true}).click();
+ await page.getByRole('button',{name:'添加图片或文件',exact:true}).click();
  await expect(composer.getByRole('button',{name:'移除附件 bundle'})).toBeVisible();
  await input.fill('@文案员工 保留原有补充信息功能');await input.press('Enter');
  await expect(followup).toHaveCount(2);
@@ -95,7 +95,7 @@ test('host composer cancels permission escalation and clears attachments only af
  await prepare(page);
  await page.evaluate(()=>{window.desktop!.selectAttachments=async()=>[{name:'brief.md',path:'/tmp/brief.md'}];});
  const composer=page.locator('.wf-discussion-composer'),add=composer.getByRole('button',{name:'添加内容',exact:true}),permission=composer.getByRole('button',{name:'默认权限',exact:true});
- await add.focus();await page.keyboard.press('Enter');await page.getByRole('button',{name:'文件和文件夹',exact:true}).click();await expect(composer.getByRole('button',{name:'移除附件 brief.md'})).toBeVisible();
+ await add.focus();await page.keyboard.press('Enter');await page.getByRole('button',{name:'添加图片或文件',exact:true}).click();await expect(composer.getByRole('button',{name:'移除附件 brief.md'})).toBeVisible();
  await permission.click();await page.getByRole('dialog',{name:'权限模式'}).getByRole('button',{name:'完全访问',exact:true}).click();await page.getByRole('alertdialog').getByRole('button',{name:'取消',exact:true}).click();await expect(permission).toBeFocused();
  await page.getByLabel('这次想推进什么？').fill('根据附件整理讨论目标');await composer.getByRole('button',{name:'发起讨论',exact:true}).click();
  await expect(page.getByRole('combobox',{name:'谁来使用？'})).toBeVisible();await expect(composer.getByRole('button',{name:'移除附件 brief.md'})).toHaveCount(0);

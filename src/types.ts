@@ -29,8 +29,8 @@ export type Theme = 'system' | 'light' | 'dark';
 export interface ModelLimits {contextWindow?:number;autoCompactTokenLimit?:number;maxOutputTokens?:number}
 export interface ProviderCatalog {removedIds?:string[];legacyDefaultRuns?:string[];defaultId:string|null;providers:ProviderConfig[]}
 export type ImageInputCapability = 'unknown'|'supported'|'unsupported';
-export interface ProviderConfig { id?:string; name?:string; models?:string[]; baseUrl: string; model: string; executable: string; hasKey: boolean; configured: boolean; detectedExecutable?: string; bundledEngine?: boolean; engineVersion?: string; engineError?: string; protocol?: 'auto'|'responses'|'chat'; webSearch?: 'disabled'|'live'; reasoningSummary?: boolean; limits?:ModelLimits; modelLimits?:Record<string,ModelLimits>; modelImageInputs?:Record<string,ImageInputCapability> }
-export interface ProviderInput { id?:string; create?:boolean; name?:string; models?:string[]; baseUrl: string; model: string; executable: string; apiKey?: string; clearKey?: boolean; protocol?: 'auto'|'responses'|'chat'; webSearch?: 'disabled'|'live'; reasoningSummary?: boolean; limits?:ModelLimits; modelLimits?:Record<string,ModelLimits>; modelImageInputs?:Record<string,ImageInputCapability> }
+export interface ProviderConfig { id?:string; name?:string; models?:string[]; baseUrl: string; model: string; executable: string; hasKey: boolean; configured: boolean; detectedExecutable?: string; bundledEngine?: boolean; engineVersion?: string; engineError?: string; protocol?: 'auto'|'responses'|'chat'; webSearch?: 'disabled'|'live'; reasoningSummary?: boolean; limits?:ModelLimits; modelLimits?:Record<string,ModelLimits>; modelImageInputs?:Record<string,ImageInputCapability>; modelToolCalls?:Record<string,ImageInputCapability> }
+export interface ProviderInput { id?:string; create?:boolean; name?:string; models?:string[]; baseUrl: string; model: string; executable: string; apiKey?: string; clearKey?: boolean; protocol?: 'auto'|'responses'|'chat'; webSearch?: 'disabled'|'live'; reasoningSummary?: boolean; limits?:ModelLimits; modelLimits?:Record<string,ModelLimits>; modelImageInputs?:Record<string,ImageInputCapability>; modelToolCalls?:Record<string,ImageInputCapability> }
 export interface TurnTiming { startedAt: string; entry?: 'new' | 'continuation'; firstResponseMs?: number; workerStartedMs?: number; firstToolMs?: number; finishedAt?: string; durationMs?: number; outcome?: 'completed' | 'failed' | 'interrupted' }
 export interface TaskPlan {turnKey:string;explanation:string;steps:{step:string;status:'pending'|'inProgress'|'completed'}[]}
 export interface DeliveredFile {kind?:'delivery'|'change';title?:string;id:string;turnKey:string;path:string;name:string;size:number;modifiedAt:string}
@@ -41,6 +41,8 @@ export type ModelChoice={providerId?:string;model:string};
 export interface ModelChange {id:string;turnKey?:string;requested:ModelChoice;previous:ModelChoice;state:'switching'|'configured'|'applied'|'failed';effective:ModelChoice|null;error?:string;startedAt?:string;finishedAt?:string}
 export interface PermissionChange {id:string;requested:'default'|'full';previous:'default'|'full';state:'switching'|'applied'|'configured'|'failed';effective:'default'|'full'|null;error?:string;startedAt?:string;finishedAt?:string}
 export interface AgentRun {
+  imageInputFailure?:{id:string;text:string;attachments:{name:string;path:string}[];providerId?:string;model:string;baseUrl:string};
+  desktopActivity?:{turn:string;app:string};
   followDefaultProvider?:boolean;
   startingSubagents?:boolean;
   originHandoff?:{id:string;originConversationId:string;mode:'investigate'|'implement'};
@@ -55,12 +57,12 @@ export interface AgentRun {
   recordSaving?:boolean;
   saveIssue?:{kind:'space'|'permission'|'queue'|'write';outcome:string;code?:string};
   storageBackpressure?:boolean;
-  lastTurnStartedAt?:string;summaryOnly?:boolean;historyBefore?:string|null;turnOffset?:number;totalTurns?:number;
+  historyGeneration?:string;lastTurnStartedAt?:string;summaryOnly?:boolean;historyBefore?:string|null;turnOffset?:number;totalTurns?:number;
   lastEventAt?:string;plans?:TaskPlan[];artifacts?:DeliveredFile[];
   id: string; remote?:{connectionId:string;path:string;environment?:RemoteEnvironment}; permission?:'default'|'full'; archivedAt?:string|null; providerId?:string; title: string; projectId: string | null; cwd: string; model: string; baseUrl: string;
   createdAt: string; updatedAt?: string; status: 'preparing' | 'running' | 'waiting' | 'stopping' | 'completed' | 'failed' | 'interrupted'; error: string;
-  messages: { composerRequest?:{id:string;digest?:string}; attachments?:{name:string;path:string}[]; textPreview?:boolean;textVersion?:string;textChars?:number; userInputId?:string; inputSource?:'user'; inputDeliveryState?:'queued'|'delivered'|'failed'; agentRole?:'conversation'; inputRecord?:{requestId:string;state:'pending'|'answered';questions:{id:string;label:string;answer?:string}[]};formSubmissionId?:string; model?:string; skills?:SkillSnapshot[]; id: string; role: 'user' | 'assistant'; modelChange?:string|null; text: string; kind?: 'reasoning'; reasoningCleared?:boolean; reasoningFormat?: 'summary'|'text'; status?: string; timing?: TurnTiming; phase?: 'commentary' | 'final_answer'; turnKey?: string; order?: number }[];
-  tools: { analysisTitle?:string; nativeLifecycle?:{status:string;at:string}[]; detailPreview?:boolean;detailVersion?:string;nativeActivity?:{type?:string;textPreview?:boolean;textVersion?:string;id:string;title:string;text:string;status:string}[]; nativeThreadId?:string; nativeIdentityError?:string; analysisAgent?:{id:string;name:string;avatar:number}; analysisTask?:string; analysisReads?:string[]; commandActions?: {type:'read'|'listFiles'|'search'|'unknown';name?:string;path?:string;query?:string}[]; id: string; type: string; label: string; status: string; detail: string; progress?:string; turnKey?: string; order?: number }[];
+  messages: { historyItemKey?:string;historyPosition?:number;historyHiddenBefore?:number;historyDeferred?:boolean; historyTrace?:{anchorKey?:string;id:string;count:number;generation:string}; composerRequest?:{id:string;digest?:string}; attachments?:{name:string;path:string}[]; textPreview?:boolean;textVersion?:string;textChars?:number; userInputId?:string; inputSource?:'user'; inputDeliveryState?:'queued'|'delivered'|'failed'; agentRole?:'conversation'; inputRecord?:{requestId:string;state:'pending'|'answered';questions:{id:string;label:string;answer?:string}[]};formSubmissionId?:string; model?:string; skills?:SkillSnapshot[]; id: string; role: 'user' | 'assistant'; modelChange?:string|null; text: string; kind?: 'reasoning'; reasoningCleared?:boolean; reasoningFormat?: 'summary'|'text'; status?: string; timing?: TurnTiming; phase?: 'commentary' | 'final_answer'; turnKey?: string; order?: number }[];
+  tools: { historyItemKey?:string;historyPosition?:number;historyHiddenBefore?:number;historyDeferred?:boolean; historyToolOrder?:number;historyCleared?:boolean; analysisTitle?:string; nativeLifecycle?:{status:string;at:string}[]; detailPreview?:boolean;detailVersion?:string;nativeActivity?:{type?:string;textPreview?:boolean;textVersion?:string;id:string;title:string;text:string;status:string}[]; nativeThreadId?:string; nativeIdentityError?:string; analysisAgent?:{id:string;name:string;avatar:number}; analysisTask?:string; analysisReads?:string[]; commandActions?: {type:'read'|'listFiles'|'search'|'unknown';name?:string;path?:string;query?:string}[]; id: string; type: string; label: string; status: string; detail: string; progress?:string; turnKey?: string; order?: number }[];
   retrying?:boolean;
   questions?:{id:string;blocking:boolean;questions:{id:string;header:string;question:string;isSecret?:boolean;options?:{label:string;description:string}[]|null}[]}[];
   approvals: { id: string; method: string; detail: string; progress?:string }[];
@@ -77,7 +79,8 @@ declare global {
   interface Window {
     desktop?: {
       readonly platform?: string;
-      storage?:{reasoningPreview():Promise<import('./ReasoningStorage').ReasoningPreview>;cleanReasoning(tokens:string[]):Promise<{bytes:number;skipped:number}>;snapshot():Promise<import('./StorageSettings').StorageSnapshot>;clean(input:import('./StorageSettings').Cleanup):Promise<{freed:number;skipped:number}>;open():Promise<string>};
+      computerUse?:import('./OfficeSession').ComputerUseAPI;
+      storage?:{exportMigration?():Promise<void>;traceRetention?(days?:number):Promise<number>;traceReminders?(enabled?:boolean):Promise<boolean>;tracePreview?(projectId?:string|null):Promise<import('./TraceStorage').TracePreview>;traceStatus?(token?:string):Promise<import('./TraceStorage').TraceJob|null>;traceControl?(token:string,action:'pause'|'resume'):Promise<import('./TraceStorage').TraceJob>;cleanTrace?(token:string):Promise<import('./TraceStorage').TraceJob>;reasoningPreview():Promise<import('./ReasoningStorage').ReasoningPreview>;cleanReasoning(tokens:string[]):Promise<{bytes:number;skipped:number}>;snapshot():Promise<import('./StorageSettings').StorageSnapshot>;clean(input:import('./StorageSettings').Cleanup):Promise<{freed:number;skipped:number}>;open():Promise<string>};
       retrySave?(id:string):Promise<void>;
       updates?: {update():Promise<import('./Updates').UpdateState>;schedule(version:string):Promise<import('./Updates').UpdateState>;cancelSchedule():Promise<import('./Updates').UpdateState>;snapshot():Promise<import('./Updates').UpdateState>;check():Promise<import('./Updates').UpdateState>;download():Promise<import('./Updates').UpdateState>;cancel():Promise<import('./Updates').UpdateState>;restart(version:string):Promise<import('./Updates').UpdateState>;preferences(input:{autoCheck?:boolean;autoDownload?:boolean}):Promise<import('./Updates').UpdateState>;onChanged(listener:(state:import('./Updates').UpdateState)=>void):()=>void};
       workforce?:import('./workforce-types').WorkforceAPI;
@@ -156,6 +159,7 @@ declare global {
       getToolText?(input:{id:string;toolId:string;activityId?:string;offset?:number;limit?:number}):Promise<{text:string;offset:number;total:number;version:string}>;
       setRunDetails?(ids:string[]):void;
       getRunSnapshot?(input:{id:string}):Promise<unknown>;
+      getHistoryTraces?(input:{anchorKey?:string;id:string;turnId:string;generation:string;cursor?:[number,string,number,string]}):Promise<{messages:AgentRun['messages'];tools:AgentRun['tools'];cursor:[number,string,number,string]|null}>;
       getRunPage?(input:{id:string;before?:string;limit?:number}):Promise<AgentRun>;
       exportRunDiagnostics?(input:{id:string;language:string}):Promise<{saved:boolean}|null>;
       touchSearchItem?(input:{kind:string;id:string}):Promise<void>;
@@ -170,7 +174,7 @@ declare global {
       switchRunPermission?(input:{runId:string;permission:'default'|'full';confirmed?:boolean}):Promise<PermissionChange>;
       stopRun(id: string): Promise<void>;
       answerRun(input:{runId:string;requestId:string;answers:Record<string,string>}):Promise<void>;
-      approveRun(input: { runId: string; approvalId: string; decision: 'accept' | 'decline' }): Promise<void>;
+      approveRun(input: { runId: string; approvalId: string; decision: 'accept' | 'decline'; remember?:boolean }): Promise<void>;
       onRunEvent?(callback:(event:unknown)=>void):()=>void;
       onRun(callback: (run: AgentRun) => void): () => void;
       openWindowMenu?(): Promise<void>;

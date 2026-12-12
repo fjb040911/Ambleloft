@@ -152,7 +152,7 @@ for(const platform of ['darwin','win32']){
     });
    }else{
     await page.getByRole('button',{name:'添加内容',exact:true}).click();
-    const label=platform==='darwin'?'文件和文件夹':index===1?'选择文件':'选择文件夹';
+    const label=platform==='darwin'||index===1?'添加图片或文件':'选择文件夹';
     await page.getByRole('button',{name:label,exact:true}).click();
    }
    const chip=page.getByRole('button',{name:'移除附件 '+name,exact:true});

@@ -13,9 +13,9 @@ for(const width of [1280,390])test(`approval float preserves layout and navigati
  await surface.getByRole('button',{name:'查看请求详情'}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
  const approve=surface.getByRole('button',{name:'批准本次',exact:true});await approve.scrollIntoViewIfNeeded();
  expect(await approve.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})).toBeTruthy();
- await approve.click();await expect(approve).toHaveCount(0);await expect(surface).toContainText('已批准本次命令');await expect(surface.getByRole('region',{name:'下一项请求'})).toContainText('pwd');
+ await approve.click();await expect(surface).toContainText('检查项目 2');await expect(approve).toBeEnabled();
+ await expect(surface.getByRole('button',{name:'拒绝',exact:true})).toBeEnabled();
  await page.screenshot({path:test.info().outputPath(`request-preview-${width}.png`)});
- await surface.getByRole('button',{name:'审核此项',exact:true}).click();await expect(approve).toBeVisible();await expect(surface).toContainText('检查项目 2');
  await surface.getByRole('button',{name:'收起请求',exact:true}).click();await expect(approve).toBeHidden();
  expect(await input.boundingBox()).toEqual(initial);expect(await page.locator('.wf-node-conversation').boundingBox()).toEqual(chat);
  await page.getByRole('button',{name:'查看并处理',exact:true}).click();await expect(approve).toBeVisible();

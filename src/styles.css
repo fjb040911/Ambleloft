@@ -44,7 +44,7 @@ button { border: 0; background: none; }
 nav { padding: 0 12px; }
 .nav-item { display: flex; width: 100%; align-items: center; gap: 10px; padding: 11px 13px; text-align: left; border-radius: var(--radius-control); color: var(--secondary); margin-bottom: 3px; font-size: var(--content-font-size); }
 .nav-item:hover, .project-nav:hover { background: var(--hover); }
-.nav-item.active { background: var(--selection); color: var(--accent); font-weight: 550; }
+.nav-item.active { background: var(--selection); color: var(--navigation-foreground); font-weight: 550; }
 .nav-tag { margin-left: auto; border: 1px solid var(--border); padding: 1px 5px; border-radius: var(--radius-xs); font-size: calc(9px * var(--font-scale, 1)); color: var(--muted); font-weight: 400; }
 .sidebar-projects { margin-top: 32px; }
 .caption-action { display: flex; align-items: center; justify-content: space-between; padding-bottom: 4px; }
@@ -254,7 +254,7 @@ h1 { font-size: calc(30px * var(--font-scale, 1)); font-weight: 600; letter-spac
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
 @media (prefers-reduced-transparency: reduce) { .modal::backdrop { backdrop-filter: none; background: #20252cd9; } }
-@media (prefers-contrast: more) { :root { --border: #737780; --border-soft: #737780; --muted: #4b5059; } :root[data-theme='dark'] { --muted: #cccccc; } button:focus-visible { outline-width: 3px; } }
+@media (prefers-contrast: more) { :root { --border: #737373; --border-soft: #737373; --muted: #4f4f4f; } :root[data-theme='dark'] { --muted: #cccccc; } button:focus-visible { outline-width: 3px; } }
 @media (prefers-contrast: more) and (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --muted: #cccccc; } }
 
 /* The transcript owns scrolling; approvals and composer share a stationary dock. */

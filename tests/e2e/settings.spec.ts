@@ -32,7 +32,12 @@ test('settings preserve conversation DOM, draft and scroll while appearance and 
  await page.locator('.conversation-page').evaluate(el=>(el as any).__identity='retained');
  await page.getByRole('button',{name:'设置',exact:true}).click();
  await expect(page.getByRole('heading',{name:'舒服地，开始工作'})).toBeVisible();
- await expect(page.locator('.settings-sidebar [data-slot="sidebar-menu-button"]')).toHaveCount(7);
+ await expect(page.locator('.settings-sidebar [data-slot="sidebar-menu-button"]')).toHaveCount(9);
+ await expect(page.locator('.settings-sidebar')).toHaveCSS('background-color','rgb(235, 235, 235)');
+ await expect(page.locator('.settings-main')).toHaveCSS('background-color','rgb(250, 250, 250)');
+ const selected=page.locator('.settings-nav-item[aria-current="page"]');
+ await expect(selected).toHaveCSS('background-color','rgb(217, 217, 217)');
+ await expect(selected).toHaveCSS('color','rgb(41, 41, 41)');
  await page.getByRole('button',{name:'深色',exact:true}).click();await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
  await page.getByLabel('界面语言').selectOption('en');
  await expect(page.getByRole('heading',{name:'Make yourself at home'})).toBeVisible();

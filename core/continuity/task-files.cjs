@@ -35,7 +35,7 @@ function readFile(root,name,{limits=LIMITS,hook=()=>{}}={}){
  }finally{if(fd!==undefined)fs.closeSync(fd);}
 }
 const reasons={UNSUPPORTED:'当前平台无法保证不跟随符号链接，未读取文件',PATH_OUTSIDE:'路径不在允许范围内',SYMLINK:'不读取符号链接',ROOT_CHANGED:'项目根目录已变化',NOT_REGULAR:'不是独立普通文件',TOO_LARGE:'文件超过 64 KiB 读取上限',READ_RACE:'读取期间文件或路径发生变化',BINARY:'不是 UTF-8 文本文件',SENSITIVE:'敏感文件或疑似凭据，未提供',ENOENT:'文件已不存在',EACCES:'文件不可读取'};
-function candidates(run){const seen=new Set(),out=[];for(const batch of [...(run.fileChanges||[])].reverse())for(const change of batch.files||[]){if(out.length>=LIMITS.candidates)return out;if(typeof change.path!=='string'||seen.has(change.path))continue;seen.add(change.path);out.push({change,turnKey:batch.turnKey,partial:!!batch.notice});}return out;}
+function candidates(run){const seen=new Set(),out=[];for(const batch of run.recentFileChanges||[...(run.fileChanges||[])].reverse())for(const change of batch.files||[]){if(out.length>=LIMITS.candidates)return out;if(typeof change.path!=='string'||seen.has(change.path))continue;seen.add(change.path);out.push({change,turnKey:batch.turnKey,partial:!!batch.notice});}return out;}
 function captureFiles(run,project,excluded=[],question='',options={}){
  const items=[],omissions=[],list=candidates(run);if(!list.length)return {items,omissions};
  if(!project||project.type==='ssh'||run.remote||!project.path||!run.cwd){return {items,omissions:[{kind:'file-excerpt',reason:'缺少可核验的本地项目工作目录，未读取文件'}]};}

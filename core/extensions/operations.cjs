@@ -39,7 +39,21 @@ class OperationRouter{
    const preparation=this.prepareOperation?.(binding);
    if(preparation){await preparation;await this.check(binding);}
    const value=await this.service.hosts.invoke(item.id,operationId,input,{signal:abort.signal,caller:context.caller,form:context.form,message:context.message,projectId:binding.projectId,timeout:operation.timeoutMs,guard:()=>this.check(binding),onDispatch:async()=>{await context.onDispatch?.();binding.started=true;},resources:(method,params)=>this.resource(binding,method,params)});
-   await this.check(binding);return {ok:true,value};
+   await this.check(binding);
+   if(operation.effect==='read' && context.caller==='agent'){
+    // An adapter may attest coverage in its validated output. A successful
+    // transport or a returned array alone says nothing about completeness.
+    const evidence=value?.queryEvidence;
+    const query=evidence && typeof evidence.object==='string' && typeof evidence.scope==='string' &&
+      ['complete','partial','unknown'].includes(evidence.completeness) && Array.isArray(evidence.missing) && evidence.missing.every(field=>typeof field==='string')
+      ?{object:evidence.object,scope:evidence.scope,completeness:evidence.completeness,missing:evidence.missing}
+      :{object:null,scope:null,completeness:'unknown',missing:['actual target identity','verified coverage'],declaredScope:this.service.localized(item,operation.description)};
+    const receipt={id:requestId,method:'connector',stage:'returned',observedAt:new Date().toISOString(),
+      hostEnvironment:process.platform+'-'+process.arch,operationId,revisionRef:item.generation,
+      ...(binding.projectId?{projectRef:binding.projectId}:{}),coverageSource:query.object===null?'unknown':'adapter'};
+    return {ok:true,query:{operationId,...query},receipt,value};
+   }
+   return {ok:true,value};
   }catch(error){const code=require('./errors.cjs').publicCode({code:codeOf(error)});return {ok:false,error:{code,message:code==='INTERNAL'?'Operation failed':code,requestId,effectStatus:binding?.started?'unknown':'notStarted'}};}
   finally{if(binding){binding.sourceSignal?.removeEventListener('abort',binding.cancel);this.pending.delete(binding);}}
  }

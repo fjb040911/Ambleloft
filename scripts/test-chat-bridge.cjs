@@ -11,6 +11,9 @@ const {CodexRPC}=require('../electron/codex-rpc.cjs');
  await fs.writeFile(imagePath,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII=','base64'));
  const server=http.createServer(async(req,res)=>{
   let raw='';for await(const chunk of req)raw+=chunk;const data=JSON.parse(raw);requests.push(data);
+  if(mode==='no-vision'){
+   res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{message:'This model does not support image inputs.'}}));return;
+  }
   if(mode==='image-error'){
    res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{code:'invalid_request_error',message:'Fixture rejection after image tool result'}}));return;
   }
@@ -45,7 +48,23 @@ const {CodexRPC}=require('../electron/codex-rpc.cjs');
  const runtime=new AgentRuntime({directory,provider:{secret:async()=>config},workspace:{read:async()=>({projects:[]})},publish:r=>updates.push(r),rpcFactory:options=>new CodexRPC({...options,notification:message=>{events.push(message);options.notification(message);}})});
  async function finished(id){const until=Date.now()+40000;while(runtime.active&&Date.now()<until)await new Promise(r=>setTimeout(r,50));const r=runtime.list().find(r=>r.id===id);assert.ok(!runtime.active,'timeout');return r;}
  try{
-  await runtime.init();const first=await runtime.start({permission:'full',prompt:'Check the current directory.'});let result=await finished(first.id);assert.equal(result.status,'completed',result.error);
+  await runtime.init();
+  mode='text';delete config.modelImageInputs.fixture;
+  const upload=await runtime.start({prompt:'Inspect my attached screenshot.',attachments:[{name:'fixture.png',path:imagePath}]});
+  assert.equal((await finished(upload.id)).status,'completed');
+  const hasPixels=()=>requests.at(-1).messages.some(m=>m.role==='user'&&Array.isArray(m.content)&&m.content.some(c=>c.type==='image_url'));
+  assert.ok(hasPixels(),'auto model receives user-selected pixels');
+  await runtime.start({runId:upload.id,prompt:'Continue in text.'});
+  assert.equal((await finished(upload.id)).status,'completed');
+  assert.ok(!hasPixels(),'auto model does not replay historic pixels');
+  mode='no-vision';
+  const rejected=await runtime.start({prompt:'Read this image',attachments:[{name:'fixture.png',path:imagePath}]});
+  const failed=await finished(rejected.id);
+  assert.equal(failed.status,'failed');
+  assert.deepEqual(failed.imageInputFailure?.attachments,[{name:'fixture.png',path:imagePath}]);
+  assert.equal(failed.imageInputFailure.text,'Read this image');
+  config.modelImageInputs.fixture='supported';mode='tool';
+  const first=await runtime.start({permission:'full',prompt:'Check the current directory.'});let result=await finished(first.id);assert.equal(result.status,'completed',result.error);
   assert.ok(result.tools.some(t=>t.type==='commandExecution'&&t.status==='completed'));
   assert.ok(result.messages.some(m=>m.phase==='commentary'));
   assert.equal(result.messages.filter(m=>m.kind==='reasoning')[0].text,'Check environment.');

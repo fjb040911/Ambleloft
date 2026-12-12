@@ -39,15 +39,19 @@ function createRunPatches(){
   capture(runs,hints){
    return runs.map(run=>{
     if(run.originHandoff)return {id:run.id,managed:true};
-    const meta={...run};for(const name of collections)delete meta[name];
+    const repository=require('./task-history.cjs'),cold=repository.cold.get(run);
+    if(cold)return {id:run.id,cold,metadata:JSON.stringify(repository.metadata(run)),entries:[]};
+    const live=require('./active-history.cjs'),scope=live.active.get(run);
+    const meta=repository.metadata(run);
     const hint=hints?.get(run.id),partial=saved.has(run.id)&&hint instanceof Set,entries=[],seen=[];let turnKey=null;
-    for(const collection of collections)for(const [position,item] of (run[collection]||[]).entries()){
+    for(const collection of collections)for(const [index,item] of (run[collection]||[]).entries()){
      if(collection==='messages'&&item.role==='user'&&!item.turnKey)turnKey=item.id;
-     const key=String(collection==='modelRequests'?(item.requestId||position):(item.id||item.turnKey||position)),lookup=JSON.stringify([collection,key]);seen.push(lookup);
-     if(partial&&!hint.has(lookup))continue;
-     entries.push({collection,key,lookup,position,turnKey:item.turnKey||(collection==='messages'?turnKey:null),value:splitItem(item),source:item});
+     const position=scope?live.position(scope,collection,item,index):index;
+     const key=live.key(scope,run.id,collection,item,String(collection==='modelRequests'?(item.requestId||position):(item.id||item.turnKey||position))),lookup=JSON.stringify([collection,key]);seen.push(lookup);
+     if(partial&&!hint.has(lookup)&&!hint.has(JSON.stringify([collection,item.id])))continue;
+     entries.push({collection,key,lookup,position,turnKey:scope?.fixed.get(item)?.turnKey||item.turnKey||(collection==='messages'?turnKey:null),value:splitItem(item),source:item});
     }
-    return {id:run.id,metadata:JSON.stringify(meta),partial,entries,seen,hintedKeys:partial?[...hint]:[],source:run};
+    return {id:run.id,metadata:JSON.stringify(meta),scope,partial,entries,seen,hintedKeys:partial?[...hint]:[],source:run};
    });
   },
   prepare(runs,options={}){return this.prepareCaptured(this.capture(runs,options.hints),options);},
@@ -55,8 +59,12 @@ function createRunPatches(){
    const next=new Map(saved),patches=[];
    for(const run of runs){
     if(run.managed)continue;
+    if(run.cold){
+     if(run.metadata!==JSON.stringify(run.cold.original))patches.push({id:run.id,meta:run.metadata,upserts:[],deletes:[]});
+     continue;
+    }
     const {metadata,partial}=run,seen=new Set(run.seen),previous=saved.get(run.id),inventory=new Map(previous?.items||[]),upserts=[],deletes=[];
-    if(partial&&!previous)throw Error('RUN_BASELINE_CHANGED');
+    if((partial||run.scope)&&!previous)throw Error('RUN_BASELINE_CHANGED');
     for(const entry of run.entries){
      const {collection,key,lookup,position,turnKey:itemTurn,value}=entry,before=previous?.items.get(lookup),texts=[];
      const signatures=new Map();
@@ -90,14 +98,15 @@ function createRunPatches(){
    const keep=replace?runs.map(r=>r.id):undefined;
    if(keep)for(const id of next.keys())if(!keep.includes(id))next.delete(id);
    const input={mutationId:randomUUID(),patches,keep,terminal,start};
-   return {input,commit(){saved.clear();for(const [id,value] of next)saved.set(id,value);}};
+   return {input,commit(){if(keep){const kept=new Set(keep);for(const id of saved.keys())if(!kept.has(id))saved.delete(id);}
+    for(const run of runs){if(run.cold)run.cold.original=JSON.parse(run.metadata);else if(next.has(run.id))saved.set(run.id,next.get(run.id));}}};
   },
-  seed(runs,legacy=[]){
-   saved.clear();
+  seed(runs,legacy=[],reset=true){
+   if(reset)saved.clear();
    for(const run of this.capture(runs.filter(run=>!legacy.includes(run.id)))){if(run.managed)continue;const items=new Map();for(const entry of run.entries)items.set(entry.lookup,{data:entry.value.data,position:entry.position,turnKey:entry.turnKey,texts:new Map([...entry.value.texts].map(([field,text])=>[field,typeof text==='string'?{length:text.length,hash:digest(text)}:{length:text.length,revision:text.revision,hash:text.hash}]))});saved.set(run.id,{meta:run.metadata,items});}
   },
   acknowledgeReasoning(updates){
-   for(const {id,messages,evidence} of updates){
+   for(const {id,messages,tools=[],evidence} of updates){
     const record=saved.get(id);
     if(!record)continue;
     for(const key of messages){
@@ -105,6 +114,12 @@ function createRunPatches(){
      if(!item)continue;
      item.data=JSON.stringify(clearedReasoning(JSON.parse(item.data)));
      for(const field of item.texts.keys())if(reasoningFields.includes(JSON.parse(field)[0]))item.texts.delete(field);
+    }
+    for(const key of tools){
+     const item=record.items.get(JSON.stringify(['tools',key]));
+     if(!item)continue;
+     item.data=JSON.stringify(require('./trace-maintenance.cjs').cleared(JSON.parse(item.data),'tools'));
+     item.texts.delete('["detail"]');
     }
     if(evidence)record.meta=JSON.stringify({...JSON.parse(record.meta),reasoningEvidence:evidence});
    }

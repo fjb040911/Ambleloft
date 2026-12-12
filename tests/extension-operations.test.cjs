@@ -37,3 +37,21 @@ test('WeKnora search reports the invalid optional ID through MCP before dispatch
  assert.equal((await call({query,knowledgeBaseId:'kb-1'})).ok,true);
  assert.deepEqual(f.counts(),{dispatched:2,confirmed:0});
 });
+
+test('read receipts distinguish attested coverage from the operation declaration',async()=>{
+ const f=fixture({effect:'read'}),agent={caller:'agent',projectId:'p'};
+ const unknown=await f.router.invoke(f.op.id,{},agent);
+ assert.equal(unknown.query.completeness,'unknown');
+ assert.equal(unknown.query.object,null);
+ assert.equal(unknown.receipt.coverageSource,'unknown');
+ const evidence={object:'record-set-1',scope:'first page',completeness:'partial',missing:['next page']};
+ f.service.hosts.invoke=async()=>({rows:[1],queryEvidence:evidence});
+ const result=await f.router.invoke(f.op.id,{},agent);
+ assert.deepEqual(result.query,{operationId:f.op.id,...evidence});
+ assert.deepEqual(result.value.rows,[1]);
+ assert.equal(result.receipt.coverageSource,'adapter');
+ assert.equal(result.receipt.stage,'returned');
+ assert.equal(result.receipt.projectRef,'p');
+ assert.equal(result.receipt.revisionRef,f.item.generation);
+ assert.equal((await f.router.invoke(f.op.id,{projectId:'p'},f.context)).query,undefined);
+});

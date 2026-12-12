@@ -18,11 +18,12 @@ let db;let resources;
 try{
  fs.mkdirSync(path.dirname(workerData.file),{recursive:true});
  db=new DatabaseSync(workerData.file,{timeout:5000});
- db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;');
- const version=db.prepare('PRAGMA user_version').get().user_version;
- if(version>17)throw new Error('数据库版本高于当前应用，请升级应用');
- if(version>0&&version<17){const backup=workerData.file+'.before-v17-'+Date.now()+'.sqlite';db.prepare('VACUUM INTO ?').run(backup);fs.chmodSync(backup,0o600);}
- db.exec(`BEGIN;
+ const schema=require('./storage-schema.cjs');
+ if(schema.versionOf(db)>schema.CURRENT_SCHEMA)throw Error('数据库版本高于当前应用，请升级应用');
+ db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; BEGIN IMMEDIATE');
+ const migration=schema.preflight(db,workerData.file);
+ const {version}=migration;
+ const baseSchema=`
  CREATE TABLE IF NOT EXISTS skills(id TEXT PRIMARY KEY, data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS form_instances(id TEXT PRIMARY KEY,run_id TEXT NOT NULL,revision INTEGER NOT NULL,data TEXT NOT NULL);
@@ -49,12 +50,23 @@ try{
  ${taskContextModule.schema}
  ${investigationModule.schema}
  ${require('./run-text-store.cjs').schema}
- `);
- if(version>0&&version<17)require('./run-text-store.cjs').migrateActivityFields(db);
- db.exec('PRAGMA user_version=17; COMMIT;');
+ `;
+ if(version===schema.CURRENT_SCHEMA){
+  if(schema.layoutHash(db,baseSchema)!==db.prepare('SELECT layout_hash FROM migration_journal WHERE target=?').get(version)?.layout_hash)throw Error('数据库基础结构与升级记录不一致');
+ }else{
+  if(version===17)schema.verifyBaseTables(db,baseSchema);
+  db.exec(baseSchema);
+ }
+ if(migration.backup&&version<17)require('./run-text-store.cjs').migrateActivityFields(db);
+ const staged=schema.upgrade(db,migration,workerData.file,status=>parentPort.postMessage({migration:status}),baseSchema);
+ db.exec('COMMIT');
+ if(staged){
+  db.exec('DETACH DATABASE staged_history');
+  try{fs.unlinkSync(staged);}catch{ /* A retained derived checkpoint is safe. */ }
+ }
  resources=createWorkspaceResources(db);
  db.exec('BEGIN IMMEDIATE');
- try {for(const [kind,table] of [['draft','drafts'],['run','runs']])for(const row of db.prepare(`SELECT id,data FROM ${table}`).all()){const item=JSON.parse(row.data);resources.identify(kind,row.id,item.projectId);}db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');throw error;}
+ try {for(const [kind,table] of [['draft','drafts'],['run','runs']])for(const row of db.prepare(`SELECT id,json_extract(data,'$.projectId') AS project FROM ${table}`).iterate())resources.identify(kind,row.id,row.project);db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');throw error;}
 }catch(e){parentPort.postMessage({fatal:e.message});try{db?.close();}catch{};db=null;parentPort.close();process.exitCode=1;}
 const {collections}=require('./run-patches.cjs');
 function transaction(fn){if(db.isTransaction)return fn();require('./storage-timing.cjs').measure('databaseLockMs',()=>db.exec('BEGIN IMMEDIATE'));try{const value=fn();require('./storage-timing.cjs').measure('databaseCommitMs',()=>db.exec('COMMIT'));return value;}catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e;}}
@@ -134,10 +146,10 @@ function saveRunPatches(input){return transaction(()=>{
   if(contentChanged||contextMeta(previous)!==contextMeta(meta)){
    taskContextModule.recordRunPatch(db,meta,patch,digest);
   }
-  if(meta.terminalTurnId&&meta.terminalTurnId!==previous?.terminalTurnId)automation.capture(texts.readRunReferences(db,patch.id),meta.terminalTurnId);
+  if(meta.terminalTurnId&&meta.terminalTurnId!==previous?.terminalTurnId&&!(input.terminal?.runId===patch.id&&input.terminal.turnId===meta.terminalTurnId))automation.capture(texts.readRunReferences(db,patch.id,meta.terminalTurnId),meta.terminalTurnId);
  }
  if(input.keep){const keep=new Set(input.keep);for(const row of db.prepare('SELECT id,data FROM runs').all())if(!keep.has(row.id)&&!JSON.parse(row.data).originHandoff){deleteRunRows(row.id);continuityDirty=true;}}
- if(input.terminal){const run=texts.readRunReferences(db,input.terminal.runId);if(run)automation.capture(run,input.terminal.turnId);}
+ if(input.terminal){const run=texts.readRunReferences(db,input.terminal.runId,input.terminal.turnId);if(run)automation.capture(run,input.terminal.turnId);}
  if(continuityDirty)continuity.syncSources();
  const result=identities;db.prepare('INSERT INTO run_patch_receipts VALUES(?,?,?)').run(input.mutationId,new Date().toISOString(),JSON.stringify({digest,result}));
  db.prepare('DELETE FROM run_patch_receipts WHERE rowid IN (SELECT rowid FROM run_patch_receipts ORDER BY rowid DESC LIMIT -1 OFFSET 4096)').run();return result;
@@ -150,12 +162,25 @@ if(actions)actions.recover();
 const extensionHandlers=extensionPersistence(db,transaction);
 const automation=automationPersistence(db,transaction,extensionHandlers.extensionCheck);
 const continuity=db?continuityModule.createPersistence(db,transaction,path.dirname(workerData.file)):null;
-if(continuity)transaction(()=>continuity.syncSources());
+if(continuity)transaction(()=>{
+ require('./task-recovery.cjs').normalizeEmbedded(db);
+ continuity.syncSources();
+});
 function patchResources(input){const value=resources.patch(input);if(input.changes?.some(c=>c.kind==='project')){continuity.invalidate('workspace');for(const row of db.prepare("SELECT id,data FROM task_context_projections WHERE status='active'").all()){const p=JSON.parse(row.data),a=db.prepare('SELECT project_id FROM conversation_identities WHERE id=?').get(p.conversationId);const project=p.projectId?db.prepare('SELECT data FROM projects WHERE id=?').get(p.projectId):null;if(!a||(a.project_id||null)!==p.projectId||p.items.some(i=>i.fileTarget&&(!project||JSON.parse(project.data).type==='ssh'||JSON.parse(project.data).path!==i.fileTarget.configuredPath)))db.prepare("UPDATE task_context_projections SET status='invalidated' WHERE id=?").run(row.id);}continuity.syncSources();}return value;}
 const expertChat=expertChatModule.createStore(db,transaction,resources,continuity);
 const investigation=investigationModule.createStore(db,transaction,expertChat,continuity,resources);
 const historicalReasoning=require('./historical-reasoning.cjs');
+const traceMaintenance=require('./trace-maintenance.cjs').createTraceMaintenance(db,transaction);
 const handlers={
+ migrationReport(){
+  const row=db.prepare('SELECT source,target,phase,completed_at,counts,elapsed_ms,backup IS NOT NULL AS has_backup FROM migration_journal WHERE target=?').get(require('./storage-schema.cjs').CURRENT_SCHEMA);
+  return {...row,counts:JSON.parse(row.counts)};
+ },
+ previewTraceCleanup:traceMaintenance.preview,
+ executeTraceCleanup:traceMaintenance.execute,
+ stepTraceCleanup:traceMaintenance.step,
+ controlTraceCleanup:traceMaintenance.control,
+ traceCleanupStatus:traceMaintenance.status,
  previewHistoricalReasoning:input=>historicalReasoning.scan(db,input),
  cleanHistoricalReasoning:input=>transaction(()=>historicalReasoning.scan(db,input,input.tokens)),
  saveRunPatches,
@@ -167,6 +192,31 @@ const handlers={
   deleteRunRows(id);
   continuity.syncSources();
  });},
+ readTaskNavigation:input=>transaction(()=>{
+  const repository=require('./task-recovery.cjs');
+  repository.normalizeEmbedded(db);
+  if(input?.recover)repository.recover(db,saveRunPatches,id=>chatInputs.chatInput({action:'pause',runId:id}));
+  return require('./task-history.cjs').navigationRows(db);
+ }),
+ recordHistoricalInput(input){return transaction(()=>require('./input-history.cjs').store(db,workerData.file,input,saveRunPatches));},
+ searchTaskHistory({ids,query,recent,expertChats,overlays={}}){
+  const cache=new(require('./runtime-text-cache.cjs').RuntimeTextCache)(workerData.file),row=db.prepare('SELECT data FROM runs WHERE id=? AND archived_at IS NULL');
+  function* runs(){for(const id of ids){
+   const found=row.get(id);if(!found)continue;
+   const run=JSON.parse(found.data),overlay=Object.hasOwn(overlays,id)?overlays[id]:null;
+   const messages=require('./task-history.cjs').loadItems(cache,id,'messages'," AND (json_extract(i.data,'$.role')='user' OR (json_extract(i.data,'$.role')='assistant' AND coalesce(json_extract(i.data,'$.kind'),'')=''))"+(overlay?' AND i.position<?':''),overlay?[overlay.before]:[]);
+   yield {...run,...overlay?.meta,messages:overlay?messages.concat(overlay.messages):messages.length?messages:run.messages||[]};
+  }}
+  try{return require('./workspace-search.cjs').searchWorkspace({runs:runs(),workspace:{tasks:[],projects:[]},extensions:{installed:[]},recent,expertChats},query,'task');}finally{cache.close();}
+ },
+ readHistoryPage(input){
+  const cache=new(require('./runtime-text-cache.cjs').RuntimeTextCache)(workerData.file);
+  try{return require('./history-query.cjs').workerPage(cache,input);}finally{cache.close();}
+ },
+ readHistoryTraces(input){
+  const cache=new(require('./runtime-text-cache.cjs').RuntimeTextCache)(workerData.file);
+  try{return require('./history-query.cjs').traces(cache,input);}finally{cache.close();}
+ },
  readRuntimeState(){
   const texts=require('./run-text-store.cjs'),{splitItem}=require('./run-patches.cjs');
   // Migrate legacy inline bodies one item at a time, without a full-history copy.
@@ -222,7 +272,7 @@ const handlers={
  putSkill(record){db.prepare("INSERT INTO skills(id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data").run(record.id,JSON.stringify(record));},
  deleteSkill({id}){db.prepare("DELETE FROM skills WHERE id=?").run(id);},
  composerReceipt({id}){return db.prepare('SELECT digest,run_id FROM composer_start_receipts WHERE id=?').get(id)||null;},
- ready(){return {version:4};},
+ ready(){return {version:4,schemaVersion:require('./storage-schema.cjs').CURRENT_SCHEMA};},
  readSetting({key}){const row=db.prepare('SELECT data FROM settings WHERE key=?').get(key);return row?JSON.parse(row.data):null;},
  writeSetting({key,value}){return transaction(()=>{const row=db.prepare('SELECT data FROM settings WHERE key=?').get(key);const before=row?JSON.parse(row.data):null;db.prepare('INSERT INTO settings(key,data) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data').run(key,JSON.stringify(value));continuity.onSetting(key,before,value);});},
  readWorkspace(){return resources.read();},

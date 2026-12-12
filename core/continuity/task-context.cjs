@@ -42,19 +42,47 @@ function recordRunPatch(db,run,patch,fingerprint){
  }
 }
 function createTaskContext(db,continuity){
- const readRun=id=>{const row=db.prepare('SELECT data FROM runs WHERE id=?').get(id);if(!row)throw Error('TASK_CONTEXT_UNAVAILABLE');const run=JSON.parse(row.data);for(const c of ['messages','tools','questions','fileChanges'])run[c]=require('../../electron/run-text-store.cjs').readItems(db,id,c);return run;};
+ const readRun=id=>{
+  const row=db.prepare('SELECT data FROM runs WHERE id=?').get(id);
+  if(!row)throw Error('TASK_CONTEXT_UNAVAILABLE');
+  return JSON.parse(row.data);
+ };
+ function instructions(id,reverse,limit){
+  const direction=reverse?'DESC':'ASC',messages=[];
+  const rows=db.prepare("SELECT item_key,data FROM run_items WHERE run_id=? AND collection='messages' AND json_extract(data,'$.role')='user' AND coalesce(json_extract(data,'$.kind'),'')='' AND coalesce(json_extract(data,'$.inputDeliveryState'),'') IN ('','delivered') ORDER BY position "+direction+',item_key '+direction);
+  const ref=db.prepare("SELECT 1 FROM run_texts WHERE run_id=? AND collection='messages' AND item_key=? AND field=?");
+  for(const row of rows.iterate(id)){
+   const m=JSON.parse(row.data);
+   if(ref.get(id,row.item_key,'["text"]'))m.text=Array.from(require('../../electron/stored-json.cjs').storedText(db,[id,'messages',row.item_key,'["text"]']).chunks()).join('');
+   if(typeof m.text!=='string'||!m.text.trim())continue;
+   messages.push(m);if(messages.length===limit)break;
+  }
+  return messages;
+ }
+ function* changes(id){
+  for(const row of db.prepare("SELECT item_key,data FROM run_items WHERE run_id=? AND collection='fileChanges' ORDER BY position DESC,item_key DESC").iterate(id))
+   yield require('../../electron/run-text-store.cjs').hydrateItem(db,id,'fileChanges',row);
+ }
  const staff=()=>JSON.parse(db.prepare("SELECT data FROM settings WHERE key='workforce.roles.v1'").get()?.data||'{}').employees||[];
- function capture(anchor,excluded=[],question=''){if(anchor.kind!=='run')return null;const run=readRun(anchor.recordId);if(run.remote)throw Error('TASK_CONTEXT_REMOTE_UNSUPPORTED');if(!db.prepare('SELECT run_id FROM task_context_heads WHERE run_id=?').get(run.id))recordRun(db,run);const items=[],omissions=[];
-  for(const m of run.messages){if(delivered(m)&&typeof m.text==='string'&&m.text.trim()){items.push({id:hash([run.id,m.id,hash(m.text)]),sourceKey:key('task-context',run.id,m.id),messageId:m.id,kind:'user-instruction',authority:'user-instruction',contentHash:hash(m.text),body:m.text.slice(0,3000),truncated:m.text.length>3000,originalSize:m.text.length,title:'任务用户指令'});}else if(m.role==='assistant'&&!m.kind&&(!m.phase||m.phase==='final_answer')&&!omissions.some(o=>o.kind==='assistant-report'))omissions.push({kind:'assistant-report',reason:'历史回答未提供完整输入依赖证明，未自动转交'});}
+ function capture(anchor,excluded=[],question=''){if(anchor.kind!=='run')return null;const run=readRun(anchor.recordId);if(run.remote)throw Error('TASK_CONTEXT_REMOTE_UNSUPPORTED');db.prepare('INSERT OR IGNORE INTO task_context_heads VALUES(?,1,?)').run(run.id,hash(run));const items=[],omissions=[];
+  const first=instructions(run.id,false,7),more=first.length>6;
+  for(const m of more?[first[0],...instructions(run.id,true,5).reverse()]:first){
+   const contentHash=hash(m.text);
+   items.push({id:hash([run.id,m.id,contentHash]),sourceKey:key('task-context',run.id,m.id),messageId:m.id,kind:'user-instruction',authority:'user-instruction',contentHash,body:m.text.slice(0,3000),truncated:m.text.length>3000,originalSize:m.text.length,title:'任务用户指令'});
+  }
+  if(db.prepare("SELECT 1 FROM run_items WHERE run_id=? AND collection='messages' AND json_extract(data,'$.role')='assistant' AND coalesce(json_extract(data,'$.kind'),'')='' AND coalesce(json_extract(data,'$.phase'),'') IN ('','final_answer') LIMIT 1").get(run.id))
+   omissions.push({kind:'assistant-report',reason:'历史回答未提供完整输入依赖证明，未自动转交'});
   // Never copy raw tool output, pending model questions, attachments or file contents without provenance.
-  const observations=run.tools.filter(t=>t.id&&['commandExecution','mcpToolCall'].includes(t.type)).slice(-4).map(t=>{const observed=toolObservation(t),contentHash=hash(observed);return {id:hash([run.id,t.id,contentHash]),sourceKey:key('task-tool-status',run.id,t.id),toolId:t.id,kind:'tool-observation',authority:'recorded-observation',contentHash,body:JSON.stringify(observed),truncated:false,title:'工具执行状态（不含命令和输出）'};});
-  if(run.tools.length)omissions.push({kind:'tool-observation',reason:'工具输出缺少完整来源依赖；仅提供最近四项可识别工具的状态和退出码，不代表测试通过'});
-  if(run.questions.length)omissions.push({kind:'pending-question',reason:'历史模型问题缺少完整来源依赖，未自动转交'});
-  if(items.length>6)omissions.push({kind:'user-instruction',reason:'用户指令较多，仅提供首条目标和最近五条已交付指令'});
+  const observations=db.prepare("SELECT data FROM run_items WHERE run_id=? AND collection='tools' AND coalesce(json_extract(data,'$.id'),'')<>'' AND json_extract(data,'$.type') IN ('commandExecution','mcpToolCall') ORDER BY position DESC,item_key DESC LIMIT 4").all(run.id).reverse().map(row=>JSON.parse(row.data)).map(t=>{const observed=toolObservation(t),contentHash=hash(observed);return {id:hash([run.id,t.id,contentHash]),sourceKey:key('task-tool-status',run.id,t.id),toolId:t.id,kind:'tool-observation',authority:'recorded-observation',contentHash,body:JSON.stringify(observed),truncated:false,title:'工具执行状态（不含命令和输出）'};});
+  const exists=db.prepare('SELECT 1 FROM run_items WHERE run_id=? AND collection=? LIMIT 1');
+  if(exists.get(run.id,'tools'))omissions.push({kind:'tool-observation',reason:'工具输出缺少完整来源依赖；仅提供最近四项可识别工具的状态和退出码，不代表测试通过'});
+  if(exists.get(run.id,'questions'))omissions.push({kind:'pending-question',reason:'历史模型问题缺少完整来源依赖，未自动转交'});
+  if(more)omissions.push({kind:'user-instruction',reason:'用户指令较多，仅提供首条目标和最近五条已交付指令'});
   const status=['completed','failed','interrupted','stopped'].includes(run.status)?run.status:'idle';
   const projectRow=run.projectId?db.prepare('SELECT data FROM projects WHERE id=?').get(run.projectId):null;
+  run.recentFileChanges=changes(run.id);
   const files=captureFiles(run,projectRow?JSON.parse(projectRow.data):null,excluded,question);omissions.push(...files.omissions);
-  const snapshot={id:randomUUID(),schemaVersion:1,conversationId:anchor.id,runId:run.id,projectId:run.projectId||null,contextRevision:db.prepare('SELECT revision FROM task_context_heads WHERE run_id=?').get(run.id)?.revision||0,createdAt:new Date().toISOString(),cutoffTurnKey:run.terminalTurnId||null,items:[...(items.length>6?[items[0],...items.slice(-5)]:items),...observations,...files.items],omissions,status};snapshot.manifestHash=hash(snapshot);db.prepare('INSERT INTO task_context_snapshots VALUES(?,?,?)').run(snapshot.id,anchor.id,JSON.stringify(snapshot));return snapshot;
+  const snapshot={id:randomUUID(),schemaVersion:1,conversationId:anchor.id,runId:run.id,projectId:run.projectId||null,contextRevision:db.prepare('SELECT revision FROM task_context_heads WHERE run_id=?').get(run.id)?.revision||0,createdAt:new Date().toISOString(),cutoffTurnKey:run.terminalTurnId||null,items:[...items,...observations,...files.items],omissions,status};snapshot.manifestHash=hash(snapshot);db.prepare('INSERT INTO task_context_snapshots VALUES(?,?,?)').run(snapshot.id,anchor.id,JSON.stringify(snapshot));return snapshot;
  }
  function project(snapshot,employee,turnId,excluded=[]){if(!snapshot)return null;const delegationId=randomUUID(),id=randomUUID(),items=snapshot.items.filter(i=>!excluded.includes(i.sourceKey));
   const delegation={id:delegationId,originConversationId:snapshot.conversationId,targetEmployeeId:employee.id,purpose:'discuss',recipientScope:{conversationId:snapshot.conversationId,turnId},allowedItemRefs:items.map(i=>({id:i.id,contentHash:i.contentHash})),revision:1,issuedFromUserActionId:turnId};

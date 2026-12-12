@@ -13,7 +13,14 @@ function context(service,state,spaceId,discussionId,target={}){
  if(target.packageId&&!(draft?.value.packages||plan?.packages.map(p=>p.definition)||[]).some(p=>p.id===target.packageId))throw Error('所选节点已变化，请重新选择 / Select the node again');
  const progress=plan?{planId:plan.id,revision:plan.revision,name:plan.name,status:plan.status,observedAt:new Date().toISOString(),nodes:plan.packages.map(p=>{
   const a=p.status==='skipped'?undefined:p.attempts.at(-1),run=a&&service.runtime.runs.find(r=>r.id===a?.runId||a?.requestId&&r.collaboration?.requestId===a.requestId);
-  return {acceptancePolicy:require('./acceptance.cjs').effective(plan,p),automaticReview:a?.automaticReview||null,id:p.id,title:p.definition.title,status:p.stale?'stale':p.status,reason:p.reason||'',dependencies:p.definition.dependencies,runId:run?.id||a?.runId||null,executionStatus:run?.status||null,approvalCount:run?.approvals?.length||0,inputCount:run?.questions?.length||0,lastEventAt:run?.lastEventAt||null,accepted:!!p.acceptance?.accepted,output:(run?.messages||[]).filter(m=>m.role==='assistant'&&m.phase==='final_answer').map(m=>m.text).join('\n').slice(-1500)};
+  const history=require('../../electron/active-history.cjs'),counts=history.counts(run);
+  let output='',found=false;
+  for(const m of history.records(run,'messages',{reverse:true,where:" AND json_extract(data,'$.phase')='final_answer' AND json_extract(data,'$.role')='assistant'"})){
+    if(m.role!=='assistant'||m.phase!=='final_answer')continue;
+    output=(require('../../electron/runtime-text-cache.cjs').preview(m,'text',1500).text+(found?'\n':'')+output).slice(-1500);
+    found=true;if(output.length===1500)break;
+  }
+  return {acceptancePolicy:require('./acceptance.cjs').effective(plan,p),automaticReview:a?.automaticReview||null,id:p.id,title:p.definition.title,status:p.stale?'stale':p.status,reason:p.reason||'',dependencies:p.definition.dependencies,runId:run?.id||a?.runId||null,executionStatus:run?.status||null,approvalCount:counts.approvals,inputCount:counts.questions,lastEventAt:run?.lastEventAt||null,accepted:!!p.acceptance?.accepted,output};
  })}:null;
  return {draft: draft?{id:draft.id,revision:draft.revision,status:draft.status,sourceFromRequestId:draft.sourceFromRequestId,value:draft.value,basePlanId:draft.basePlanId,basePlanRevision:draft.basePlanRevision,missing:draft.assessment?.missing||[],summary:draft.assessment?.summary||''}:null,plan:plan?{id:plan.id,revision:plan.revision,name:plan.name,goal:plan.goal,value:{name:plan.name,goal:plan.goal,acceptancePolicy:plan.acceptancePolicy,packages:plan.packages.map(p=>p.definition)}}:null,selectedPackageId:target.packageId||null,progress,topicTaskUnfinished:plans.some(p=>!ended(p))||drafts.length>0,availablePlans:plans.map(p=>({id:p.id,name:p.name,status:p.status,revision:p.revision}))};
 }
