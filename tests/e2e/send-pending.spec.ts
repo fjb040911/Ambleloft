@@ -6,7 +6,7 @@ async function setup(page:Page,existing=false,longHistory:boolean|number=false,i
   if(longHistory)run.messages=Array.from({length:typeof longHistory==='number'?longHistory:12},(_,i)=>[{id:'u'+i,role:'user',text:'历史问题 '+i},{id:'a'+i,role:'assistant',phase:'final_answer',text:('历史回答 '+i+'\n\n').repeat(12)}]).flat();
   let listener:any;w.__calls=0;
   w.desktop={getProvider:async()=>provider,listProviders:async()=>({defaultId:'p',providers:[provider]}),getDevice:async()=>({name:'Test',memoryGB:32}),readWorkspace:async()=>({layoutMode:'classic',projects:[],tasks:[],theme:'light'}),saveWorkspace:async()=>{},listRuns:async()=>existing?[run]:[],onRun:(fn:any)=>{listener=fn;return()=>{};},onCommand:()=>()=>{},skills:{list:async()=>[]},extensions:{list:async()=>({capabilities:{},installed:[]})},
-   startRun:(input:any)=>{w.__calls++;w.__input=input;return new Promise((resolve,reject)=>{w.__reject=()=>reject(Error('测试发送失败'));w.__accept=(detailDelay=0)=>{const next={...run,status:'running',error:'',messages:[...(existing?run.messages:[]),{id:'new',role:'user',text:input.prompt}]};if(detailDelay)setTimeout(()=>listener(next),detailDelay);else listener(next);resolve(next);};});},stopRun:async()=>{}
+   startRun:(input:any)=>{w.__calls++;w.__input=input;return new Promise((resolve,reject)=>{w.__reject=()=>reject(Error('测试发送失败'));w.__accept=(detailDelay=0)=>{const next={...run,status:'running',error:'',messages:[...(existing?run.messages:[]),{id:'new',role:'user',text:input.prompt}]};if(detailDelay)setTimeout(()=>listener(next),detailDelay);else listener(next);w.__reply=(text:string)=>listener({...next,messages:[...next.messages,{id:"reply",role:"assistant",phase:"final_answer",text}]});resolve(next);};});},stopRun:async()=>{}
   };
  },{existing,longHistory,interrupted});await page.goto('/');if(existing){await page.getByRole('navigation',{name:'分组导航'}).getByRole('button',{name:'任务',exact:true}).click();await page.locator('.tree-task > button:first-child').filter({hasText:'已有任务'}).click();}
 }
@@ -198,4 +198,57 @@ for(const scenario of [
  const ys=positions.frames as number[];
  expect(Math.max(...ys)-Math.min(...ys)).toBeLessThanOrEqual(1);
  await expect(input).toHaveValue('');
+});
+
+for(const history of [0,12,24,32])test(`narrow chat keeps the outgoing bubble painted through the first answer (${history} turns)`,async({page})=>{
+ await page.setViewportSize({width:680,height:780});
+ const existing=history>0;
+ await setup(page,existing,history);
+ const input=page.getByRole('textbox',{name:existing?'继续对话':'任务内容',exact:true});
+ const text='请帮我核对这份记录。';
+ await input.fill(text);
+ await page.evaluate(text=>{
+  const w=window as any;
+  w.samples=[];
+  function sample(){
+   const bubble=[...document.querySelectorAll<HTMLElement>('[data-slot=bubble-content]')].find(el=>el.textContent===text&&el.getClientRects().length);
+   const viewport=bubble?.closest('.conversation-scroll');
+   w.samples.push(bubble&&viewport?{y:Math.round(bubble.getBoundingClientRect().top),visible:getComputedStyle(bubble).visibility,answer:!!viewport.querySelector('[data-answer-id="reply"]')}:null);
+   if(w.samples.length<180)requestAnimationFrame(sample);
+  }
+  requestAnimationFrame(sample);
+ },text);
+ await input.press('Enter');
+ await page.waitForFunction(()=>(window as any).samples.some((s:any)=>s?.visible==='visible'));
+ await page.evaluate(()=>{const w=window as any;w.__accept();setTimeout(()=>w.__reply('第一段回复。'.repeat(16)),80);});
+ await expect(page.locator('[data-answer-id="reply"]')).toBeVisible();
+ await page.waitForFunction(()=>(window as any).samples.filter((s:any)=>s?.answer).length>=25);
+ const all=await page.evaluate(()=>(window as any).samples);
+ const frames=all.slice(all.findIndex((s:any)=>s?.visible==='visible'));
+ expect(new Set(frames.map((s:any)=>s?.y)).size).toBeGreaterThan(3);
+ expect(frames.every((s:any)=>s?.visible==='visible')).toBeTruthy();
+ const rebounds=frames.flatMap((s:any,i:number)=>i&&s.y>frames[i-1].y+2?[{i,from:frames[i-1],to:s}]:[]);
+ expect(rebounds).toEqual([]);
+});
+
+test('a visible reply opening stays put when its next lines arrive',async({page})=>{
+ await page.setViewportSize({width:680,height:780});
+ await setup(page,true,true);
+ const input=page.getByRole('textbox',{name:'继续对话'});
+ await input.fill('第一行问题\n第二行补充');await input.press('Enter');
+ await page.evaluate(()=>(window as any).__accept());
+ const turn=page.locator('[data-turn-id="new"]');
+ await expect(turn).toBeInViewport();
+ await expect.poll(()=>turn.evaluate(el=>el.closest<HTMLElement>('.conversation-scroll')!.style.scrollBehavior)).not.toBe('smooth');
+ await page.evaluate(()=>(window as any).__reply('第一行答案。'));
+ const answer=turn.locator('[data-answer-id="reply"]');
+ await expect(answer).toBeInViewport();
+ const offsets=await answer.evaluate(async el=>{
+  const y=()=>el.getBoundingClientRect().top;
+  const points=[y()];
+  (window as any).__reply('第一行答案。\n\n'+'这里是逐步展开的说明。'.repeat(20));
+  for(let i=0;i<30;i++){await new Promise(requestAnimationFrame);points.push(y());}
+  return points;
+ });
+ expect(Math.max(...offsets)-Math.min(...offsets)).toBeLessThanOrEqual(2);
 });

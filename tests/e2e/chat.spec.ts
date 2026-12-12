@@ -2435,3 +2435,36 @@ test('a newly appended turn releases its prompt anchor when the long answer beco
  expect(points.length).toBeGreaterThan(5);
  expect(Math.max(...points)-Math.min(...points)).toBeLessThan(2);
 });
+
+for(const scenario of ['direct','worker','reduced motion'] as const)test(`short answer stays readable as the turn finishes: ${scenario}`,async({page})=>{
+ const worker=scenario!=='direct';
+ if(scenario==='reduced motion')await page.emulateMedia({reducedMotion:'reduce'});
+ await prepare(page,'');
+ await page.setViewportSize({width:680,height:780});
+ await page.evaluate(worker=>{
+  const w=window as any,r=w.__demoRun;
+  r.status='running';r.approvals=[];r.tools=[];r.messages=[r.messages[0]];
+  if(worker)r.messages.push({id:'plan',role:'assistant',phase:'commentary',text:'核对项目里的文件。'});
+  r.messages.push({id:'result',role:'assistant',agentRole:worker?undefined:'conversation',phase:'final_answer',text:'三个文件都已核对。'});
+  w.__emit();
+ },worker);
+ const answer=page.locator('[data-answer-id="result"] p');
+ await expect(answer).toBeInViewport();
+ const positions=await answer.evaluate(async paragraph=>{
+  const top=()=>{if(!paragraph.isConnected)throw Error('Answer paragraph was remounted');return paragraph.getBoundingClientRect().top;};
+  const samples=[top()],w=window as any;
+  w.__demoRun.status='completed';w.__emit();
+  const start=performance.now();
+  while(performance.now()-start<500){
+   await new Promise(requestAnimationFrame);
+   samples.push(top());
+  }
+  return samples;
+ });
+ const maxStep=Math.max(...positions.slice(1).map((value,i)=>Math.abs(value-positions[i])));
+ if(worker){
+  expect(positions[0]-positions.at(-1)!).toBeGreaterThan(10);
+  if(scenario==='reduced motion')expect(new Set(positions.slice(positions.findIndex(y=>y!==positions[0]))).size).toBe(1);
+  else expect(maxStep).toBeLessThan((positions[0]-positions.at(-1)!)/2);
+ }else expect(Math.max(...positions)-Math.min(...positions)).toBeLessThan(2);
+});

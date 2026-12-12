@@ -22,8 +22,8 @@ function rangeAt(offsets:number[],top:number,height:number):Range{
  return {start:indexAt(offsets,offset-overscan),end:indexAt(offsets,offset+height+overscan)+1,anchor:indexAt(offsets,offset)};
 }
 
-export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivElement|null>,enabled:boolean,visible:boolean){
- const heights=useRef(new Map<string,number>());
+export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivElement|null>,enabled:boolean,visible:boolean,initialHeights?:Map<string,number>){
+ const heights=useRef(initialHeights??new Map<string,number>());
  const nodes=useRef(new Map<string,HTMLElement>());
  const observer=useRef<ResizeObserver|null>(null);
  const [revision,measure]=useState(0);
