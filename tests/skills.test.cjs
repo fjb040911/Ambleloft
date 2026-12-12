@@ -63,6 +63,29 @@ test('repository installation preserves complete resources, provenance and disab
  const duplicate=await skills.installRepository(spec,{checkout});assert.equal(duplicate.duplicate.id,first.skill.id);
  await skills.update({id:first.skill.id,enabled:false});const updated=await skills.installRepository({...spec,replaceId:first.skill.id},{checkout});assert.equal(updated.skill.enabled,false);assert.equal(updated.skill.version,2);assert.equal(cleaned,3);
 });
+test('a root-level GitHub skill registers in the chat catalog with its resources',async t=>{
+ const {skills,source}=await fixture(t);
+ const {checkout,validate}=require('../electron/skill-repository.cjs');
+ const repository='https://github.com/example/design';
+ const commit='1'.repeat(40);
+ async function run(_command,args,{cwd}){
+  if(args.includes('checkout')){
+   await fs.cp(source,cwd,{recursive:true});
+   await fs.mkdir(path.join(cwd,'.git'));
+  }
+  return {stdout:args.includes('rev-parse')?commit:''};
+ }
+ const options={checkout:spec=>checkout(spec,{run})};
+ const {skill}=await skills.installRepository({repository},options);
+ assert.equal(skill.provenance.directory,'.');
+ assert.equal(skill.provenance.commit,commit);
+ assert.equal((await skills.readFile({id:skill.id,file:'references/format.md'})).text,'Meeting format');
+ await assert.rejects(fs.stat(path.join(path.dirname(skill.path),'.git')),{code:'ENOENT'});
+ assert.ok((await skills.prepare()).catalog.some(entry=>entry.id===skill.id));
+ assert.equal((await skills.prepare([skill.id])).snapshots[0].id,skill.id);
+ assert.equal((await skills.installRepository({repository,directory:'.'},options)).duplicate.id,skill.id);
+ for(const directory of ['',null,'./..','/','a/./b','a/../b'])assert.throws(()=>validate({repository,directory}),/directory/);
+});
 test('repository install rejects untrusted hosts, invalid refs and escaping paths before checkout',async t=>{
  const {skills}=await fixture(t);let called=false;const checkout=async()=>{called=true;throw Error('unexpected');};
  for(const spec of [{repository:'https://example.com/a/b',directory:'skills/rules'},{repository:'https://github.com/a/b',directory:'../rules'},{repository:'https://github.com/a/b',directory:'skills/rules',ref:'--upload-pack=bad'}])await assert.rejects(skills.installRepository(spec,{checkout}));assert.equal(called,false);
