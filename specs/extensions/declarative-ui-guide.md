@@ -40,7 +40,7 @@
 
 ## GitHub 子目录安装
 
-`skills_install({repository, directory, ref?, replaceId?, asNew?})` 仅接受 HTTPS GitHub 仓库和安全子目录，需要本机 Git；宿主显示安装确认。默认 HEAD 被解析成不可变 commit，存储仓库、目录、请求 ref、实际 commit。复制完整技能资源（排除 `.git`、`node_modules`），拒绝符号链接及超限包，不执行安装脚本，不初始化项目。
+`skills_install({repository, directory?, ref?, replaceId?, asNew?})` 接受 HTTPS GitHub 仓库；若 SKILL.md 位于根目录可省略 directory 或传入 `.`，否则传入仓库内的相对目录，需要本机 Git；宿主显示安装确认。默认 HEAD 被解析成不可变 commit，存储仓库、目录、请求 ref、实际 commit。复制完整技能资源（排除 `.git`、`node_modules`），拒绝符号链接及超限包，不执行安装脚本，不初始化项目。
 
 同名返回 duplicate，不静默替换；用户明确选择更新后传 replaceId，或者另装传 asNew。更新保留原启用状态。临时 checkout 成功/失败均清理；安装失败不发布半成品。下一次模型请求刷新目录，当前请求可读取工具返回的技能路径。可取消下载，Git 下载超时 120 秒；完整资源仍受现有包 50 MiB/1000 文件限制。
 
