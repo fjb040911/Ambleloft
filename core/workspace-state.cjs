@@ -39,11 +39,28 @@ function createWorkspaceResources(db) {
   };
   const decorate = (kind, value) => ({...value,revision:revision(kind,value.id),...(kind==='draft'?{conversationId:identify('draft',value.id,value.projectId)}:{})});
   const settings = () => JSON.parse(db.prepare("SELECT data FROM settings WHERE key='workspace'").get()?.data || '{"theme":"system"}');
+  // Databases without a saved order retain their original rowid sequence.
+  const orderedProjects = () => {
+    const rows=db.prepare('SELECT id,data FROM projects ORDER BY rowid').all();
+    const saved=db.prepare("SELECT data FROM settings WHERE key='projectOrder'").get();
+    if(!saved)return rows;
+    const order=JSON.parse(saved.data);
+    const rank=new Map(order.map((id,index)=>[id,index]));
+    return rows.sort((a,b)=>(rank.get(a.id)??order.length)-(rank.get(b.id)??order.length));
+  };
+  const saveOrder = ids => db.prepare("INSERT INTO settings(key,data) VALUES ('projectOrder',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data").run(JSON.stringify(ids));
   const read = () => ({...settings(),revision:revision('workspace','all'),settingsRevision:revision('settings','all'),
-    projects:db.prepare('SELECT data FROM projects ORDER BY rowid').all().map(r=>decorate('project',JSON.parse(r.data))),
+    projects:orderedProjects().map(r=>decorate('project',JSON.parse(r.data))),
     tasks:db.prepare('SELECT data FROM drafts ORDER BY rowid').all().map(r=>decorate('draft',JSON.parse(r.data)))});
-  const patch = ({changes} = {}) => {
+  const patch = ({changes,projectOrder} = {}) => {
     if (!Array.isArray(changes) || changes.length > 1500) fail('INVALID_ARGUMENT','Invalid mutation batch');
+    const created=[];let projectDeleted=false;
+    if(projectOrder!==undefined){
+      const current=orderedProjects().map(row=>row.id);
+      if(!Array.isArray(projectOrder?.expected)||!Array.isArray(projectOrder.ids)||projectOrder.ids.length>500)
+        fail('INVALID_ARGUMENT','Invalid project order');
+      if(JSON.stringify(projectOrder.expected)!==JSON.stringify(current))fail('CONFLICT','Project order changed');
+    }
     const seen=new Set();
     for(const change of changes) {
       if(!change || !['project','draft','settings'].includes(change.kind) || !['put','delete','patch'].includes(change.action)) fail('INVALID_ARGUMENT','Invalid mutation');
@@ -60,6 +77,7 @@ function createWorkspaceResources(db) {
       } else if(action==='put') {
         validateRecord(kind,change.value);if(change.value.id!==id)fail('INVALID_ARGUMENT','Resource identity mismatch');
         const value={...change.value};delete value.revision;delete value.conversationId;
+        if(kind==='project'&&!prior)created.push(id);
         if(kind==='draft') {
           if(value.projectId!==null&&!db.prepare('SELECT id FROM projects WHERE id=?').get(value.projectId))fail('NOT_FOUND','Project does not exist');
           if(!prior && db.prepare("SELECT id FROM conversation_identities WHERE record_id=? AND kind='deleted-draft'").get(id))fail('CONFLICT','Draft ID was already used');
@@ -67,6 +85,7 @@ function createWorkspaceResources(db) {
         }
         db.prepare(`INSERT INTO ${table}(id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`).run(id,JSON.stringify(value));
       } else if(action==='delete') {
+        if(kind==='project')projectDeleted=true;
         db.prepare(`DELETE FROM ${table} WHERE id=?`).run(id);
         if(kind==='draft')db.prepare("UPDATE conversation_identities SET kind='deleted-draft' WHERE kind='draft' AND record_id=?").run(id);
         else {
@@ -78,7 +97,19 @@ function createWorkspaceResources(db) {
       bump(kind,id);
     }
     if(db.prepare('SELECT count(*) AS n FROM projects').get().n>500||db.prepare('SELECT count(*) AS n FROM drafts').get().n>1000)fail('INVALID_ARGUMENT','Workspace capacity exceeded');
-    if(changes.length)bump('workspace','all');return read();
+    if(projectOrder || created.length || projectDeleted){
+      const current=orderedProjects().map(row=>row.id);
+      if(projectOrder){
+        const ids=new Set(projectOrder.ids);
+        if(ids.size!==current.length||projectOrder.ids.length!==current.length||current.some(id=>!ids.has(id)))
+          fail('INVALID_ARGUMENT','Project order must contain each project once');
+        saveOrder(projectOrder.ids);
+      }else{
+        const added=new Set(created);
+        saveOrder([...created,...current.filter(id=>!added.has(id))]);
+      }
+    }
+    if(changes.length||projectOrder)bump('workspace','all');return read();
   };
   return {read,patch,identify,bump,revision};
 }

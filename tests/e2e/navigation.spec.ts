@@ -107,7 +107,7 @@ test('projects organize drafts, preview details, edit and detach safely',async({
  await category(page,'项目').click();
  await expect(page.getByRole('region',{name:'我的项目'})).toContainText('包装方案');
  await page.getByRole('button',{name:'管理项目：品牌设计'}).click();
- await page.getByRole('button',{name:'删除项目',exact:true}).click();
+ await page.getByRole('button',{name:'更多操作',exact:true}).click();await page.getByRole('menuitem',{name:'删除项目',exact:true}).click();
  await expect(page.getByRole('dialog')).toContainText('项目文件不会被删除');
  await page.getByRole('button',{name:'确认删除项目',exact:true}).click();
  await expect(page.locator('.project-tree')).toHaveCount(0);

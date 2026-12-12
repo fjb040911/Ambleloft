@@ -10,7 +10,7 @@ try{
  await page.evaluate(async()=>{const connection=await window.desktop.ssh.save({id:'lifecycle',host:'example.test',port:22,username:'fixture',authType:'password',password:'test-only'});await window.desktop.patchWorkspace({changes:[{kind:'project',action:'put',id:'remote',expectedRevision:null,value:{id:'remote',name:'Remote lifecycle',type:'ssh',connectionId:connection.id,path:'/work',createdAt:new Date().toISOString()}},{kind:'project',action:'put',id:'local',expectedRevision:null,value:{id:'local',name:'Local lifecycle',path:'/tmp',createdAt:new Date().toISOString()}}]});});
  await page.reload();await page.locator('.project-tree-name').filter({hasText:'Remote lifecycle'}).click();
  const remote=page.locator('.project-tree-row').filter({hasText:'Remote lifecycle'}),local=page.locator('.project-tree-row').filter({hasText:'Local lifecycle'});
- await expect(remote.locator('.tree-toggle .lucide-server')).toHaveCount(1);await expect(local.locator('.tree-toggle svg')).toHaveClass(/lucide-folder/);
+ await expect(remote.locator('.tree-toggle .lucide-server')).toHaveCount(1);await expect(local.locator('.tree-toggle svg:first-child')).toHaveClass(/lucide-folder/);
  await expect(page.locator('[role=status]').filter({hasText:'SSH ·'})).toContainText('未连接');
  await page.getByRole('button',{name:'显示侧边面板',exact:true}).click();await page.waitForTimeout(2200);assert.equal(await app.evaluate(()=>globalThis.sshAttempts),0,'Passive file refresh must not connect');
  await page.reload();await expect(page.locator('[role=status]').filter({hasText:'SSH ·'})).toContainText('未连接');await page.waitForTimeout(2200);assert.equal(await app.evaluate(()=>globalThis.sshAttempts),0,'Restoring a visible project must not connect');

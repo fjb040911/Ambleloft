@@ -116,3 +116,35 @@
 @media(prefers-contrast:more) {
  .workspace-navigation :is(.workforce-nav-row,.extension-nav-row)[data-active] { outline:1px solid currentColor; outline-offset:-1px; }
 }
+
+.tree-toggle[draggable=true] { position:relative; cursor:grab; }
+.tree-toggle[draggable=true]:active { cursor:grabbing; }
+.tree-toggle .project-grip { position:absolute; opacity:0; pointer-events:none; }
+@media (hover:hover) {
+ .project-tree-row:hover .tree-toggle[draggable=true] > svg:first-child { opacity:0; }
+ .project-tree-row:hover .tree-toggle .project-grip { opacity:1; }
+}
+@media (prefers-reduced-motion:no-preference) {
+ .tree-toggle[draggable=true] > svg { transition:opacity 90ms ease-out; }
+}
+/* Hit-test the stationary menu wrapper while its visible contents move. */
+[data-project-dragging] .project-tree:not([data-drag-source]) { pointer-events:none; }
+.project-tree[data-gap-shift="up"] { transform:translateY(-5px); }
+.project-tree[data-gap-shift="down"] { transform:translateY(5px); }
+@media (prefers-reduced-motion:no-preference) {
+ .project-tree { transition:transform 140ms cubic-bezier(.2,.75,.25,1); }
+}
+.project-tree[data-drop-side]::before {
+ content:""; position:absolute; inset-inline:0; height:2px; z-index:1;
+ background:var(--navigation-foreground); pointer-events:none;
+}
+.project-tree[data-drop-side="before"]::before { top:-5px; }
+.project-tree[data-drop-side="after"]::before { bottom:-5px; }
+
+/* The grid track follows the live task height and moves subsequent rows in flow. */
+.project-drag-reveal { display:grid; grid-template-rows:1fr; }
+.project-drag-reveal-inner { min-height:0; overflow:clip; }
+@media (prefers-reduced-motion:no-preference) {
+ .project-drag-reveal { transition:grid-template-rows 220ms cubic-bezier(.2,.75,.25,1); }
+}
+.project-drag-reveal[data-folded] { grid-template-rows:0fr; visibility:hidden; transition:none; }

@@ -28,7 +28,6 @@
 .project-editor-dialog .project-editor-footer>div{display:flex;gap:8px;margin-left:auto}
 .project-editor-dialog .project-editor-hint,.project-editor-footer>p{font-size:12px;color:var(--secondary);line-height:1.5}
 .project-editor-dialog .project-editor-error{font-size:13px;color:var(--orange-text);line-height:1.5;margin:0;overflow-wrap:anywhere}
-.project-editor-dialog .project-manage-actions{display:flex;flex-wrap:wrap;gap:8px;padding-top:16px;border-top:1px solid var(--border)}
 .project-editor-dialog .project-ssh{display:flex;flex-direction:column;gap:16px;min-width:0}
 .project-editor-dialog .project-section-heading{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:14px}
 .project-editor-dialog .project-section-heading strong{font-weight:600}
@@ -65,3 +64,4 @@
 .project-editor-dialog .project-editor-body>*{flex-shrink:0}
 .project-editor-dialog>[data-slot=dialog-header]{position:relative;z-index:1;background:var(--popover);padding-bottom:12px}
 .project-editor-dialog>[data-slot=button]{z-index:2}
+.project-editor-hint:empty { display:none; }

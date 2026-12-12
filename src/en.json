@@ -1,4 +1,9 @@
 {
+  "项目顺序": "Project order",
+  "移到最前": "Move to top",
+  "上移": "Move up",
+  "下移": "Move down",
+  "拖动调整项目顺序": "Drag to reorder projects",
   "可以清理已归档聊天中的旧思考过程和命令输出。你的提问和最终答复会保留。": "You can clear old reasoning details and command output from archived chats. Your prompts and final replies are kept.",
   "清理旧的执行记录？": "Clear old execution details?",
   "目前没有可清理的记录": "Nothing to clear right now",

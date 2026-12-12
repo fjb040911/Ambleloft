@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react';
-import {FolderOpen,Laptop,Server,ChevronDown} from 'lucide-react';
+import {FolderOpen,Laptop,Server,ChevronDown,Ellipsis,SquarePen,GitBranch,Trash2} from 'lucide-react';
 import ManagementDialog from './ManagementDialog';
 import SshProjectFields,{type SshProjectHandle,type SshProjectState} from './SshProjectFields';
+import {DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuItem,DropdownMenuSeparator} from './components/ui/dropdown-menu';
 import {Button} from './components/ui/button';
 import {Input} from './components/ui/input';
 import {Textarea} from './components/ui/textarea';
@@ -44,10 +45,19 @@ export default function ProjectEditor({project,change,existing,busy,error,close,
      <details className="project-description" open={project.description?true:undefined}><summary>{t('项目说明')}<span>{t('可选')}</span><ChevronDown size={14}/></summary><Field><FieldLabel className="sr-only" htmlFor="project-description">{t('项目说明')}</FieldLabel><Textarea id="project-description" maxLength={10000} placeholder={t('补充项目背景，帮助 Agent 理解你的任务。')} value={project.description||''} onChange={e=>change({...project,description:e.target.value})}/></Field></details>
     </fieldset>}
     {(localError||error)&&<p className="project-editor-error" role="alert" tabIndex={-1} ref={errorRef}>{t((localError||error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/,''))}</p>}
-    {existing&&!editingConnection&&<div className="project-manage-actions"><Button type="button" variant="ghost" disabled={locked} onClick={newTask}>{t('新建项目任务')}</Button>{createWorktree&&<Button type="button" variant="ghost" disabled={locked} onClick={createWorktree}>{t('从当前提交创建工作树项目')}</Button>}{!remote&&<Button type="button" variant="ghost" disabled={locked} onClick={()=>void window.desktop?.openProject(project.id).catch(e=>setLocalError(e.message))}>{t('在访达中打开')}</Button>}<Button type="button" variant="destructive" disabled={locked} onClick={()=>setDeleting(true)}>{t('删除项目')}</Button></div>}
+    <span className="project-editor-hint" role="status">{t(busy?'正在保存…':remote&&connection.hint?connection.hint:!project.path?'选择工作目录后即可保存。':!project.name.trim()?'填写项目名称后即可保存。':'')}</span>
    </div>
    <footer className="project-editor-footer">
-    {deleting?<><p>{t('删除项目后，所属任务将一并归档，可在设置中还原。项目文件不会被删除。')}</p><div><Button type="button" variant="outline" disabled={locked} onClick={()=>setDeleting(false)}>{t('取消删除')}</Button><Button type="button" variant="destructive" disabled={locked} onClick={remove}>{t('确认删除项目')}</Button></div></>:<><span className="project-editor-hint" role="status">{t(busy?'正在保存…':remote&&connection.hint?connection.hint:!project.path?'选择工作目录后即可保存。':!project.name.trim()?'填写项目名称后即可保存。':'')}</span><div><Button type="button" variant="outline" disabled={busy||picking} onClick={()=>{if(remote&&connection.canCancelWait)ssh.current?.cancelWait();else if(editingConnection)ssh.current?.back();else close();}}>{t(remote&&connection.canCancelWait?'取消等待':editingConnection?'返回':'取消')}</Button><Button type="submit" disabled={locked||(connectionStep?!connection.canContinue:!canSave)}>{t(busy?'正在保存…':connectionStep?connection.action:remote&&!existing?'创建项目':'保存项目')}</Button></div></>}
+    {deleting?<><p>{t('删除项目后，所属任务将一并归档，可在设置中还原。项目文件不会被删除。')}</p><div><Button type="button" variant="outline" disabled={locked} onClick={()=>setDeleting(false)}>{t('取消删除')}</Button><Button type="button" variant="destructive" disabled={locked} onClick={remove}>{t('确认删除项目')}</Button></div></>:<>{existing&&!editingConnection&&<DropdownMenu>
+     <DropdownMenuTrigger disabled={locked} render={<Button type="button" variant="ghost"/>}><Ellipsis/>{t('更多操作')}</DropdownMenuTrigger>
+     <DropdownMenuContent side="top" align="start" className="w-max">
+      <DropdownMenuItem onClick={newTask}><SquarePen/>{t('新建项目任务')}</DropdownMenuItem>
+      {createWorktree&&<DropdownMenuItem onClick={createWorktree}><GitBranch/>{t('从当前提交创建工作树项目')}</DropdownMenuItem>}
+      {!remote&&window.desktop?.openProject&&<DropdownMenuItem onClick={()=>void window.desktop?.openProject(project.id).catch(e=>setLocalError(e.message))}><FolderOpen/>{t('在访达中打开')}</DropdownMenuItem>}
+      <DropdownMenuSeparator/>
+      <DropdownMenuItem variant="destructive" onClick={()=>setDeleting(true)}><Trash2/>{t('删除项目')}</DropdownMenuItem>
+     </DropdownMenuContent>
+    </DropdownMenu>}<div><Button type="button" variant="outline" disabled={busy||picking} onClick={()=>{if(remote&&connection.canCancelWait)ssh.current?.cancelWait();else if(editingConnection)ssh.current?.back();else close();}}>{t(remote&&connection.canCancelWait?'取消等待':editingConnection?'返回':'取消')}</Button><Button type="submit" disabled={locked||(connectionStep?!connection.canContinue:!canSave)}>{t(busy?'正在保存…':connectionStep?connection.action:remote&&!existing?'创建项目':'保存项目')}</Button></div></>}
    </footer>
   </form>
  </ManagementDialog>;

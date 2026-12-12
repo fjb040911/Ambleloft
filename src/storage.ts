@@ -36,7 +36,15 @@ export const bridge = {
     return state;
   },
   async update(before:Workspace,after:Workspace):Promise<Workspace> {
-    if(window.desktop?.patchWorkspace)return window.desktop.patchWorkspace({changes:workspaceChanges(before,after)});
+    if(window.desktop?.patchWorkspace){
+      const changes=workspaceChanges(before,after);
+      const expected=before.projects.map(project=>project.id);
+      const ids=after.projects.map(project=>project.id);
+      const oldIds=new Set(expected),newIds=new Set(ids);
+      const defaultOrder=[...ids.filter(id=>!oldIds.has(id)),...expected.filter(id=>newIds.has(id))];
+      const customOrder=ids.some((id,index)=>id!==defaultOrder[index]);
+      return window.desktop.patchWorkspace({changes,...(customOrder?{projectOrder:{expected,ids}}:{})});
+    }
     // Browser preview and older test bridges have no executable extension runtime.
     await bridge.save(after);return after;
   },
