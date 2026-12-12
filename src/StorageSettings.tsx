@@ -20,7 +20,7 @@ export function size(bytes:number){
   return bytes.toLocaleString(undefined,{maximumFractionDigits:i?1:0})+' '+units[i];
 }
 
-export default function StorageSettings(){
+export default function StorageSettings({projects}:{projects:{id:string;name:string}[]}){
   const api=window.desktop?.storage;
   const [data,setData]=useState<StorageSnapshot>(),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[result,setResult]=useState(''),[confirm,setConfirm]=useState<Backup|null>(null);
@@ -55,7 +55,7 @@ export default function StorageSettings(){
         <Button variant="ghost" onClick={()=>void api?.open().then(message=>{if(message)setError(message);}).catch(e=>setError(e.message))}>{t('打开数据目录')}</Button></div>
         <small className="break-all">{data.root}</small>
       </SettingsCard>
-      <TraceStorage formatSize={size}/>
+      <TraceStorage formatSize={size} projects={projects}/>
       <ReasoningStorage revision={data} formatSize={size}/>
       <SettingsCard title={t('更新备份')}>
         <p>{t('保留最近两份备份。健康启动后自动清理较早的新版备份，旧版备份可手动清理。聊天记录、附件和任务产物受保护。')}</p>
