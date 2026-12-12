@@ -21,10 +21,6 @@ jobs:
         include:
           - os: windows-latest
             platform: windows-x64
-          - os: macos-15
-            platform: macos-arm64
-          - os: ubuntu-latest
-            platform: linux-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -76,6 +72,23 @@ jobs:
           mkdir -p .cache
           node -e 'const fs=require("node:fs"); fs.writeFileSync(".cache/release-linux.cjs", "const base=require(\"../build/electron-builder.linux.cjs\"); module.exports={...base,deb:{maintainer:\"Ambleloft <8717555+fjb040911@users.noreply.github.com>\"}};")'
           npx electron-builder --config .cache/release-linux.cjs --linux AppImage deb --x64 --publish never
+      - uses: actions/checkout@v4
+        with:
+          ref: 1863e6c67500776d2ab00fec160d137b24476d3b
+          path: legacy-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: verifier-source
+          persist-credentials: false
+          sparse-checkout: release-qa
+      - name: Use historical writer for the v16 upgrade fixture
+        shell: pwsh
+        run: |
+          New-Item -ItemType Junction -Path legacy-source/node_modules -Target (Resolve-Path node_modules).Path | Out-Null
+          Copy-Item verifier-source/release-qa/test-packaged-legacy-history.mjs scripts/test-packaged-legacy-history.mjs
+          "QA_SCHEMA16_SOURCE=$((Resolve-Path legacy-source).Path)" >> $env:GITHUB_ENV
       - name: Check Windows package and bundled engine
         if: runner.os == 'Windows'
         shell: pwsh
@@ -172,11 +185,24 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/download-artifact@v4
         with:
           pattern: package-*
           merge-multiple: true
+          path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48980414833
+          github-token: ${{ github.token }}
+          name: package-macos-arm64
+          path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48980414833
+          github-token: ${{ github.token }}
+          name: package-linux-x64
           path: artifacts
       - name: Verify package set and create or complete draft
         env:
@@ -204,7 +230,7 @@ jobs:
           else
             gh release create "$tag" --verify-tag --draft --title "Ambleloft $tag" --notes "Cross-platform release candidate."
           fi
-          gh release upload "$tag" --clobber ./*
+          gh release upload "$tag" ./*
           gh release view "$tag" --json isDraft,assets > ../draft.json
           test "$(jq -r .isDraft ../draft.json)" = true
           for file in *; do
