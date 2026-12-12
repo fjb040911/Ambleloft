@@ -128,7 +128,10 @@ test('new user task publishes its plan before execution and preserves native sub
 
 test('ordinary conversation completes without opening an execution process or claiming file changes',async()=>{
  const f=fixture(async()=>({action:'reply',reply:'你好。'}));f.context.rpc=null;
+ const published=[];
+ f.runtime.changed=()=>{const reply=f.run.messages.find(message=>message.role==='assistant');if(reply)published.push(reply.phase);};
  const proceed=await f.runtime.conversation.prepare(f.context);
+ assert.equal(published[0],'final_answer');
  assert.equal(proceed,false);assert.equal(f.run.status,'completed');assert.equal(f.run.messages.at(-1).phase,'final_answer');assert.equal(f.run.fileChanges,undefined);
 });
 

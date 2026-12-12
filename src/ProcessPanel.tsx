@@ -26,19 +26,24 @@ export function TurnProgress(props:Parameters<typeof TurnProgressContent>[0]) {
 }
 function TurnProgressContent({turn,status,duration,onToggle,paused=false,...inputs}:{paused?:boolean;onToggle():void;turn:ConversationTurn;status:string;duration:ReactNode}&InputProps) {
  const hasFailure=turn.outcome==='failed'||turn.tools.some(tool=>tool.status==='failed');
- const defaultExpanded=turn.active||turn.outcome==='failed';
+ // A direct conversation reply has no executor. Once the answer is present,
+ // the empty live activity slot must not reserve a row above it.
+ const directReply=turn.final?.agentRole==='conversation'&&turn.messages.length===1&&!turn.tools.length&&!turn.plan&&!turn.user.historyTrace
+  &&!inputs.requests?.length&&!inputs.nativePending?.length;
+ const live=turn.active&&!directReply;
+ const defaultExpanded=live||turn.outcome==='failed';
  const [chosenExpanded,setExpanded]=useProcessDisclosure('turn-progress',defaultExpanded);
  const historyToggled=useRef(false);
- const previousState=useRef({active:turn.active,outcome:turn.outcome});
- const transitioned=previousState.current.active!==turn.active||previousState.current.outcome!==turn.outcome;
+ const previousState=useRef({live,outcome:turn.outcome});
+ const transitioned=previousState.current.live!==live||previousState.current.outcome!==turn.outcome;
  // Apply the end-of-turn fold in the same render: a long replay should only
  // mount when opened, even on the frame that switches out of the live trace.
  const expanded=transitioned?defaultExpanded:chosenExpanded;
  useEffect(()=>{
   if(!transitioned)return;
-  previousState.current={active:turn.active,outcome:turn.outcome};
+  previousState.current={live,outcome:turn.outcome};
   setExpanded(defaultExpanded);
- },[turn.active,turn.outcome,transitioned,defaultExpanded,setExpanded]);
+ },[live,turn.outcome,transitioned,defaultExpanded,setExpanded]);
  const history=turn.user.historyTrace;
  const compact=turn.outcome==='completed'&&!hasFailure;
  const step=turn.plan?.steps.find(step=>step.status==='inProgress');
@@ -46,6 +51,7 @@ function TurnProgressContent({turn,status,duration,onToggle,paused=false,...inpu
  const reasoningSteps=turn.messages.filter(message=>message.kind==='reasoning').length;
  const summary=turn.active?status:turn.outcome==='completed'?'本轮已结束':turn.outcome==='failed'?'执行失败':'已中断';
  const agents=turn.tools.filter(tool=>tool.type==='analysis');
+ const showFoldedAgents=!expanded&&(!compact||!turn.final);
  return <Trace className="turn-progress my-2">
   <TraceCollapsible open={expanded} onOpenChange={open=>{onToggle();if(!turn.active)historyToggled.current=true;setExpanded(open);}}>
    <TraceCollapsibleTrigger className="turn-progress-toggle">
@@ -62,10 +68,10 @@ function TurnProgressContent({turn,status,duration,onToggle,paused=false,...inpu
     </TraceLine>
    </TraceCollapsibleTrigger>
    {/* Auto-fold on completion. For manual folds, the collapsible unmounts its contents after the height transition. */}
-   {(turn.active||expanded||(historyToggled.current&&!transitioned))&&<TraceCollapsibleContent>{history ? expanded&&<HistoricalProcess key={history.generation+turn.user.id} turn={turn} {...inputs}/> : <ProcessPanel turn={turn} paused={paused} {...inputs}/>}</TraceCollapsibleContent>}
+   {(live||expanded||(historyToggled.current&&!transitioned))&&<TraceCollapsibleContent inert={!expanded} className={showFoldedAgents?'[&_.analysis-agent]:invisible':undefined}>{history ? expanded&&<HistoricalProcess key={history.generation+turn.user.id} turn={turn} {...inputs}/> : <ProcessPanel turn={turn} paused={paused} {...inputs}/>}</TraceCollapsibleContent>}
   </TraceCollapsible>
   {!expanded&&<PendingProcessInputs turn={turn} {...inputs}/>}
-  {!expanded&&(!compact||!turn.final)&&agents.map(tool=><AnalysisTask key={tool.historyItemKey??tool.id} tool={tool}/>)}
+  {showFoldedAgents&&agents.map(tool=><AnalysisTask key={tool.historyItemKey??tool.id} tool={tool}/>)}
  </Trace>;
 
 }

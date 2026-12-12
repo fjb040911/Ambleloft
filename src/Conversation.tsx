@@ -65,6 +65,7 @@ function Duration({ timing }: { timing: TurnTiming }) {
   return <TraceDescription className="trace-duration inline-flex items-center gap-2"><span>{seconds === null ? t("用时未完整记录") : <>{t("用时")} {Math.floor(seconds / 60)} {t("分")} {seconds % 60} {t("秒")}</>}{timing.outcome === 'failed' ? t(" · 执行失败") : timing.outcome === 'interrupted' ? t(" · 已中断") : ''}</span></TraceDescription>;
 }
 const previousTurnPeek=14;
+const windowThreshold=24;
 function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=false,reworkMode=false,onFollowingChange, visible = true, floatingHost, run, send, stop, approve, submitting, catalog, openSettings, openFile, openReference, openChanges, embedded = false, embeddedPrompt, actionsOnly = false, hidePendingActions = false, refreshRun, selectedInput, onOpenInput }: {
   onOptionsChange?(options:ComposerOptions):void;
   autoOpenPending?:boolean;
@@ -164,7 +165,15 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
    previousTurns.current=new Map(retained.map(turn=>[turn.user.historyItemKey??turn.user.id,turn]));return retained;
   },[merged,actionsOnly]);
   const turnIds=useMemo(()=>turns.map(turn=>turn.user.historyItemKey??turn.user.id),[turns]);
-  const windowed=!floatingHost&&turns.length>24;
+  const [pendingMessage,setPendingMessage]=useState<{id:string;text:string;attachments?:ComposerOptions["attachments"];ids:Set<string>;newTurn:boolean}|null>(null);
+  const sentMessage=pendingMessage&&run.messages.find(message=>{
+    if(message.role!=='user'||pendingMessage.ids.has(message.id))return false;
+    if(message.composerRequest)return message.composerRequest.id===pendingMessage.id;
+    // Older projections only identify newly appended user turns by message ID.
+    return !message.formSubmissionId&&!message.userInputId;
+  });
+  const initialWindowHeights=useRef<Map<string,number>|undefined>(undefined);
+  const windowed=!floatingHost&&turns.length+(pendingMessage?.newTurn&&!sentMessage?1:0)>windowThreshold;
   const windowRef=useRef<TurnWindowHandle|null>(null);
   const [selection]=useState(createTurnSelection);
   const forms=useTaskForms(run.id);
@@ -266,11 +275,12 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     const article=viewport.querySelector<HTMLElement>(`[data-answer-id="${CSS.escape(answerId)}"]`);
     const content=article?.closest('[data-slot="message-scroller-content"]');
     if(!article||!content)return;
-    let frameId=0;
+    let frameId=0,finishingSend=false;
     const align=()=>{
       if(answerAnchor.current!==anchor||!article.isConnected)return;
       const bounds=article.getBoundingClientRect(),frame=viewport.getBoundingClientRect();
       const offset=bounds.top-frame.top;
+      let currentOffset=offset;
       if(anchor.offset===null){
         if(!following.current)return;
         const selection=window.getSelection();
@@ -279,7 +289,11 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
         const longTrace=article.classList.contains('process-milestone')&&
           bounds.height>=viewport.clientHeight/3&&offset-distanceToEnd<=previousTurnPeek;
         const completed=!!latestTurn?.final&&!latestTurn.active;
-        if(!completed&&bounds.height<viewport.clientHeight&&!longTrace)return;
+        // A short first chunk can already be readable. Pin it before the
+        // next chunk grows the scroll range and pulls the opening upwards.
+        const finalStarted=latestTurn?.final?.id===answerId&&bounds.height>0;
+        if(!completed&&bounds.height<viewport.clientHeight&&!longTrace&&!finalStarted)return;
+        finishingSend=!!sendScroll.current?.active()&&offset>=0;
         sendScroll.current?.cancel();
         // Release the scroller's sticky user-message anchor at the current
         // position, or its next resize will pull the answer back to the prompt.
@@ -288,6 +302,10 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
           const inset=parseFloat(getComputedStyle(content).paddingBlockStart)||0;
           scrollToMessage(row.dataset.turnId,{align:'start',scrollMargin:row.getBoundingClientRect().top-frame.top-inset,behavior:'instant'});
         }
+        // Releasing the prompt spacer can clamp scrollTop in a short frame.
+        // Apply the correction from the new geometry, using the pre-release
+        // opening as the reading target.
+        currentOffset=article.getBoundingClientRect().top-frame.top;
         // Keep an already readable opening exactly where it appeared. Only
         // bring it into view when the reader is still following the answer.
         // A preceding turn can shrink as Markdown replaces plain text.
@@ -296,7 +314,8 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
         if(latestTurn?.active&&offset<0){
           anchor.offset=previousTurnPeek;
         }else{
-          anchor.motion=answerScrollMotion(offset,bounds.height,viewport.clientHeight);
+          const remaining=viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight;
+          anchor.motion=answerScrollMotion(offset,bounds.height,viewport.clientHeight,currentOffset-remaining);
           anchor.offset=offset;
         }
         following.current=false;onFollowingChange(false);
@@ -304,11 +323,14 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       let target=anchor.offset;
       if(anchor.motion){
         const sample=anchor.motion(performance.now());
-        target=anchor.offset=sample.offset;
+        // Chromium may deliver one more compositor scroll after cancellation.
+        // Keep that forward movement when the reply takes over.
+        target=finishingSend?Math.min(sample.offset,currentOffset,anchor.offset):sample.offset;
+        anchor.offset=target;
         if(!sample.moving)delete anchor.motion;
         else if(!frameId)frameId=requestAnimationFrame(()=>{frameId=0;align();});
       }
-      const delta=offset-target;
+      const delta=currentOffset-target;
       if(Math.abs(delta)>0.5)viewport.scrollTo({top:viewport.scrollTop+delta,behavior:'instant'});
       savedTop.current=viewport.scrollTop;
     };
@@ -337,22 +359,17 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   };
   const sending=useRef(false);
   const composerInput=useRef<HTMLTextAreaElement>(null);
-  const [pendingMessage,setPendingMessage]=useState<{id:string;text:string;attachments?:ComposerOptions["attachments"];ids:Set<string>}|null>(null);
-  const sentMessage=pendingMessage&&run.messages.find(message=>{
-    if(message.role!=='user'||pendingMessage.ids.has(message.id))return false;
-    if(message.composerRequest)return message.composerRequest.id===pendingMessage.id;
-    // Older projections only identify newly appended user turns by message ID.
-    return !message.formSubmissionId&&!message.userInputId;
-  });
   const expertChat=useExpertChat(run.conversationId,run.projectId,visible&&!embedded&&!run.collaboration);
   // The send receipt may arrive before the accepted turn is published to the chat.
   const composerSending=submitting||inputSending||expertChat.busy||(!active&&!!pendingMessage&&!sentMessage);
   useEffect(()=>{if(sentMessage)setPendingMessage(null);},[sentMessage]);
   useLayoutEffect(()=>{
-    if(!pendingMessage||!visible)return;
-    // A native smooth scroll would keep moving toward an obsolete offset as virtual rows resize.
+    if(!pendingMessage||sentMessage||!visible)return;
+    // Smooth scrolling is safe within the mounted tail. A jump from a distant
+    // virtual window must still resolve its estimated heights before painting.
     sendScroll.current?.cancel();
-    if(!windowed&&scroll.current)sendScroll.current=beginSendScroll(scroll.current,()=>{
+    const mountedTail=!windowed||!!scroll.current?.querySelector(`[data-turn-id="${CSS.escape(turnIds.at(-1)||'')}"]`);
+    if(mountedTail&&scroll.current)sendScroll.current=beginSendScroll(scroll.current,()=>{
       pendingAlignment.current?.abort();following.current=false;onFollowingChange(false);
     });
     answerAnchor.current=null;readingRecovery.current=null;following.current=true;onFollowingChange(true);
@@ -374,7 +391,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     pendingAlignment.current=events;
     events.signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
     return ()=>{events.abort();pendingAlignment.current=null;};
-  },[pendingMessage,onFollowingChange,scrollToEnd,scrollToMessage,windowed,visible]);
+  },[pendingMessage,sentMessage?.id,onFollowingChange,scrollToEnd,scrollToMessage,windowed,visible]);
   const continueSelected=async()=>{if(sending.current||submitting||!selectedInputs.length)return;sending.current=true;setInputSending(true);setSendError('');try{await resumeInputs();}catch(error){setSendError((error as Error).message);await deliveries.refresh();}finally{sending.current=false;setInputSending(false);}};
   const modelButtonRef=useRef<HTMLButtonElement>(null);
   const imageTarget=active?{providerId:currentProviderId,model:run.model}:options;
@@ -420,8 +437,14 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       if(!visibleRef.current||version!==draftVersion.current)return;
       try{requestId=receipt.begin(text,sendOptions,supplemental?'append':'start',run.id);}
       catch{setSendError(t('草稿暂时无法保存，刷新前请先复制输入内容。'));return;}
+      // Switch at send time, before the bubble starts moving. Use the measured
+      // tail so replacing older rows with spacers preserves the scroll range.
+      if(!supplemental&&!floatingHost&&turns.length===windowThreshold&&scroll.current){
+        initialWindowHeights.current=new Map(Array.from(scroll.current.querySelectorAll<HTMLElement>('[data-turn-id]'),
+          row=>[row.dataset.turnId!,row.getBoundingClientRect().height+turnGap]));
+      }
       rememberSendOrigin(requestId,composerInput.current);
-      setPendingMessage({id:requestId,text,attachments:options.attachments,ids:new Set(run.messages.map(message=>message.id))});
+      setPendingMessage({id:requestId,text,newTurn:!supplemental,attachments:options.attachments,ids:new Set(run.messages.map(message=>message.id))});
       setPrompt('');
       if(supplemental){
         if(deliveries.snapshot?.policy.paused)await resumeInputs();
@@ -575,7 +598,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
         answerAnchor.current=null;returnToLatestUntil.current=performance.now()+250;
         readingRecovery.current=null;following.current=true;flushSync(()=>onFollowingChange(true));
       }}/>}>
-          {windowed?<WindowedTurns handle={windowRef} viewport={scroll} returnToLatestUntil={returnToLatestUntil} ids={turnIds} turns={turns} visible={visible} selection={selection} onRangeChange={windowChanged} renderTurn={renderTurn} status={statusContent} following={following} pending={pendingTurn}/>:(floatingHost?turns.slice(-3):turns).map(turn => <ConversationScrollItem following={following.current} messageId={turn.user.historyItemKey??turn.user.id} className="conversation-turn [content-visibility:visible]" key={turn.user.historyItemKey??turn.user.id} data-turn-id={turn.user.historyItemKey??turn.user.id} aria-label={`对话：${turn.user.text.slice(0,60)}`}>
+          {windowed?<WindowedTurns initialHeights={initialWindowHeights.current} handle={windowRef} viewport={scroll} returnToLatestUntil={returnToLatestUntil} ids={turnIds} turns={turns} visible={visible} selection={selection} onRangeChange={windowChanged} renderTurn={renderTurn} status={statusContent} following={following} pending={pendingTurn}/>:(floatingHost?turns.slice(-3):turns).map(turn => <ConversationScrollItem following={following.current} messageId={turn.user.historyItemKey??turn.user.id} className="conversation-turn [content-visibility:visible]" key={turn.user.historyItemKey??turn.user.id} data-turn-id={turn.user.historyItemKey??turn.user.id} aria-label={`对话：${turn.user.text.slice(0,60)}`}>
             {renderTurn(turn)}
             {turn===turns.at(-1)&&statusContent}
           </ConversationScrollItem>)}
@@ -624,12 +647,12 @@ function TurnRail({selection,...props}:Omit<ComponentProps<typeof TurnNavigation
  const selected=useSyncExternalStore(selection.subscribe,selection.get);
  return <TurnNavigation {...props} selected={selected||props.turns[0]?.user.id||''}/>;
 }
-function WindowedTurns({handle,viewport,returnToLatestUntil,ids,turns,visible,selection,onRangeChange,renderTurn,status,following,pending}:{
- handle:RefObject<TurnWindowHandle|null>;viewport:RefObject<HTMLDivElement|null>;returnToLatestUntil:RefObject<number>;
+function WindowedTurns({initialHeights,handle,viewport,returnToLatestUntil,ids,turns,visible,selection,onRangeChange,renderTurn,status,following,pending}:{
+ initialHeights?:Map<string,number>;handle:RefObject<TurnWindowHandle|null>;viewport:RefObject<HTMLDivElement|null>;returnToLatestUntil:RefObject<number>;
  ids:string[];turns:ConversationTurn[];visible:boolean;selection:TurnSelection;onRangeChange():void;
  renderTurn(turn:ConversationTurn):ReactNode;status:ReactNode;following:RefObject<boolean>;pending:ReactNode;
 }){
- const window=useTurnWindow(ids,viewport,true,visible);
+ const window=useTurnWindow(ids,viewport,true,visible,initialHeights);
  useImperativeHandle(handle,()=>window,[window]);
  useLayoutEffect(()=>{
   if(visible){selection.set(window.selected);onRangeChange();}
@@ -730,6 +753,8 @@ function restoreAnswerSelection(article:HTMLElement,saved:ReturnType<typeof capt
 type AnswerLayoutProps={turn:ConversationTurn;children:ReactNode};
 class AnswerLayout extends Component<AnswerLayoutProps>{
  private element:HTMLDivElement|null=null;
+ private foldMotion?:Animation;
+ componentWillUnmount(){this.foldMotion?.cancel();}
  private setElement=(element:HTMLDivElement|null)=>{this.element=element;};
  getSnapshotBeforeUpdate(previous:AnswerLayoutProps){
   const {turn}=this.props,answer=turn.final;
@@ -743,7 +768,7 @@ class AnswerLayout extends Component<AnswerLayoutProps>{
   // The legacy process renderer may hand this message to the final renderer.
   // Match the visible paragraph when wrapping differs between the two layouts.
   const blocks=Array.from(old.querySelectorAll<HTMLElement>(':is(.markdown,.trace-markdown) > *'));
-  const index=bounds.top>=view.top?-1:blocks.findIndex(block=>block.getBoundingClientRect().bottom>view.top);
+  const index=blocks.findIndex(block=>block.getBoundingClientRect().bottom>view.top);
   const anchor=blocks[index]||old;
   return {viewport,selector,index,offset:anchor.getBoundingClientRect().top-view.top,selection:captureAnswerSelection(old)};
  }
@@ -751,11 +776,23 @@ class AnswerLayout extends Component<AnswerLayoutProps>{
   if(!saved)return;
   const answer=this.element?.querySelector<HTMLElement>(saved.selector);
   if(!answer)return;
+  this.foldMotion?.cancel();
   restoreAnswerSelection(answer,saved.selection);
   const anchor=answer.querySelectorAll<HTMLElement>(':is(.markdown,.trace-markdown) > *')[saved.index]||answer;
   const delta=anchor.getBoundingClientRect().top-saved.viewport.getBoundingClientRect().top-saved.offset;
   // Preserve the reading position within the available scroll range as the trace folds.
-  if(Math.abs(delta)>.5)saved.viewport.scrollTop+=delta;
+  if(Math.abs(delta)<=.5)return;
+  const top=saved.viewport.scrollTop;
+  saved.viewport.scrollTo({top:top+delta,behavior:'instant'});
+  // At the start of a short chat there is no scroll range left to absorb a
+  // folding trace. Close the remaining space in flow, moving the footer with
+  // the text and leaving no permanent spacer or competing scroll animation.
+  const remaining=saved.viewport.scrollTop-top-delta;
+  if(remaining>1&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+   this.foldMotion=answer.animate([{paddingBlockStart:remaining+'px'},{paddingBlockStart:'0px'}],{
+    duration:220,easing:'cubic-bezier(0.2, 0, 0.2, 1)',
+   });
+  }
  }
  render(){return <div className="turn-response" ref={this.setElement}>{this.props.children}</div>;}
 }

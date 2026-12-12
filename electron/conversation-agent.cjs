@@ -75,12 +75,12 @@ class ConversationAgent {
    return {action:'execute',reply:'',fallback:true};
   }
  }
- publish(context,decision,id){
+ publish(context,decision,id,phase='commentary'){
   if(!decision.reply||context.done||context.cancelled)return;
   const run=context.run;
   if(run.messages.some(m=>m.id===id))return;
   if(id==='conversation:'+context.turnKey)markTurn(context,'firstResponseMs');
-  run.messages.push({id:id||randomUUID(),role:'assistant',agentRole:'conversation',phase:'commentary',text:decision.reply,status:'completed',turnKey:context.turnKey,order:run.nextEventOrder=(run.nextEventOrder||0)+1});
+  run.messages.push({id:id||randomUUID(),role:'assistant',agentRole:'conversation',phase,text:decision.reply,status:'completed',turnKey:context.turnKey,order:run.nextEventOrder=(run.nextEventOrder||0)+1});
   this.runtime.changed(run);
  }
  async prepare(context){
@@ -100,11 +100,12 @@ class ConversationAgent {
   if(context.done||context.cancelled)return false;
   // Selected workflows/attachments require the executor's actual tool access.
   if(context.skills?.snapshots?.length||context.attachments?.length)decision.action='execute';
-  this.publish(context,decision,'conversation:'+context.turnKey);
+  this.publish(context,decision,'conversation:'+context.turnKey,decision.action==='execute'?'commentary':'final_answer');
   if(decision.action==='execute'){await this.runtime.persist(undefined,run);return true;}
   const complete=async()=>{
    if(context.done||context.cancelled)throw Object.assign(Error('CANCELLED'),{code:'CANCELLED'});
    message.inputDeliveryState='delivered';
+   // A resumed turn may already contain a reply published by an older client.
    const reply=run.messages.find(m=>m.id==='conversation:'+context.turnKey);if(reply)reply.phase='final_answer';
    await this.runtime.persist(undefined,run);context.inputDelivery?.resolve();
   };
