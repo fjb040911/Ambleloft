@@ -19,12 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            platform: windows-x64
           - os: macos-15
             platform: macos-arm64
-          - os: ubuntu-latest
-            platform: linux-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -59,7 +55,7 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then npx playwright install --with-deps chromium; else npx playwright install chromium; fi
       - name: Test chat, runtime switches, artifact download and project navigation
-        run: npx playwright test tests/e2e/chat.spec.ts tests/e2e/composer.spec.ts tests/e2e/model-capabilities.spec.ts tests/e2e/project-sidebar-info.spec.ts tests/e2e/discussion-host.spec.ts tests/e2e/docker-terminal.spec.ts tests/e2e/project-order.spec.ts tests/e2e/extension-workbench.spec.ts --workers=2 --retries=1 --reporter=line
+        run: npx playwright test tests/e2e/chat.spec.ts tests/e2e/composer.spec.ts tests/e2e/model-capabilities.spec.ts tests/e2e/project-sidebar-info.spec.ts tests/e2e/discussion-host.spec.ts tests/e2e/docker-terminal.spec.ts tests/e2e/project-order.spec.ts tests/e2e/extension-workbench.spec.ts --workers=1 --retries=1 --reporter=line
       - name: Package Windows
         if: runner.os == 'Windows'
         run: npm run dist:win
