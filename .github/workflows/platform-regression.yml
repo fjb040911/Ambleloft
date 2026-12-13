@@ -51,13 +51,13 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
           node -e 'const assert=require("node:assert/strict"); assert.equal(require("./package.json").version,process.env.CANDIDATE_VERSION); const os={win32:"windows",darwin:"macos",linux:"linux"}; assert.equal(os[process.platform]+"-"+process.arch,process.env.EXPECTED_PLATFORM)'
       - name: Validate artifacts, model switching, permissions and workspace portability
-        run: node --test --test-concurrency=2 tests/artifacts.test.cjs tests/runtime.test.cjs tests/model-switch.test.cjs tests/permission-switch.test.cjs tests/model-engine.test.cjs tests/permission-engine.test.cjs tests/updates.test.cjs tests/extension-packages.test.cjs tests/extension-hosts.test.cjs tests/file-applications.test.cjs tests/terminal.test.cjs tests/storage-management.test.cjs tests/historical-reasoning.test.cjs tests/save-recovery.test.cjs tests/attachment-pdf.test.cjs tests/office-preview.test.cjs tests/chat-budget.test.cjs tests/provider-stream.test.cjs tests/workforce-discussion-host.test.cjs tests/workforce-plans.test.cjs tests/conversation-data.test.cjs
+        run: node --test --test-concurrency=2 tests/artifacts.test.cjs tests/runtime.test.cjs tests/model-switch.test.cjs tests/permission-switch.test.cjs tests/model-engine.test.cjs tests/permission-engine.test.cjs tests/updates.test.cjs tests/extension-packages.test.cjs tests/extension-hosts.test.cjs tests/file-applications.test.cjs tests/terminal.test.cjs tests/storage-management.test.cjs tests/historical-reasoning.test.cjs tests/save-recovery.test.cjs tests/attachment-pdf.test.cjs tests/office-preview.test.cjs tests/chat-budget.test.cjs tests/provider-stream.test.cjs tests/workforce-discussion-host.test.cjs tests/workforce-plans.test.cjs tests/conversation-data.test.cjs tests/project-insights.test.cjs tests/automation.test.cjs tests/workspace-resources.test.cjs
       - name: Prepare browser
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Linux ]; then npx playwright install --with-deps chromium; else npx playwright install chromium; fi
       - name: Test chat, runtime switches, artifact download and project navigation
-        run: npx playwright test tests/e2e/chat.spec.ts tests/e2e/composer.spec.ts tests/e2e/model-capabilities.spec.ts tests/e2e/project-sidebar-info.spec.ts tests/e2e/discussion-host.spec.ts tests/e2e/docker-terminal.spec.ts --workers=2 --retries=1 --reporter=line
+        run: npx playwright test tests/e2e/chat.spec.ts tests/e2e/composer.spec.ts tests/e2e/model-capabilities.spec.ts tests/e2e/project-sidebar-info.spec.ts tests/e2e/discussion-host.spec.ts tests/e2e/docker-terminal.spec.ts tests/e2e/project-order.spec.ts tests/e2e/extension-workbench.spec.ts --workers=2 --retries=1 --reporter=line
       - name: Package Windows
         if: runner.os == 'Windows'
         run: npm run dist:win
@@ -76,6 +76,26 @@ jobs:
           mkdir -p .cache
           node -e 'const fs=require("node:fs"); fs.writeFileSync(".cache/release-linux.cjs", "const base=require(\"../build/electron-builder.linux.cjs\"); module.exports={...base,deb:{maintainer:\"Ambleloft <8717555+fjb040911@users.noreply.github.com>\"}};")'
           npx electron-builder --config .cache/release-linux.cjs --linux AppImage deb --x64 --publish never
+      - if: runner.os == 'Windows'
+        uses: actions/checkout@v4
+        with:
+          ref: 1863e6c67500776d2ab00fec160d137b24476d3b
+          path: legacy-source
+          persist-credentials: false
+      - if: runner.os == 'Windows'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: verifier-source
+          persist-credentials: false
+          sparse-checkout: release-qa
+      - name: Use historical writer for the v16 upgrade fixture
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Junction -Path legacy-source/node_modules -Target (Resolve-Path node_modules).Path | Out-Null
+          Copy-Item verifier-source/release-qa/test-packaged-legacy-history.mjs scripts/test-packaged-legacy-history.mjs
+          "QA_SCHEMA16_SOURCE=$((Resolve-Path legacy-source).Path)" >> $env:GITHUB_ENV
       - name: Check Windows package and bundled engine
         if: runner.os == 'Windows'
         shell: pwsh
@@ -204,7 +224,7 @@ jobs:
           else
             gh release create "$tag" --verify-tag --draft --title "Ambleloft $tag" --notes "Cross-platform release candidate."
           fi
-          gh release upload "$tag" --clobber ./*
+          gh release upload "$tag" ./*
           gh release view "$tag" --json isDraft,assets > ../draft.json
           test "$(jq -r .isDraft ../draft.json)" = true
           for file in *; do
