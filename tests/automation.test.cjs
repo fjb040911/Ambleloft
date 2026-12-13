@@ -13,7 +13,7 @@ async function fixture(t){
  automation.tick=()=>{};
  t.after(async()=>{await service.shutdown();await db.close();await fs.rm(root,{recursive:true,force:true});});
  const f={root,service,automation,get db(){return db;},get context(){return {id,generation:service.items[0].generation};},async restart(){await db.close();db=new Database(root);await db.call('ready');service.database=db;automation.database=db;await db.call('automationRecover');},async grant(){await service.setGrants(id,manifest.permissions.map(p=>({capability:p.capability,resource:'project:p'})));},async policy(value={}){return automation.manage({id,action:'policy',policy:{paused:false,providerId:'provider',model:'model',dailyLimit:20,...value}});},state:()=>db.call('automationManage',{id})};
- f.run={id:'run',projectId:'p',status:'completed',messages:[{id:'turn',role:'user',text:'Expense report'},{id:'answer',role:'assistant',text:'Approved'}]};
+ f.run={id:'run',projectId:'p',status:'completed',messages:[{id:'turn',role:'user',text:'Expense report'},{id:'answer',role:'assistant',phase:'final_answer',text:'Approved'}]};
  f.commit=async()=>{await db.call('commitTurn',{runs:[f.run],runId:'run',turnId:'turn'});f.ref={conversationId:(await db.call('readRuns'))[0].conversationId,turnId:'turn',version:1};return f.ref;};
  f.submit=async(eventKey='one')=>automation.forExtension(f.context,'submit',{projectId:'p',eventKey,prompt:'Summarize this turn.',turns:[f.ref],outputSchema});return f;
 }
@@ -44,13 +44,12 @@ test('oversized turns retain immutable, paged chat through a database restart',a
  await assert.rejects(f.automation.forExtension(f.context,'getTurn',f.ref),/QUOTA_EXCEEDED/);
  f.run.messages[1].text='short later edit';await f.commit();await f.restart();
  await assert.rejects(f.automation.forExtension(f.context,'getTurn',f.ref),/QUOTA_EXCEEDED/);
- const first=await f.db.call('automationRead',{context:f.context,input:f.ref,conversationOnly:true,page:0});
- assert(first.pageCount>1);
- let answer='';
- for(let page=0;page<first.pageCount;page++){
-  const {turn}=page===0?first:await f.db.call('automationRead',{context:f.context,input:f.ref,conversationOnly:true,page});
-  answer+=turn.messages.filter(m=>m.id==='answer').map(m=>m.text).join('');
- }
+ let page=0,answer='';
+ do{
+  const value=await f.db.call('automationRead',{context:f.context,input:f.ref,projectionPage:page});
+  answer+=value.messages.filter(m=>m.role==='assistant').map(m=>m.text).join('');
+  page=value.nextPage;
+ }while(page!==null);
  assert.equal(answer,original);
  assert.equal((await f.state()).events.length,1);
 });

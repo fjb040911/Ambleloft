@@ -19,7 +19,7 @@ import './extension-detail.css';
 function DetailEmpty({title,description}:{title:string;description:string}) {
  return <Empty><EmptyHeader><EmptyTitle>{t(title)}</EmptyTitle><EmptyDescription>{t(description)}</EmptyDescription></EmptyHeader></Empty>;
 }
-const permissionName=(key:string)=>t(({'project.activity.read':'读取项目活动记录','project.usage.read':'读取项目 AI 用量','project.summaries.generate':'按需生成项目摘要','agent.hooks':'订阅项目轮次事件','conversations.read':'读取项目聊天轮次','background.jobs':'提交后台模型作业','projects.read':'读取项目信息','projects.path.read':'读取项目路径','conversations.create':'创建聊天','conversations.open':'打开聊天','storage':'扩展数据存储','secrets':'安全凭据存储','configuration':'扩展配置'} as Record<string,string>)[key]||key);
+const permissionName=(key:string)=>t(({'project.activity.read':'读取项目活动记录','project.usage.read':'读取项目 AI 用量','project.summaries.generate':'提交项目后台模型任务','agent.hooks':'订阅项目轮次事件','conversations.read':'读取项目聊天轮次','background.jobs':'提交后台模型作业','projects.read':'读取项目信息','projects.path.read':'读取项目路径','conversations.create':'创建聊天','conversations.open':'打开聊天','storage':'扩展数据存储','secrets':'安全凭据存储','configuration':'扩展配置'} as Record<string,string>)[key]||key);
 
 export default function ExtensionDetail({item,back,permissions,grantConfiguration,actions,busy,toggle,initialTab='details',backLabel='返回扩展列表',closeGuard,onSettingsChanged,hideBack=false,connectionSetup}:{connectionSetup?:ReactNode;onSettingsChanged?():void;hideBack?:boolean;closeGuard?:React.MutableRefObject<(()=>void)|null>;backLabel?:string;initialTab?:string;item:ExtensionSnapshot['installed'][number];back():void;permissions():void;grantConfiguration():void;actions:ReactNode;busy:boolean;toggle():void}) {
  const confirm=useConfirm();const locale=useLanguage();

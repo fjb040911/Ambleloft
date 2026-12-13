@@ -30,36 +30,13 @@ function persistence(db,transaction,check,automation){
   const row=db.prepare("SELECT created,CASE WHEN length(cast(data AS blob))<1024 THEN json_extract(data,'$.oversized') END oversized FROM automation_turns WHERE conversation_id=? AND turn_id=? AND version=? AND project_id=?").get(ref.conversationId,ref.turnId,ref.version,projectId);
   return row?.oversized?'unavailable':row&&row.created>=now-RAW_RETENTION?'available':'expired';
  };
- // Older hosts only froze an oversized marker. Advertise a separate recovery
- // version when the original run still has the user turn; materialize it only
- // after an authorized conversation read, with the original expiry.
- const activitySource=(projectId,value)=>{
-  const ref=value.sourceRef,availability=source(projectId,ref);
-  if(availability==='unavailable'&&ref.version===1){
-   const recovered={...ref,version:2};
-   const old=db.prepare(`SELECT c.record_id FROM automation_turns a JOIN conversation_identities c
-    ON c.id=a.conversation_id AND c.kind='run' AND c.project_id=a.project_id
-    WHERE a.conversation_id=? AND a.turn_id=? AND a.version=1 AND a.project_id=? AND a.created>=?
-    AND json_extract(a.data,'$.oversized')=1`).get(ref.conversationId,ref.turnId,projectId,Date.now()-RAW_RETENTION);
-   if(old&&(source(projectId,recovered)==='available'||require('../automation/turn-pages.cjs').canRecover(db,old.record_id,ref.turnId)))
-    return {...value,sourceRef:recovered,sourceAvailability:'available'};
-  }
-  return {...value,sourceAvailability:availability};
- };
+ const activitySource=(projectId,value)=>({...value,sourceAvailability:source(projectId,value.sourceRef)});
  const cleanup=()=>{const now=Date.now();lastCleanup=now;db.prepare('DELETE FROM project_activity WHERE occurred<?').run(now-METADATA_RETENTION);db.prepare('DELETE FROM project_usage WHERE occurred<?').run(now-METADATA_RETENTION);db.prepare('DELETE FROM project_summaries WHERE created<?').run(now-CACHE_RETENTION);};
  const coverage=(projectId,from)=>({measurement:'client-observed',since:parse(db.prepare("SELECT data FROM settings WHERE key='insights.since'").get()),reasons:[...(from<Date.now()-RAW_RETENTION?['SOURCE_RETENTION_7_DAYS']:[]),...(db.prepare('SELECT 1 FROM project_usage_gaps WHERE project_id IN (?,?)').get(projectId,'*')?['LEDGER_WRITE_FAILED']:[])],excludedOrigins:['external-tools','server-billing','unassigned-workspace-inference'],metadataRetentionDays:90,sourceRetentionDays:7});
  if(!db.prepare("SELECT 1 FROM settings WHERE key='insights.since'").get())db.prepare('INSERT INTO settings VALUES (?,?)').run('insights.since',JSON.stringify(new Date().toISOString()));
  // Preserve existing frozen sources without fabricating historical usage.
  for(const row of db.prepare('SELECT data,created FROM automation_turns WHERE version=1').iterate())captureActivity(db,parse(row),row.created);
  db.prepare("UPDATE project_usage SET data=json_set(data,'$.status','unknown') WHERE json_extract(data,'$.status')='running'").run();
- const summaryRead=(context,id)=>{
-  const row=db.prepare('SELECT * FROM project_summaries WHERE id=? AND extension_id=?').get(id,context.id);if(!row)fail('NOT_FOUND');
-  auth(context,row.project_id,'project.summaries.generate');auth(context,row.project_id,'conversations.read');
-  const job=parse(row);if(job.generation!==context.generation)fail('FORBIDDEN');
-  if(row.created<Date.now()-CACHE_RETENTION)fail('SOURCE_EXPIRED');
-  if(job.refs.some(ref=>source(row.project_id,ref)!=='available'))fail('SOURCE_EXPIRED');
-  return job;
- };
  return {
   insightsProjects({context}){return db.prepare('SELECT id,data FROM projects ORDER BY rowid').all().flatMap(row=>{try{auth(context,row.id,'project.activity.read');const p=parse(row);return [{id:row.id,name:p.name,description:p.description||''}];}catch{return [];}});},
   insightsRecordUsage(input){
@@ -92,21 +69,13 @@ function persistence(db,transaction,check,automation){
    const page=rows.slice(0,limit),items=page.map(r=>{const value=parse(r);return kind==='activity'?activitySource(input.projectId,value):value;});
    return {items,nextCursor:rows.length>limit?Buffer.from(JSON.stringify({binding,watermark,after:page.at(-1).seq,tag:cursorTag({binding,watermark,after:page.at(-1).seq})})).toString('base64url'):null,watermark:String(watermark),coverage:coverage(input.projectId,from)};
   },
-  insightsSummaryPolicy({context,projectId}){auth(context,projectId,'project.summaries.generate');auth(context,projectId,'conversations.read');auth(context,projectId,'background.jobs');return automation.automationPolicy({id:context.id});},
-  insightsSummaryCreate({context,input}){return transaction(()=>{
-   auth(context,input.projectId,'project.summaries.generate');auth(context,input.projectId,'conversations.read');cleanup();
-   const old=parse(db.prepare('SELECT data FROM project_summaries WHERE extension_id=? AND request_key=?').get(context.id,input.requestKey));
-   if(old){if(old.cacheKey!==input.cacheKey)fail('CONFLICT');return summaryRead(context,old.id);}
-   const cached=parse(db.prepare('SELECT data FROM project_summaries WHERE extension_id=? AND cache_key=? AND created>=? ORDER BY created DESC LIMIT 1').get(context.id,input.cacheKey,Date.now()-CACHE_RETENTION));
-   if(cached){const jobs=cached.children.map(id=>parse(db.prepare('SELECT data FROM automation_jobs WHERE id=?').get(id)));const retryable=cached.status==='cancelled'||jobs.length===cached.batches.length&&jobs.every(j=>j&&['failed','cancelled'].includes(j.status));if(!retryable)return summaryRead(context,cached.id);}
-   if(db.prepare('SELECT count(*) n FROM project_summaries WHERE extension_id=?').get(context.id).n>=500)fail('QUOTA_EXCEEDED');
-   if(input.refs.some(ref=>source(input.projectId,ref)!=='available'))fail('SOURCE_EXPIRED');
-   const job={...input,id:randomUUID(),extensionId:context.id,generation:context.generation,createdAt:Date.now(),children:[],status:'preparing'};
-   db.prepare('INSERT INTO project_summaries VALUES (?,?,?,?,?,?,?)').run(job.id,context.id,job.projectId,job.requestKey,job.cacheKey,job.createdAt,JSON.stringify(job));return job;
-  });},
-  insightsSummaryUsage({context,id}){const root=summaryRead(context,id);return [...root.children,...Object.values(root.mergeNodes||{})].flatMap(jobId=>db.prepare("SELECT data FROM project_usage WHERE project_id=? AND json_extract(data,'$.jobId')=? ORDER BY seq").all(root.projectId,jobId).map(parse));},
-  insightsSummaryGet({context,id}){return summaryRead(context,id);},
-  insightsSummaryUpdate({context,id,children,mergeNodes,status,error}){return transaction(()=>{const job=summaryRead(context,id);if(['cancelled','unknown'].includes(job.status))return job;if(children)job.children=children;if(mergeNodes)job.mergeNodes={...job.mergeNodes,...mergeNodes};if(status)job.status=status;if(error)job.error=error;db.prepare('UPDATE project_summaries SET data=? WHERE id=?').run(JSON.stringify(job),id);return job;});},
+  insightsModelPolicy({context,projectId}){auth(context,projectId,'project.summaries.generate');auth(context,projectId,'conversations.read');auth(context,projectId,'background.jobs');auth(context,projectId,'project.usage.read');return automation.automationPolicy({id:context.id});},
+  insightsModelUsage({context,id,projectId}){
+   const row=db.prepare("SELECT data FROM automation_jobs WHERE id=? AND project_id=? AND extension_id=?").get(id,projectId,context.id);
+   if(!row||parse(row).modelJobVersion!==1)fail('NOT_FOUND');
+   auth(context,projectId,'project.usage.read');auth(context,projectId,'project.summaries.generate');
+   return db.prepare("SELECT data FROM project_usage WHERE project_id=? AND json_extract(data,'$.jobId')=? ORDER BY seq").all(projectId,id).map(parse);
+  },
   insightsCleanup(){cleanup();}
  };
 }

@@ -2,6 +2,7 @@
 // These are application budgets, never claims about a model's capacity.
 const PROFILES=Object.freeze({
  structured:{output:2048,reasoning:2048},
+ 'project-background-model':{output:4096,reasoning:8192},
  'conversation-router':{output:2048,reasoning:4096},
  conversation:{output:4096,reasoning:16384},
  chat:{output:16384,reasoning:32768},

@@ -86,6 +86,7 @@ async function request(config,job,signal,onProgress,mode){
   if(chat&&/^deepseek/i.test(config.model))body.thinking={type:config.reasoningSummary===false?'disabled':'enabled'};
   if(!chat&&config.reasoningSummary!==false)body.reasoning={summary:'auto'};
  }
+ await job.beforeDispatch?.();
  signal.throwIfAborted();
  dispatched=true;status='running';await notify();
  const response=await fetch(config.baseUrl+(chat?'/chat/completions':'/responses'),{method:'POST',headers:{'Content-Type':'application/json','X-Request-Id':id,...(config.apiKey?{Authorization:'Bearer '+config.apiKey}:{})},body:JSON.stringify(body),signal,redirect:'error'});
