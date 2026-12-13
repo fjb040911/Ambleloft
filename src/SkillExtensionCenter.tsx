@@ -9,7 +9,7 @@ import InstalledToolCard from './InstalledToolCard';
 import CatalogListingCard from './CatalogListingCard';
 import {Collapsible,CollapsibleTrigger,CollapsibleContent} from './components/ui/collapsible';
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {ArrowLeft,ArrowRight,ChevronDown,BookOpen,Check,FolderOpen,Package,RefreshCw,Search,Settings2,Sparkles,WandSparkles} from 'lucide-react';
+import {ArrowLeft,ArrowRight,ChevronDown,BookOpen,FolderOpen,Package,RefreshCw,Search,Sparkles,WandSparkles} from 'lucide-react';
 import {Button} from './components/ui/button';
 import {Badge} from './components/ui/badge';
 import {Tabs,TabsList,TabsTrigger,TabsContent} from './components/ui/tabs';
@@ -236,17 +236,24 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
   {management?.kind==='extension'&&management.id?<nav className="extension-library-path" aria-label={t('技能与扩展')}>
    <Button variant="ghost" size="sm" aria-label={t('返回已安装')} onClick={()=>managementGuard.current?managementGuard.current():closeManagement()}><ArrowLeft data-icon="inline-start"/>{t('已安装')}</Button>
    <span aria-hidden="true">/</span><span aria-current="page">{t('扩展详情')}</span>
-  </nav>:<header className="store-heading"><div><h1>{t('技能与扩展')}</h1><p>{t('管理已安装的工具，发现新能力，或创建自己的工具。')}</p></div>{!management&&<div className="store-heading-actions"><LocalInstallMenu onError={setNoticeError}/>{!(tab==='discover'&&!filtered)&&<Button disabled={!window.desktop?.creation||!creator} onClick={create}><WandSparkles data-icon="inline-start"/>{t('创建技能 / 扩展')}</Button>}</div>}</header>}
+  </nav>:<header className="store-heading">
+   <div>
+    <h1>{t(tab==='discover'?'工具市场':'技能与扩展')}</h1>
+    <p>{t(tab==='discover'?'找一个现成的工具，或向技能大师描述你的工作流程，创建自己的工具。':'管理已安装的工具，发现新能力，或创建自己的工具。')}</p>
+   </div>
+   {!management&&<div className="store-heading-actions">
+    <LocalInstallMenu onError={setNoticeError}/>
+    <Button disabled={!window.desktop?.creation||!creator} onClick={create}><WandSparkles data-icon="inline-start"/>{t(tab==='discover'?'创建工具':'创建技能 / 扩展')}</Button>
+   </div>}
+  </header>}
   {management?.kind==='extension'&&management.id?<ExtensionsPage key={management.id} initialId={management.id} initialTab="settings" mode="detail" hideBack closeGuard={managementGuard} onClose={closeManagement}/>:<Tabs value={tab} onValueChange={value=>{setTab(String(value) as typeof tab);setQuery('');setKind('all');setCategory('');setTag('');}} className="gap-6">
    <TabsList variant="line" aria-label={t('技能与扩展')}><TabsTrigger className="transition-none after:transition-none" value="installed">{t('已安装')} <span>{installedTabCount}</span></TabsTrigger><TabsTrigger className="transition-none after:transition-none" value="discover">{t('发现')}</TabsTrigger><TabsTrigger className="transition-none after:transition-none" value="creations">{t('我的创作')}</TabsTrigger></TabsList>
    {!api&&<Alert><AlertDescription>{t('请在桌面应用中浏览精选目录、安装和使用技能与扩展。浏览器预览不会执行安装。')}</AlertDescription></Alert>}
    {noticeError&&<Alert variant="destructive"><AlertDescription>{errorText(noticeError)}<Button variant="ghost" size="sm" onClick={()=>setNoticeError('')}>{t('关闭提示')}</Button></AlertDescription></Alert>}
    {(error||skillError||extensionError)&&<Alert variant="destructive"><AlertDescription>{errorText(error||skillError||extensionError)}{error&&<Button variant="outline" size="sm" disabled={loading} onClick={()=>void reload(true)}>{t('重试')}</Button>}</AlertDescription></Alert>}
-    {tab==='discover'&&!filtered&&<section className="store-feature"><div><span className="store-eyebrow">{t('从一个真实需求开始')}</span><h2>{t('让现有软件，拥有新的交互入口。')}</h2><p>{t('用技能组织方法和表单，用扩展连接系统、工具与设备。通过对话，把事情做完。')}</p><Button variant="default" disabled={!window.desktop?.creation||!creator} onClick={create}>{t('描述你想做的事')}<ArrowRight data-icon="inline-end"/></Button></div><div className="store-feature-flow" aria-label={t('从需求到使用')}><span><BookOpen aria-hidden="true"/>{t('说明目标')}</span><ArrowRight aria-hidden="true"/><span><Settings2 aria-hidden="true"/>{t('生成并配置')}</span><ArrowRight aria-hidden="true"/><span><Check aria-hidden="true"/>{t('在对话中使用')}</span></div></section>}
    {(tab==='discover'||tab==='installed')&&<div className="store-tools"><InputGroup className="store-search"><InputGroupInput type="search" aria-label={t('搜索技能与扩展')} placeholder={t('搜索用途、名称或关键词')} maxLength={200} value={query} onChange={e=>setQuery(e.target.value)}/><InputGroupAddon><Search aria-hidden="true"/></InputGroupAddon></InputGroup><ToggleGroup variant="outline" size="sm" className="store-types" aria-label={t('类型')} value={[kind]} onValueChange={values=>{setKind(String(values[0]||'all'));chooseCategory('');}}>{['all','skill','extension'].map(value=><ToggleGroupItem key={value} value={value}>{t(value==='all'?'全部类型':value==='skill'?'技能':'扩展')}</ToggleGroupItem>)}</ToggleGroup>{tab==='discover'&&<Button variant="ghost" size="icon" aria-label={t('刷新目录')} disabled={!api||loading} onClick={()=>void reload(true)}>{loading?<Spinner/>:<RefreshCw/>}</Button>}</div>}
    <TabsContent value="discover" className="store-tab-content">
 
-    <p className="store-footnote">{t('浏览精选工具，查看用途和使用条件。安装后统一在“已安装”中管理。')}</p>
     {!!categories.length && <ToggleGroup className="store-categories" variant="outline" size="sm" aria-label={t('按用途分类筛选')} value={[category||'all']} onValueChange={values=>chooseCategory(values[0]==='all'?'':String(values[0]||''))}>
       <ToggleGroupItem value="all">{t('全部分类')}</ToggleGroupItem>
       {categories.map(entry=><ToggleGroupItem key={entry.id} value={entry.id}>{local(entry.title)}</ToggleGroupItem>)}

@@ -215,10 +215,18 @@ function WorkspaceApp() {
     setActiveGroup('extensions');
     if(page==='plugins'||page==='extension-view')return;
     if(lastExtensionPage.current==='plugins'){setCenterVisited(true);setPage('plugins');return;}
-    if(!extensionViewId&&extensionsLoaded)setExtensionViewId((business.find(item=>item.home?.available!==false)||business[0])?.manifest.id||null);
     setSettingsOpen(false);setMessagesOpen(false);setPage('extension-view');
   };
-  useEffect(()=>{if(page==='extension-view'&&!extensionViewId&&extensionsLoaded&&business.length)setExtensionViewId((business.find(item=>item.home?.available!==false)||business[0]).manifest.id);},[page,extensionViewId,extensionsLoaded,business]);
+  const firstBusinessId=(business.find(item=>item.home?.available!==false)||business[0])?.manifest.id;
+  useLayoutEffect(()=>{
+    if(page!=='extension-view'||extensionViewId||!extensionsLoaded||extensionsError)return;
+    if(firstBusinessId){
+      setExtensionViewId(firstBusinessId);
+    }else{
+      openCenter({tab:'discover'});
+      closeNarrowSidebar();
+    }
+  },[page,extensionViewId,extensionsLoaded,extensionsError,firstBusinessId]);
 
   useEffect(()=>{if(settingsOpen)setOpenMobile(false);},[settingsOpen,setOpenMobile]);
   const [searchSkillId,setSearchSkillId]=useState<string>();
