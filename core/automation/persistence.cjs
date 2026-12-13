@@ -30,13 +30,30 @@ function automationPersistence(db,transaction,check){
  const publicJob=job=>{const {prompt,outputSchema,input,hash,...rest}=job;return rest;};
  const usedCalls=id=>db.prepare("SELECT count(*) n FROM automation_jobs WHERE extension_id=? AND json_extract(data,'$.sentAt')>=?").get(id,Date.now()-DAY).n;
  const resultEvent=job=>{const item=items().find(i=>i.id===job.extensionId);if(item)putEvent(item,{eventId:randomUUID(),type:'background.job.completed',projectId:job.projectId,jobId:job.id,status:job.status,occurredAt:new Date().toISOString()},Date.now());};
+ const sourceMatches=(ref,projectId)=>{
+  const current=db.prepare("SELECT project_id FROM conversation_identities WHERE id=? AND kind='run'").get(ref.conversationId);
+  return current?.project_id===projectId&&!!db.prepare(`SELECT 1 FROM automation_turns WHERE conversation_id=? AND turn_id=? AND version=? AND project_id=? AND created>=?
+   AND (length(data)>1024 OR coalesce(json_extract(data,'$.oversized'),0)=0)`).get(ref.conversationId,ref.turnId,ref.version,projectId,Date.now()-RETENTION);
+ };
+ const authorizeJob=(context,job,projectId)=>{
+  if(projectId!==undefined&&(!job.modelJobVersion||projectId!==job.projectId))fail('NOT_FOUND');
+  check({...context,capability:'background.jobs',projectId:job.projectId});
+  check({...context,capability:'conversations.read',projectId:job.projectId});
+  if(job.modelJobVersion===1){check({...context,capability:'project.summaries.generate',projectId:job.projectId});check({...context,capability:'project.usage.read',projectId:job.projectId});}
+ };
  const reconcile=()=>{
   const installed=new Map(items().map(i=>[i.id,i]));
   for(const row of db.prepare("SELECT * FROM automation_events WHERE status IN ('pending','delivering','dead')").all())if(!installed.has(row.extension_id)||!allowed(installed.get(row.extension_id),'agent.hooks',row.project_id))db.prepare('DELETE FROM automation_events WHERE id=?').run(row.id);
   for(const row of db.prepare("SELECT * FROM automation_jobs WHERE status IN ('queued','running')").all()){
    const item=installed.get(row.extension_id),job=parse(row);
-   const sourceValid=job.input.every(ref=>{const current=db.prepare("SELECT project_id,record_id FROM conversation_identities WHERE id=? AND kind='run'").get(ref.conversationId);return current?.project_id===job.projectId&&db.prepare('SELECT 1 FROM automation_turns WHERE conversation_id=? AND turn_id=? AND version=? AND created>=?').get(ref.conversationId,ref.turnId,ref.version,Date.now()-RETENTION);});
-   if(!sourceValid||!item||!allowed(item,'background.jobs',row.project_id)||!allowed(item,'conversations.read',row.project_id)||(job.summaryJobId&&!allowed(item,'project.summaries.generate',row.project_id))){job.status=job.status==='running'?'unknown':'cancelled';job.error='FORBIDDEN';job.finishedAt=Date.now();saveJob(job);}
+   const refs=job.modelJobVersion===1?job.sourceRefs:job.input;
+   // Unknown old payload provenance: never dispatch or retry such queued jobs
+   // after upgrading. Their finished usage and saved extension records stay.
+   const safe=job.inputProjection===1;
+   const sourceValid=safe&&Array.isArray(refs)&&refs.length>0&&refs.every(ref=>sourceMatches(ref,job.projectId));
+   if(!sourceValid||!item||!allowed(item,'background.jobs',row.project_id)||!allowed(item,'conversations.read',row.project_id)||(job.modelJobVersion===1&&(!allowed(item,'project.summaries.generate',row.project_id)||!allowed(item,'project.usage.read',row.project_id)))){
+    job.status=job.status==='running'?'unknown':'cancelled';job.error=safe?'FORBIDDEN':'SOURCE_UNAVAILABLE';job.finishedAt=Date.now();saveJob(job);
+   }
   }
  };
  return {
@@ -56,43 +73,32 @@ function automationPersistence(db,transaction,check){
   });},
   handlers:{
    automationPolicy({id}){return policy(id);},
-   automationRead({context,input,conversationOnly=false,page}){
+   automationRead({context,input,projectionPage}){
     if(!input||typeof input.conversationId!=='string'||typeof input.turnId!=='string'||!Number.isSafeInteger(input.version)||input.version<1)fail('INVALID_ARGUMENT');
-    const identity=db.prepare("SELECT project_id,record_id FROM conversation_identities WHERE id=? AND kind='run'").get(input.conversationId);
-    if(!identity)fail('NOT_FOUND');check({...context,capability:'conversations.read',projectId:identity.project_id});
-    const args=[input.conversationId,input.turnId,input.version];
-    const lookup=db.prepare('SELECT * FROM automation_turns WHERE conversation_id=? AND turn_id=? AND version=?');
-    let row=lookup.get(...args);
-    if(!row&&page===0&&conversationOnly&&input.version===2){
-     const original=lookup.get(args[0],args[1],1);
-     if(original?.project_id===identity.project_id&&original.created>=Date.now()-RETENTION&&parse(original).oversized&&turnPages.canRecover(db,identity.record_id,input.turnId)){
-      const {conversationId,turnId,projectId,status}=parse(original);
-      transaction(()=>turnPages.freezePages(db,{conversationId,turnId,projectId,status,version:2,recovered:true},turnPages.retainedMessages(db,identity.record_id,turnId),original.created));
-      row=lookup.get(...args);
-     }
-    }
+    const {conversationId,turnId,version}=input;
+    const identity=db.prepare("SELECT project_id FROM conversation_identities WHERE id=? AND kind='run'").get(conversationId);
+    if(!identity||!identity.project_id||input.projectId!==undefined&&input.projectId!==identity.project_id)fail('NOT_FOUND');
+    check({...context,capability:'conversations.read',projectId:identity.project_id});
+    const row=db.prepare('SELECT * FROM automation_turns WHERE conversation_id=? AND turn_id=? AND version=?').get(conversationId,turnId,version);
     if(!row||row.project_id!==identity.project_id)fail('NOT_FOUND');
     if(row.created<Date.now()-RETENTION)fail('SOURCE_EXPIRED');
-    check({...context,capability:'conversations.read',projectId:row.project_id});
-    const value=parse(row);
-    if(page!==undefined&&(!conversationOnly||!Number.isSafeInteger(page)||page<0||page>=(value.pageCount||1)))fail('INVALID_ARGUMENT');
-    if(value.pageCount){
-     if(page===undefined)fail('QUOTA_EXCEEDED');
-     const part=db.prepare('SELECT data FROM automation_turn_pages WHERE conversation_id=? AND turn_id=? AND version=? AND page=?').get(...args,page);
-     if(!part)fail('SOURCE_UNAVAILABLE');
-     const {pageCount,...header}=value;
-     return {pageCount,turn:{...header,messages:parse(part)}};
+    const value=parse(row),source={projectId:row.project_id,conversationId,turnId,version,occurredAt:new Date(row.created).toISOString()};
+    if(value.oversized)fail('SOURCE_UNAVAILABLE');
+    if(projectionPage===undefined){
+     if(value.pageCount||Buffer.byteLength(row.data)>256*1024)fail('QUOTA_EXCEEDED');
+     const {occurredAt,...ref}=source;
+     return {...ref,status:value.status,messages:[...turnPages.projectMessages(value.messages||[])]};
     }
-    if(value.oversized||Buffer.byteLength(row.data)>256*1024)fail('QUOTA_EXCEEDED');if(!conversationOnly)return value;
-    const typed=value.typedMessages;
-    const metadata=typed?null:db.prepare("SELECT json_extract(data,'$.kind') kind,json_extract(data,'$.phase') phase,json_extract(data,'$.role') role FROM run_items WHERE run_id=? AND collection='messages' AND item_key=? AND turn_key=?");
-    const turn={...value,messages:value.messages.flatMap(m=>{
-     const info=typed?m:metadata.get(identity.record_id,m.id,value.turnId);
-     if(!info||info.role!==m.role||info.kind||!(m.role==='user'||(m.role==='assistant'&&(!info.phase||info.phase==='final_answer'))))return [];
-     const text=m.role==='assistant'?m.text.replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,''):m.text;
-     return text.trim()?[{id:m.id,role:m.role,text}]:[];
-    })};
-    return page===undefined?turn:{turn,pageCount:1};
+    if(!Number.isSafeInteger(projectionPage)||projectionPage<0)fail('INVALID_ARGUMENT');
+    const storedPage=Math.floor(projectionPage/1024),partIndex=projectionPage%1024;
+    const total=value.pageCount||1;
+    if(storedPage>=total)fail('INVALID_ARGUMENT');
+    const part=value.pageCount?db.prepare('SELECT data FROM automation_turn_pages WHERE conversation_id=? AND turn_id=? AND version=? AND page=?').get(conversationId,turnId,version,storedPage):null;
+    if(value.pageCount&&!part)fail('SOURCE_UNAVAILABLE');
+    const pages=turnPages.projectedPages(turnPages.projectMessages(part?parse(part):value.messages||[],{trustedPage:!!part&&value.messageProjection===1,legacyPage:!!part&&value.messageProjection!==1}));
+    if(partIndex>=pages.length)fail('INVALID_ARGUMENT');
+    const nextPage=partIndex+1<pages.length?projectionPage+1:storedPage+1<total?(storedPage+1)*1024:null;
+    return {version:1,source,messages:pages[partIndex],nextPage};
    },
    automationRecover(){return transaction(()=>{db.prepare("UPDATE automation_events SET status=CASE WHEN attempts>=6 THEN 'dead' ELSE 'pending' END WHERE status='delivering'").run();for(const row of db.prepare("SELECT * FROM automation_jobs WHERE status='running'").all()){const job=parse(row);job.status='unknown';job.error='OUTCOME_UNKNOWN';saveJob(job);resultEvent(job);}reconcile();});},
    automationReconcile(){return transaction(reconcile);},
@@ -107,17 +113,20 @@ function automationPersistence(db,transaction,check){
    });},
    automationAck({id,ok,now=Date.now(),jitter=Math.random()}){db.prepare("UPDATE automation_events SET status=?,due=? WHERE id=? AND status='delivering'").run(ok?'acked':((db.prepare('SELECT attempts FROM automation_events WHERE id=?').get(id)?.attempts||0)>=6?'dead':'pending'),now+Math.min(300000,1000*2**(db.prepare('SELECT attempts FROM automation_events WHERE id=?').get(id)?.attempts||0))*(0.8+jitter*0.4),id);},
    automationSubmit({context,input}){return transaction(()=>{
-    check({...context,capability:'background.jobs',projectId:input.projectId});check({...context,capability:'conversations.read',projectId:input.projectId});
+    authorizeJob(context,input);
+    const refs=input.modelJobVersion===1?input.sourceRefs:input.input;
+    if(!Array.isArray(refs)||!refs.length||refs.some(ref=>!sourceMatches(ref,input.projectId)))fail('SOURCE_UNAVAILABLE');
     const key=input.eventKey,{eventKey,...content}=input,hash=createHash('sha256').update(JSON.stringify(content)).digest('hex');const old=parse(db.prepare('SELECT data FROM automation_jobs WHERE extension_id=? AND event_key=?').get(context.id,key));
     if(old){if(old.hash!==hash)fail('CONFLICT');return publicJob(old);}
     if(db.prepare("SELECT data FROM automation_jobs WHERE extension_id=? AND status='unknown'").all(context.id).some(r=>parse(r).hash===hash))fail('OUTCOME_UNKNOWN');
     const p=policy(context.id);if(p.paused||!p.providerId||!p.model)fail('INTERACTION_REQUIRED');
+    if(input.modelJobVersion===1&&(p.providerId!==input.expectedProviderId||p.model!==input.expectedModel))fail('MODEL_UNAVAILABLE');
     if(db.prepare("SELECT count(*) n FROM automation_jobs WHERE extension_id=?").get(context.id).n>=1000)fail('QUOTA_EXCEEDED');
-    const job={...input,id:randomUUID(),extensionId:context.id,hash,createdAt:Date.now(),status:'queued',providerId:p.providerId,model:p.model};
+    const job={...input,inputProjection:1,id:randomUUID(),extensionId:context.id,hash,createdAt:Date.now(),status:'queued',providerId:p.providerId,model:p.model};
     db.prepare('INSERT INTO automation_jobs VALUES (?,?,?,?,?,?,?)').run(job.id,context.id,key,input.projectId,job.createdAt,job.status,JSON.stringify(job));return publicJob(job);
    });},
-   automationGetJob({context,id}){const row=jobRow(id);if(!row||row.extension_id!==context.id)fail('NOT_FOUND');check({...context,capability:'background.jobs',projectId:row.project_id});check({...context,capability:'conversations.read',projectId:row.project_id});return publicJob(parse(row));},
-   automationCancelJob({context,id}){return transaction(()=>{const row=jobRow(id);if(!row||row.extension_id!==context.id)fail('NOT_FOUND');check({...context,capability:'background.jobs',projectId:row.project_id});const job=parse(row);if(['queued','running'].includes(job.status)){job.status=job.status==='running'?'unknown':'cancelled';job.error=job.status==='unknown'?'OUTCOME_UNKNOWN':'CANCELLED';job.finishedAt=Date.now();saveJob(job);}return publicJob(job);});},
+   automationGetJob({context,id,modelProjectId}){const row=jobRow(id);if(!row||row.extension_id!==context.id)fail('NOT_FOUND');const job=parse(row);authorizeJob(context,job,modelProjectId);return publicJob(job);},
+   automationCancelJob({context,id,modelProjectId}){return transaction(()=>{const row=jobRow(id);if(!row||row.extension_id!==context.id)fail('NOT_FOUND');const job=parse(row);authorizeJob(context,job,modelProjectId);if(['queued','running'].includes(job.status)){job.status=job.status==='running'?'unknown':'cancelled';job.error=job.status==='unknown'?'OUTCOME_UNKNOWN':'CANCELLED';job.finishedAt=Date.now();saveJob(job);}return publicJob(job);});},
    automationNextJob(){return transaction(()=>{
     reconcile();const budgets=new Map();for(const row of db.prepare("SELECT id,extension_id FROM automation_jobs WHERE status='queued' ORDER BY created").iterate()){
      if(!budgets.has(row.extension_id)){const p=policy(row.extension_id);budgets.set(row.extension_id,{...p,used:usedCalls(row.extension_id)});}
@@ -125,6 +134,7 @@ function automationPersistence(db,transaction,check){
      const job=parse(jobRow(row.id));if(p.providerId!==job.providerId||p.model!==job.model)continue;return job;
     }return null;
    });},
+   automationCanDispatch({id}){return transaction(()=>{reconcile();return jobRow(id)?.status==='running';});},
    automationReleaseJob({id}){const job=parse(jobRow(id));if(job?.status==='running'){job.status='queued';delete job.sentAt;saveJob(job);}},
    automationStartJob({id}){return transaction(()=>{reconcile();const job=parse(jobRow(id));if(!job||job.status!=='queued')return false;const p=policy(job.extensionId);if(p.paused||p.providerId!==job.providerId||p.model!==job.model||usedCalls(job.extensionId)>=p.dailyLimit)return false;job.status='running';job.sentAt=Date.now();saveJob(job);return true;});},
    automationFinishJob({id,status,result,error}){return transaction(()=>{
@@ -141,7 +151,7 @@ function automationPersistence(db,transaction,check){
      const row=db.prepare("SELECT * FROM automation_events WHERE id=? AND extension_id=? AND status='dead'").get(eventId,id);if(!row)fail('NOT_FOUND');
      if(action==='retry'){if(parse(row).type==='queue.overflow'||row.created<Date.now()-RETENTION)fail('NOT_FOUND');db.prepare("UPDATE automation_events SET status='pending',attempts=0,due=? WHERE id=?").run(Date.now(),eventId);}else db.prepare('DELETE FROM automation_events WHERE id=?').run(eventId);
     }else if(action==='retryJob'){
-     const original=parse(jobRow(jobId));if(original&&!original.input?.length)fail('SOURCE_EXPIRED');if(!original||original.extensionId!==id||!['unknown','failed'].includes(original.status))fail('NOT_FOUND');
+     const original=parse(jobRow(jobId));if(original&&(!original.input?.length||original.inputProjection!==1))fail('SOURCE_EXPIRED');if(!original||original.extensionId!==id||!['unknown','failed'].includes(original.status))fail('NOT_FOUND');
      if(db.prepare('SELECT data FROM automation_jobs WHERE extension_id=?').all(id).some(r=>parse(r).retryOf===jobId))fail('CONFLICT');
      const item=items().find(i=>i.id===id);check({id,generation:item.generation,capability:'background.jobs',projectId:original.projectId});check({id,generation:item.generation,capability:'conversations.read',projectId:original.projectId});
      if(policy(id).paused)fail('INTERACTION_REQUIRED');

@@ -18,8 +18,10 @@ async function fixture(t){
  const insights=new ProjectInsightsService({database:db,automation,providers});extensions.projectInsights=insights;
  const f={root,extensions,automation,insights,providers,get db(){return db;},get context(){return {id,generation:extensions.items[0].generation};},list:kind=>insights.forExtension(f.context,kind+'.list',f.query),query:{projectId:'p',from:new Date(Date.now()-86400000).toISOString(),to:new Date(Date.now()+86400000).toISOString(),timezone:'Asia/Shanghai',limit:1}};
  f.policy=()=>automation.manage({id,action:'policy',policy:{paused:false,providerId:'provider',model:'model',dailyLimit:100}});
- f.commit=async(n=1)=>{const runs=Array.from({length:n},(_,i)=>({id:'run'+i,projectId:'p',status:i%2?'interrupted':'completed',terminalTurnId:'turn',messages:[{id:'turn',role:'user',text:'private path /home/user/file secret source'},{id:'answer',role:'assistant',text:'Test result'}]}));await db.call('saveRuns',runs);return (await db.call('readRuns')).map(run=>({conversationId:run.conversationId,turnId:'turn',version:1}));};
- f.prepare=async(turns,key='request')=>insights.forExtension(f.context,'summaries.prepare',{projectId:'p',turns,requestKey:key,ruleVersion:'test-v1',language:'zh-CN',modelRef:{providerId:'provider',model:'model'}});
+ f.commit=async(n=1,custom)=>{const runs=Array.from({length:n},(_,i)=>({id:'run'+i,projectId:'p',status:i%2?'interrupted':'completed',terminalTurnId:'turn',messages:custom||[{id:'turn',role:'user',text:'private path /home/user/file secret source'},{id:'answer',role:'assistant',phase:'final_answer',text:'Test result'}]}));await db.call('saveRuns',runs);return (await db.call('readRuns')).map(run=>({conversationId:run.conversationId,turnId:'turn',version:1}));};
+ f.insight=(method,params)=>insights.forExtension(f.context,method,{projectId:'p',...params});
+ f.read=(ref,page=0)=>f.insight('conversations.readPage',{...ref,page});
+ f.submit=(refs,requestKey='request',sample=[{text:'Authorized source'}])=>f.insight('modelJobs.submit',{sourceRefs:refs,input:sample,requestKey,prompt:'Synthetic test; organize supplied notes.',outputSchema:{type:'object',properties:{items:{type:'array',items:{type:'string',maxLength:400},maxItems:20}},required:['items'],additionalProperties:false}});
  f.restart=async()=>{await db.close();db=new Database(root);await db.call('ready');extensions.database=db;automation.database=db;insights.database=db;await db.call('automationRecover');};
  t.after(async()=>{await extensions.shutdown();await db.close();await fs.rm(root,{recursive:true,force:true});});return f;
 }
@@ -39,25 +41,26 @@ test('usage unknown != zero; attempts are independent; repeated final is idempot
  const next=await f.insights.forExtension(f.context,'usage.list',{...f.query,cursor:first.nextCursor});assert.equal(next.items[0].counts.input,null);assert.equal(next.items[0].quality,'unknown');assert.equal(next.items[0].status,'unknown');
  await assert.rejects(f.db.call('insightsRecordUsage',{...row,projectId:'q'}),/CONFLICT/);
 });
-test('summaries require opt-in, batch real frozen sources, cache safely and count completed batches',async t=>{
- const f=await fixture(t),refs=await f.commit(12);await assert.rejects(f.prepare(refs),/INTERACTION_REQUIRED/);await f.policy();
- const root=await f.prepare(refs);assert.equal(root.totalBatches,2);assert.equal(root.completedBatches,0);assert.equal(root.status,'generating');
- await f.automation.runJob();let value=await f.insights.forExtension(f.context,'summaries.get',{id:root.id});assert.equal(value.completedBatches,1);
- await f.automation.runJob();value=await f.insights.forExtension(f.context,'summaries.get',{id:root.id});assert.equal(value.status,'ready');assert.equal(value.items.length,2);assert.equal(value.items[0].evidenceStatus,'reported');assert.deepEqual(value.items[0].sourceRefs,[refs[0]]);
- assert.equal((await f.prepare(refs,'second-click')).id,root.id);await f.restart();assert.equal((await f.insights.forExtension(f.context,'summaries.get',{id:root.id})).status,'ready');
- await f.db.call('saveRuns',[]);await assert.rejects(f.insights.forExtension(f.context,'summaries.get',{id:root.id}),/SOURCE_EXPIRED/);
-});
-test('queued cancellation is definite, in-flight cancellation is unknown and late success cannot overwrite',async t=>{
- const f=await fixture(t),refs=await f.commit();await f.policy();const root=await f.prepare(refs);
- await f.db.call('automationStartJob',{id:root.usageJobIds[0]});
- const cancelled=await f.insights.forExtension(f.context,'summaries.cancel',{id:root.id});assert.equal(cancelled.status,'unknown');
- await f.db.call('automationFinishJob',{id:root.usageJobIds[0],status:'succeeded',result:{items:[]}});
- assert.equal((await f.insights.forExtension(f.context,'summaries.get',{id:root.id})).status,'unknown');assert.equal((await f.prepare(refs,'another-key')).id,root.id);
-});
-test('source expiry and summary-only revocation prevent queued execution and cache access',async t=>{
- const f=await fixture(t),refs=await f.commit();await f.policy();const root=await f.prepare(refs);
+test('generic model jobs require opt-in, deduplicate submissions and reject cross-project or revoked access',async t=>{
+ const f=await fixture(t),refs=await f.commit();await assert.rejects(f.submit(refs),/INTERACTION_REQUIRED/);await f.policy();
+ await assert.rejects(f.insight('summaries.prepare',{}),/UNSUPPORTED/);
+ const policy=await f.insight('modelJobs.policy',{});assert.equal(policy.contractVersion,1);assert.equal(policy.maxInputBytes,32768);
+ const first=await f.submit(refs);assert.equal(first.status,'queued');assert.equal((await f.submit(refs)).id,first.id);
+ await assert.rejects(f.submit(refs,'request',[{text:'Different intent'}]),/CONFLICT/);
+ await assert.rejects(f.insight('modelJobs.get',{projectId:'q',id:first.id}),/FORBIDDEN/);
+ await assert.rejects(f.insight('conversations.readPage',{...refs[0],projectId:'q'}),/NOT_FOUND/);
  await f.extensions.setGrants(id,manifest.permissions.filter(p=>p.capability!=='project.summaries.generate').map(p=>({capability:p.capability,resource:'project:p'})));
- assert.equal(await f.db.call('automationNextJob'),null);await assert.rejects(f.insights.forExtension(f.context,'summaries.get',{id:root.id}),/FORBIDDEN/);
+ assert.equal(await f.db.call('automationNextJob'),null);
+ await assert.rejects(f.insight('modelJobs.get',{id:first.id}),/FORBIDDEN/);
+});
+test('queued model cancellation is definite and running cancellation is unknown',async t=>{
+ const f=await fixture(t),refs=await f.commit();await f.policy();
+ const queued=await f.submit(refs,'queued');
+ assert.equal((await f.insight('modelJobs.cancel',{id:queued.id})).status,'cancelled');
+ const first=await f.submit(refs,'running');await f.db.call('automationStartJob',{id:first.id});
+ assert.equal((await f.insight('modelJobs.cancel',{id:first.id})).status,'unknown');
+ await f.db.call('automationFinishJob',{id:first.id,status:'succeeded',result:{items:[]}});
+ assert.equal((await f.insight('modelJobs.get',{id:first.id})).status,'unknown');
 });
 test('structured provider reports each actual HTTP attempt and raw unknown usage separately',async()=>{
  const {generate}=require('../core/automation/provider.cjs');const original=global.fetch;const events=[];let calls=0;
@@ -68,9 +71,9 @@ test('structured provider reports each actual HTTP attempt and raw unknown usage
 });
 
 test('cursor tampering is rejected and expired source metadata cannot resurrect frozen text',async t=>{
- const f=await fixture(t),refs=await f.commit(2);await f.policy();const root=await f.prepare(refs);const page=await f.list('activity');const cursor=JSON.parse(Buffer.from(page.nextCursor,'base64url').toString());cursor.watermark+=10;
+ const f=await fixture(t),refs=await f.commit(2);await f.policy();const page=await f.list('activity');const cursor=JSON.parse(Buffer.from(page.nextCursor,'base64url').toString());cursor.watermark+=10;
  await assert.rejects(f.insights.forExtension(f.context,'activity.list',{...f.query,cursor:Buffer.from(JSON.stringify(cursor)).toString('base64url')}),/INVALID_ARGUMENT/);
- await f.db.call('automationNextEvent',{now:Date.now()+8*86400000});assert.equal((await f.list('activity')).items[0].sourceAvailability,'expired');await assert.rejects(f.insights.forExtension(f.context,'summaries.get',{id:root.id}),/SOURCE_EXPIRED/);
+ await f.db.call('automationNextEvent',{now:Date.now()+8*86400000});assert.equal((await f.list('activity')).items[0].sourceAvailability,'expired');await assert.rejects(f.read(refs[0]),/NOT_FOUND|SOURCE_EXPIRED/);
 });
 
 test('real Chat bridge records correction attempts independently and never promotes adapter zero to observed usage',async t=>{
@@ -81,63 +84,78 @@ test('real Chat bridge records correction attempts independently and never promo
  assert.equal(calls,2);const final=events.filter(e=>e.status!=='running');assert.equal(final.length,2);assert.notEqual(final[0].id,final[1].id);assert.equal(final[0].hostRequestId,final[1].hostRequestId);assert.equal(final[0].usage.prompt_tokens,5);assert.equal(final[1].usage,null);assert.equal(final[0].origin,'subagent');
 });
 
-test('summary references identify outer turns, reject message indexes and expose a terminal failure',async t=>{
- const f=await fixture(t),refs=await f.commit();await f.policy();const root=await f.prepare(refs);
- const job=await f.db.call('automationNextJob');
- assert.deepEqual(job.outputSchema.properties.items.items.properties.sourceIndexes.items.enum,[0]);assert.equal(job.input[0].sourceIndex,0);assert.equal(job.input[0].messages.length,2);
- f.automation.request=async()=>({items:[{text:'Wrong source reference',sourceIndexes:[1]}]});await f.automation.runJob();
- const result=await f.insights.forExtension(f.context,'summaries.get',{id:root.id});assert.equal(result.status,'failed');assert.equal(result.items.length,0);assert.ok(result.coverage.reasons.includes('INVALID_OUTPUT'));
+function withFixtureDb(f,callback){
+ const {DatabaseSync}=require('node:sqlite'),db=new DatabaseSync(f.db.file);try{return callback(db);}finally{db.close();}
+}
+async function allMessages(f,ref){
+ const all=[];let page=0;
+ do{const value=await f.read(ref,page);assert.equal(value.version,1);assert.equal(value.source.projectId,'p');assert.equal(value.source.turnId,ref.turnId);assert.ok(Date.parse(value.source.occurredAt));assert.ok(Buffer.byteLength(JSON.stringify(value.messages))<=12288);all.push(...value.messages);page=value.nextPage;}while(page!==null);return all;
+}
+test('conversation projection denies unmarked fragments; excludes reasoning, tool and attachments even for paged and older snapshots',async t=>{
+ const f=await fixture(t),messages=[
+  {id:'turn',role:'user',text:'USER_VISIBLE',attachments:[{name:'ATTACHMENT_SECRET',text:'ATTACHMENT_SECRET'}]},
+  {id:'legacy',role:'assistant',text:'UNMARKED_SECRET'},
+  {id:'commentary',role:'assistant',phase:'commentary',text:'COMMENTARY_SECRET'},
+  {id:'internal',role:'assistant',kind:'reasoning',phase:'final_answer',text:'REASONING_SECRET'},
+  {id:'tool',role:'tool',text:'TOOL_SECRET'},
+  {id:'answer',role:'assistant',phase:'final_answer',text:'<think>TAG_SECRET</think>FINAL_VISIBLE'},
+ ];
+ let [ref]=await f.commit(1,messages);
+ assert.deepEqual((await f.read(ref)).messages,[{role:'user',text:'USER_VISIBLE'},{role:'assistant',text:'FINAL_VISIBLE'}]);
+ const legacySmall=await f.automation.forExtension(f.context,'getTurn',ref);
+ assert.deepEqual(legacySmall.messages.map(m=>m.text),['USER_VISIBLE','FINAL_VISIBLE']);
+ // Purposely remove the explicit final marker to emulate a legacy tiny row.
+ withFixtureDb(f,db=>db.prepare("update automation_turns set data=json_remove(data,'$.messages[5].phase') where conversation_id=? and turn_id=?").run(ref.conversationId,ref.turnId));
+ assert.deepEqual((await f.read(ref)).messages,[{role:'user',text:'USER_VISIBLE'}]);
+ // Seed a second long turn so the tiny immutable snapshot remains available.
+ const longFinal='中😀'.repeat(140000);
+ const long=[...messages.slice(0,-1),{id:'answer2',role:'assistant',phase:'final_answer',text:'<reasoning>'+('TAG_SECRET '.repeat(250))+'</reasoning>'+longFinal}];
+ const second=await f.db.call('readRuns');await f.db.call('saveRuns',[...second,{id:'long',projectId:'p',status:'completed',terminalTurnId:'turn',messages:long}]);
+ ref={conversationId:(await f.db.call('readRuns')).find(r=>r.id==='long').conversationId,turnId:'turn',version:1};
+ const projected=await allMessages(f,ref);
+ assert.deepEqual(projected.filter(m=>m.role==='user').map(m=>m.text),['USER_VISIBLE']);
+ assert.equal(projected.filter(m=>m.role==='assistant').map(m=>m.text).join(''),longFinal);
+ assert.ok(!JSON.stringify(projected).includes('SECRET'));
+ withFixtureDb(f,db=>db.prepare("update automation_turns set data=json_remove(data,'$.messageProjection') where conversation_id=? and turn_id=?").run(ref.conversationId,ref.turnId));
+ assert.deepEqual(await allMessages(f,ref),[{role:'user',text:'USER_VISIBLE'}]);
 });
-
-test('DeepSeek log summary regains output headroom once and respects configured account limits',async t=>{
- const f=await fixture(t),refs=await f.commit(15),model='deepseek-flash';
+test('legacy queued input cannot dispatch or be explicitly retried after upgrade',async t=>{
+ const f=await fixture(t),refs=await f.commit();await f.policy();const job=await f.submit(refs);
+ withFixtureDb(f,db=>db.prepare("update automation_jobs set data=json_remove(data,'$.inputProjection') where id=?").run(job.id));
+ let requests=0;f.automation.request=async()=>{requests++;return {items:[]};};
+ await f.restart();await f.automation.runJob();
+ assert.equal(requests,0);
+ const failed=await f.insight('modelJobs.get',{id:job.id});assert.equal(failed.status,'cancelled');assert.equal(failed.error,'SOURCE_UNAVAILABLE');
+ await assert.rejects(f.automation.manage({action:'retryJob',id,jobId:job.id}),/SOURCE_EXPIRED/);
+});
+test('outgoing model body carries only projected conversation and finite budgets; usage and terminal reasons persist',async t=>{
+ const f=await fixture(t),model='deepseek-flash';
+ const refs=await f.commit(1,[{id:'turn',role:'user',text:'USER_VISIBLE'},
+  {id:'guess',role:'assistant',text:'SECRET_UNMARKED'},
+  {id:'progress',role:'assistant',phase:'commentary',text:'SECRET_PROGRESS'},
+  {id:'thinking',role:'assistant',kind:'reasoning',phase:'final_answer',text:'SECRET_THINKING'},
+  {id:'tool',role:'tool',text:'SECRET_TOOL'},
+  {id:'answer',role:'assistant',phase:'final_answer',text:'<think>SECRET_TAG</think>FINAL_VISIBLE'}]);
+ const usage=require('../core/project-insights/usage.cjs');
  let effectiveLimits={maxOutputTokens:12000};
  f.providers.list=async()=>({providers:[{id:'provider',models:[model]}]});
- f.providers.secret=async()=>({id:'provider',baseUrl:'https://worklog-summary.invalid/v1',protocol:'chat',model,effectiveLimits});
+ f.providers.secret=async()=>usage.bind({id:'provider',baseUrl:'https://worklog-summary.invalid/v1',protocol:'chat',model,effectiveLimits},f.db);
  await f.automation.manage({id,action:'policy',policy:{paused:false,providerId:'provider',model,dailyLimit:20}});
  f.automation.request=require('../core/automation/provider.cjs').generate;
- const read=root=>f.insights.forExtension(f.context,'summaries.get',{id:root.id});
- const prepare=requestKey=>f.insights.forExtension(f.context,'summaries.prepare',{projectId:'p',turns:refs,requestKey,ruleVersion:'ai-work-log-v3',language:'zh-CN',modelRef:{providerId:'provider',model}});
- const calls=[];
- const original=global.fetch;
+ const calls=[],original=global.fetch;
+ const input=[{messages:(await f.read(refs[0])).messages}];
  try{
   global.fetch=async(url,opts)=>{
-   assert.equal(url,'https://worklog-summary.invalid/v1/chat/completions');
-   const body=JSON.parse(opts.body);
-   calls.push(body.max_tokens);
-   const success=calls.length===2||calls.length===3;
-   return new Response(JSON.stringify({choices:[{finish_reason:success?'stop':'length',message:{content:success?'{"items":[{"text":"完整摘要","sourceIndexes":[0]}]}':'{"items":'}}],usage:{prompt_tokens:20,completion_tokens:body.max_tokens,total_tokens:20+body.max_tokens}}));
+   const b=JSON.parse(opts.body);calls.push(b.max_tokens);
+   assert.equal(url,'https://worklog-summary.invalid/v1/chat/completions');assert.deepEqual(JSON.parse(b.messages[1].content),input);assert.ok(!opts.body.includes('SECRET_'));assert.equal(b.tools,undefined);
+   const success=calls.length===2;
+   return new Response(JSON.stringify({choices:[{finish_reason:success?'stop':'length',message:{content:success?'{"items":["完整摘要"]}':'{"items":'}}],usage:{prompt_tokens:20,completion_tokens:b.max_tokens,total_tokens:20+b.max_tokens}}));
   };
-  let report=await prepare('15-sources');assert.equal(report.totalBatches,2);
-  await f.automation.runJob();await f.automation.runJob();
-  report=await read(report);
-  assert.equal(report.phase,'merging');assert.equal(report.status,'generating');assert.equal(report.usageJobIds.length,3);
-  // Exhaust the merge twice; completed batch notes must remain reviewable.
-  await f.automation.runJob();
-  const merged=await read(report);
-  assert.deepEqual(calls,[8192,12000,8192,8192,12000]);
-  assert.equal(merged.status,'partial');
-  assert.deepEqual(merged.coverage.reasons,['OUTPUT_LIMIT']);
-  assert.equal(merged.items.length,2);
-  assert.equal(merged.items[0].text,'完整摘要');
-  assert.equal((await prepare('15-sources')).id,merged.id);
-  // An explicit re-generation does not return the terminal partial cached result.
-  const regenerated=await prepare('15-sources-new');
-  assert.notEqual(regenerated.id,merged.id);
-  assert.equal((await read(merged)).status,'partial');
-  await f.insights.forExtension(f.context,'summaries.cancel',{id:regenerated.id});
-  // An explicit lower provider cap must not be silently exceeded or retried.
+  const first=await f.submit(refs,'recover',input);await f.automation.runJob();
+  const ready=await f.insight('modelJobs.get',{id:first.id});assert.equal(ready.status,'succeeded');assert.deepEqual(ready.result,{items:['完整摘要']});assert.deepEqual(calls,[8192,12000]);assert.deepEqual(ready.usageRecords.map(x=>[x.purpose,x.status]),[['summary','failed'],['summary','succeeded']]);
   effectiveLimits={maxOutputTokens:2048};calls.length=0;
-  global.fetch=async(url,opts)=>{
-   calls.push(JSON.parse(opts.body).max_tokens);
-   return new Response(JSON.stringify({choices:[{finish_reason:'length',message:{content:''}}]}));
-  };
-  const capped=await prepare('configured-cap');
-  await f.automation.runJob();await f.automation.runJob();
-  const failed=await read(capped);
-  assert.deepEqual(calls,[2048,2048]);
-  assert.equal(failed.status,'failed');
-  assert.equal(failed.items.length,0);
-  assert.deepEqual(failed.coverage.reasons,['OUTPUT_LIMIT']);
+  global.fetch=async(url,opts)=>{calls.push(JSON.parse(opts.body).max_tokens);return new Response(JSON.stringify({choices:[{finish_reason:'length',message:{content:''}}]}));};
+  const second=await f.submit(refs,'honor-cap',input);await f.automation.runJob();
+  const failed=await f.insight('modelJobs.get',{id:second.id});assert.deepEqual(calls,[2048]);assert.equal(failed.status,'failed');assert.equal(failed.error,'OUTPUT_LIMIT');assert.equal(failed.result,undefined);
  }finally{global.fetch=original;}
 });

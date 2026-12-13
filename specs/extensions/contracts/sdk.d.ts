@@ -58,19 +58,28 @@ export interface InsightCoverage {measurement:'client-observed';since:string;rea
 export interface InsightPage<T> {items:T[];nextCursor:string|null;watermark:string;coverage:InsightCoverage}
 export interface ProjectActivity {id:string;projectId:string;type:'conversation.turn.terminal';status:string;occurredAt:string;sourceRef:TurnReference;sourceAvailability:'available'|'unavailable'|'expired'}
 export interface ProjectUsage {id:string;hostRequestId:string;attempt:number;providerRequestId:string|null;projectId:string|null;runId:string|null;turnId:string|null;parentThreadId:string|null;jobId:string|null;providerId:string|null;model:string|null;purpose:'development'|'summary'|'other';origin:string;startedAt:string;finishedAt:string|null;status:'running'|'succeeded'|'failed'|'cancelled'|'unknown';counts:{input:number|null;output:number|null;total:number|null;cachedInput:number|null;reasoningOutput:number|null};quality:'reported'|'unknown';schemaVersion:1;revision:number}
-export interface ProjectSummary {id:string;projectId:string;status:'preparing'|'generating'|'ready'|'partial'|'failed'|'unknown'|'cancelled';createdAt:number;completedBatches:number;totalBatches:number;items:{text:string;sourceRefs:TurnReference[];evidenceStatus:'reported'}[];sourceRefs:TurnReference[];modelRef:{providerId:string;model:string};ruleVersion:string;usageJobIds:string[];usageRecords:ProjectUsage[];coverage:{sourceCount:number;summarizedCount:number;reasons:string[]};blockedReason:string|null}
+export interface ProjectConversationPage {
+ version:1;
+ source:TurnReference & {projectId:string;occurredAt:string};
+ messages:{role:'user'|'assistant';text:string}[];
+ /** Opaque page selector. The next request must use this value unchanged. */
+ nextPage:number|null;
+}
+export interface ProjectModelJob {
+ id:string;projectId:string;status:BackgroundJob['status'];result?:Json;error?:string;usageRecords:ProjectUsage[];
+}
 export interface ProjectInsights {
  /** Only projects currently granted project.activity.read; no filesystem paths. */
  projects:{list():Promise<Project[]>};
  activity:{list(input:ProjectInsightQuery):Promise<InsightPage<ProjectActivity>>};
  usage:{list(input:ProjectInsightQuery & {purpose?:ProjectUsage['purpose'];model?:string}):Promise<InsightPage<ProjectUsage>>};
- summaries:{
-  /** Host-managed opt-in model policy. This API cannot change it. */
-  policy(projectId:string):Promise<{paused:boolean;providerId:string;providerName:string;model:string;dailyLimit:number}>;
-  prepare(input:{projectId:string;turns:TurnReference[];requestKey:string;ruleVersion:string;format?:'general'|'work'|'learning';language:'zh-CN'|'en';modelRef:{providerId:string;model:string}}):Promise<ProjectSummary>;
-  get(id:string):Promise<ProjectSummary>;
+ conversations:{readPage(input:TurnReference & {projectId:string;page?:number}):Promise<ProjectConversationPage>};
+ modelJobs:{
+  policy(projectId:string):Promise<{contractVersion:1;paused:boolean;providerId:string;providerName:string;model:string;dailyLimit:number;maxInputBytes:number}>;
+  submit(input:{projectId:string;requestKey:string;prompt:string;outputSchema:JsonObject;input:Json[];sourceRefs:TurnReference[]}):Promise<ProjectModelJob>;
+  get(input:{projectId:string;id:string}):Promise<ProjectModelJob>;
   /** An in-flight request may become unknown, never automatically retried. */
-  cancel(id:string):Promise<ProjectSummary>;
+  cancel(input:{projectId:string;id:string}):Promise<ProjectModelJob>;
  };
 }
 export interface TurnSnapshot extends TurnReference {projectId:string;status:string;messages:{id:string;role:string;text:string}[]}
@@ -80,7 +89,7 @@ export interface BackgroundJob {id:string;eventKey:string;projectId:string;statu
 export interface BackgroundJobInput {projectId:string;eventKey:string;prompt:string;turns:TurnReference[];outputSchema:JsonObject}
 export interface ExtensionContext {
   /** Probe before using optional localization increments on older hosts. */
-  readonly capabilities: {projectInsights:1;skillLocalization:1;templateLocalization:1;notificationLocalization:1;liveLocalization:1};
+  readonly capabilities: {projectInsights:2;skillLocalization:1;templateLocalization:1;notificationLocalization:1;liveLocalization:1};
   /** Synchronous registration during activate; returning resolves the durable delivery (ACK).
    * At least once: deduplicate effects with eventId. Maximum duration 30 seconds. */
   hooks:{register(handler:string,callback:(event:HookEnvelope,context:{signal:AbortSignal;projectId:string;requestId:string;locale:string})=>void|Promise<void>):Disposable};

@@ -111,31 +111,12 @@ Always inspect `error.effectStatus` as well as `error.code`. `notStarted` means 
 
 ## Related host changes
 
-Workbench layout is host-owned; extensions need no API call to benefit. Summary formats (`general`, `work`, `learning`, default `work`) belong to the separate project-insights summary service, not these four page bridge methods. Do not pass a `format` field to storage or export calls; the SDK's published project-insights types remain the reference for that preview surface.
+Workbench layout is host-owned; extensions need no API call to benefit.
 
-### Summary format example (extension backend)
+### Project Insights v2 (extension backend)
 
-Use the real activation context supplied by the host, not the page client or a fabricated context. The manifest must declare project-scoped `project.summaries.generate`, `conversations.read` and `background.jobs`; the user must grant them for the project and enable its host-managed model policy. Reading activity references separately requires `project.activity.read`. SDK availability checks do not grant these permissions or enable model usage.
+Use the real activation context and require `context.capabilities.projectInsights === 2`. The host exposes project-authorized activity and usage, strict conversation projection, and background model execution. Business prompts, formats, batching, synthesis, draft state, and retries of a failed business operation belong to the extension. Hosts exposing the retired summary orchestration API are not compatible with this version.
 
-```js
-import {getProjectInsights} from '@ambleloft/extension-sdk/project-insights-preview';
-
-async function prepareLearningNotes(context, projectId, turns, requestKey) {
-  const insights = getProjectInsights(context);
-  const policy = await insights.summaries.policy(projectId);
-  if (policy.paused || !policy.providerId || !policy.model) {
-    throw new Error('Enable the project summary model policy in the host first.');
-  }
-  return insights.summaries.prepare({
-    projectId,
-    turns, // 1–100 actual {conversationId, turnId, version} source references
-    requestKey, // persist one key per logical request; reuse for reconciliation
-    ruleVersion: 'learning-notes-v1',
-    format: 'learning',
-    language: 'en',
-    modelRef: {providerId: policy.providerId, model: policy.model},
-  });
-}
-```
-
-`general` organizes topics, decisions and next steps; `work` organizes progress, deliverables and blockers; `learning` organizes concepts, understanding, examples and open questions. Format affects the summary cache identity. Reusing the same request key with changed input is not a new request. Read `summaries.get(id)` to reconcile job state; receiving a job does not mean generation succeeded. Results may be partial, failed, unknown or cancelled. Generated items are reported evidence, not independently verified facts. The host checks source versions, project access, model policy and limits; this API does not expose raw source messages or allow callers to bypass policy. Do not automatically retry an unknown generation outcome.
+- `activity.list` discovers frozen turn references and timestamps; a reference is not an authorization grant. `conversations.readPage({projectId, ...sourceRef, page})` verifies current project ownership and `conversations.read` on every read. Start with `page:0` and use `nextPage` unchanged until null. Output contains only text authored by users or explicitly final assistant text, with inline reasoning stripped. It never contains tools, reasoning, progress, or attachment contents. Assistant pages whose provenance predates the strict projection are omitted rather than treated as final.
+- `modelJobs.policy(projectId)` identifies the user-configured provider/model and the input size cap. Processing needs the project-scoped `project.summaries.generate` opt-in, `conversations.read`, `background.jobs`, and `project.usage.read`. Discovery separately requires `project.activity.read`. The project permission identifier remains stable, but no longer implies a platform summary workflow.
+- `modelJobs.submit({projectId, requestKey, prompt, outputSchema, input, sourceRefs})` starts a bounded, schema-checked inference without tools or chat writes. Scope extension-owned input to the projected source text or extension-owned derived data; never forward unrelated contents. The project and refs are rechecked before dispatch. The same key and payload identify the same job; changed input under the same key conflicts. `modelJobs.get({projectId,id})` returns job/usage status and sanitized failure codes when available; `modelJobs.cancel({projectId,id})` marks an uncertain already-sent request as unknown, not canceled. Do not retry an unknown business outcome automatically.

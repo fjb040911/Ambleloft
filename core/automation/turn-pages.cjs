@@ -1,6 +1,6 @@
 // These pages are an immutable projection of user messages and assistant replies.
 // The parent snapshot owns the retention deadline and access checks.
-const {isText,storedText}=require('../../electron/stored-json.cjs');
+const {isText}=require('../../electron/stored-json.cjs');
 const PAGE_BYTES=32*1024;
 const schema=`
 CREATE TABLE IF NOT EXISTS automation_turn_pages(
@@ -8,13 +8,13 @@ CREATE TABLE IF NOT EXISTS automation_turn_pages(
  PRIMARY KEY(conversation_id,turn_id,version,page),
  FOREIGN KEY(conversation_id,turn_id,version) REFERENCES automation_turns(conversation_id,turn_id,version) ON DELETE CASCADE);
 `;
-const visible=m=>!m.kind&&(m.role==='user'||(m.role==='assistant'&&(!m.phase||m.phase==='final_answer')));
-function* pieces(value){
+const visible=m=>!m.kind&&(m.role==='user'||(m.role==='assistant'&&m.phase==='final_answer'));
+function* pieces(value,chunkSize=4096){
  const parts=isText(value)?value.chunks():[value||''];
  let carry='';
  for(const part of parts){
   for(let at=0;at<part.length;){
-   const end=Math.min(part.length,at+4096);
+   const end=Math.min(part.length,at+chunkSize);
    let text=carry+part.slice(at,end);carry='';at=end;
    if(/[\uD800-\uDBFF]/.test(text.at(-1))){carry=text.at(-1);text=text.slice(0,-1);}
    if(text)yield text;
@@ -67,21 +67,25 @@ function freezePages(db,header,messages,now){
  const args=[header.conversationId,header.turnId,header.version];
  db.prepare('INSERT INTO automation_turns VALUES (?,?,?,?,?,?)').run(...args,header.projectId,now,JSON.stringify(header));
  const pageCount=writePages(db,header,messages);
- db.prepare('UPDATE automation_turns SET data=? WHERE conversation_id=? AND turn_id=? AND version=?').run(JSON.stringify({...header,pageCount}),...args);
+ db.prepare('UPDATE automation_turns SET data=? WHERE conversation_id=? AND turn_id=? AND version=?').run(JSON.stringify({...header,pageCount,messageProjection:1}),...args);
 }
-function canRecover(db,runId,turnId){
- return !!db.prepare("SELECT 1 FROM run_items WHERE run_id=? AND collection='messages' AND item_key=? AND turn_key=? AND json_extract(data,'$.role')='user'").get(runId,turnId,turnId);
-}
-function* retainedMessages(db,runId,turnId){
- const field='["text"]';
- const rows=db.prepare(`SELECT i.item_key,i.data,t.length FROM run_items i LEFT JOIN run_texts t ON
-  t.run_id=i.run_id AND t.collection=i.collection AND t.item_key=i.item_key AND t.field=?
-  WHERE i.run_id=? AND i.collection='messages' AND i.turn_key=? ORDER BY i.position`);
- for(const row of rows.iterate(field,runId,turnId)){
-  const m=JSON.parse(row.data);
-  if(!visible(m))continue;
-  if(row.length!=null)m.text=storedText(db,[runId,'messages',row.item_key,field]);
-  yield m;
+function* projectMessages(messages,{trustedPage=false,legacyPage=false}={}){
+ for(const m of messages){
+  if(!m||typeof m.text!=='string'||(!visible(m)&&!(trustedPage&&!m.kind&&m.role==='assistant'))||(legacyPage&&m.role!=='user'))continue;
+  const text=m.role==='assistant'&&!trustedPage?[...withoutReasoning(pieces(m.text))].join(''):m.text;
+  if(text&&(trustedPage||legacyPage||text.trim()))yield {id:m.id,role:m.role,text};
  }
 }
-module.exports={schema,visible,freezePages,canRecover,retainedMessages,PAGE_BYTES};
+// Never split a UTF-16 surrogate pair. Page size is measured as JSON bytes so
+// Unicode and escaping cannot bypass the wire limit.
+function projectedPages(messages){
+ const limit=12*1024,pages=[];let page=[],bytes=2;
+ for(const {role,text} of messages)for(const part of pieces(text,1024)){
+  const item={role,text:part},size=Buffer.byteLength(JSON.stringify(item))+1;
+  if(page.length&&bytes+size>limit){pages.push(page);page=[];bytes=2;}
+  page.push(item);bytes+=size;
+ }
+ if(page.length||!pages.length)pages.push(page);
+ return pages;
+}
+module.exports={schema,freezePages,projectMessages,projectedPages};
