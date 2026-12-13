@@ -1,5 +1,6 @@
 const {generate}=require('./provider.cjs');
 const fail=code=>{throw Object.assign(Error(code),{code});};
+const SUMMARY_FAILURES=new Set(['OUTPUT_LIMIT','CONTEXT_LIMIT','INVALID_OUTPUT','MODEL_REFUSAL','PROVIDER_RATE_LIMIT']);
 class AutomationService{
  constructor({database,extensions,providers,generate:request=generate}){this.database=database;this.extensions=extensions;this.providers=providers;this.request=request;this.controllers=new Map();}
  async initialize(){await this.database.call('automationRecover');this.timer=setInterval(()=>this.tick(),1000);this.timer.unref?.();this.tick();}
@@ -41,8 +42,12 @@ class AutomationService{
   if(this.closed){await this.database.call('automationReleaseJob',{id:job.id});return;}
   const {abort}=owner;const timeout=setTimeout(()=>abort.abort(),120000);
   let outcome;
-  try{const result=await this.request(config,{...job,usageScope:{projectId:job.projectId,jobId:job.id,purpose:job.summaryJobId?'summary':'other',origin:'background'}},abort.signal);if(!await this.extensions.packages.validateValue(job.outputSchema,result))outcome={status:'failed',error:'INVALID_OUTPUT'};else outcome={status:'succeeded',result};}
-  catch(error){outcome={status:error.definitive?'failed':'unknown',error:error.definitive?(error.message==='INVALID_OUTPUT'?'INVALID_OUTPUT':'PROVIDER_REJECTED'):'OUTCOME_UNKNOWN'};}
+  try{const result=await this.request(config,{...job,...(job.summaryJobId?{budgetProfile:'project-summary',retryOutputLimit:true}:{}),usageScope:{projectId:job.projectId,jobId:job.id,purpose:job.summaryJobId?'summary':'other',origin:'background'}},abort.signal);if(!await this.extensions.packages.validateValue(job.outputSchema,result))outcome={status:'failed',error:'INVALID_OUTPUT'};else outcome={status:'succeeded',result};}
+  catch(error){
+   // Keep stable, actionable summary failures; never expose provider error text.
+   const safe=error.message==='INVALID_OUTPUT'||job.summaryJobId&&SUMMARY_FAILURES.has(error.message);
+   outcome={status:error.definitive?'failed':'unknown',error:error.definitive?(safe?error.message:'PROVIDER_REJECTED'):'OUTCOME_UNKNOWN'};
+  }
   finally{clearTimeout(timeout);delete owner.usingProviderId;}
   await this.database.call('automationFinishJob',{id:job.id,...outcome});
  }

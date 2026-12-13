@@ -122,6 +122,8 @@ class ProjectInsightsService{
   // Every node has a deterministic event key so polling after restart reuses it.
   let level=leafItems,depth=0,ready=0,total=0,mergeStatus='ready';
   const mergeNodes={...root.mergeNodes};
+  const reasons=new Set();
+  const jobIds=new Set();
   while(level.length>1){
    const next=[];
    for(let i=0;i<level.length;i+=4){
@@ -154,6 +156,8 @@ class ProjectInsightsService{
      const current=await this.database.call('insightsSummaryUpdate',{context,id:root.id,mergeNodes});
      if(['cancelled','unknown'].includes(current.status))await this.database.call('automationCancelJob',{context,id:job.id});
     }
+    jobIds.add(job.id);
+    if(job.error)reasons.add(job.error);
     if(job.status==='succeeded'){
      ready++;next.push(job.result.items.map(item=>({text:item.text,evidenceStatus:'reported',sourceRefs:item.sourceIndexes.map(i=>{const {conversationId,turnId,version}=input[i];return {conversationId,turnId,version};})})));
     }else{if(!['queued','running'].includes(job.status))mergeStatus=job.status==='unknown'?'unknown':'partial';next.push(null);}
@@ -161,7 +165,7 @@ class ProjectInsightsService{
    level=next;depth++;
   }
   if(!level[0]&&mergeStatus==='ready')mergeStatus='generating';
-  return {items:level[0]||leafItems.flat(),ready,total,status:mergeStatus};
+  return {items:level[0]||leafItems.flat(),ready,total,status:mergeStatus,reasons:[...reasons],jobIds:[...jobIds]};
  }
  async view(context,root){
   const jobs=await Promise.all(root.children.map(id=>this.database.call('automationGetJob',{context,id})));
@@ -176,12 +180,16 @@ class ProjectInsightsService{
   let status=root.status;
   if(!['cancelled','unknown'].includes(status))status=jobs.some(j=>['queued','running'].includes(j.status))||jobs.length<root.batches.length?'generating':jobs.some(j=>j.status==='unknown')?'unknown':completed===root.batches.length?'ready':completed?'partial':'failed';
   let total=root.batches.length,done=completed,phase='summarizing';
+  const reasons=new Set(jobs.flatMap(j=>j.error?[j.error]:[]));
+  const usageJobIds=new Set([...root.children,...Object.values(root.mergeNodes||{})]);
   if(root.ruleVersion==='ai-work-log-v3'&&root.batches.length>1&&status==='ready'){
    phase='merging';const merged=await this.combine(context,root,leafItems);
    status=merged.status;items=merged.items;done+=merged.ready;total+=merged.total;
+   for(const reason of merged.reasons)reasons.add(reason);
+   for(const id of merged.jobIds)usageJobIds.add(id);
   }
   const policy=await this.database.call('insightsSummaryPolicy',{context,projectId:root.projectId});
-  return {id:root.id,projectId:root.projectId,status,phase,createdAt:root.createdAt,completedBatches:done,totalBatches:total,items,sourceRefs:root.refs,modelRef:root.modelRef,ruleVersion:root.ruleVersion,usageJobIds:[...root.children,...Object.values(root.mergeNodes||{})],usageRecords:await this.database.call('insightsSummaryUsage',{context,id:root.id}),coverage:{sourceCount:root.refs.length,summarizedCount:root.refs.length-new Set(root.batches.flatMap((parts,i)=>jobs[i]?.status==='succeeded'?[]:parts.map(sourceIndex))).size,reasons:jobs.filter(j=>j.error).map(j=>j.error)},blockedReason:policy.paused?'POLICY_PAUSED':policy.model!==root.modelRef.model||policy.providerId!==root.modelRef.providerId?'MODEL_CHANGED':jobs.some(j=>j.status==='queued')?'QUEUED_OR_DAILY_BUDGET':null};
+  return {id:root.id,projectId:root.projectId,status,phase,createdAt:root.createdAt,completedBatches:done,totalBatches:total,items,sourceRefs:root.refs,modelRef:root.modelRef,ruleVersion:root.ruleVersion,usageJobIds:[...usageJobIds],usageRecords:await this.database.call('insightsSummaryUsage',{context,id:root.id}),coverage:{sourceCount:root.refs.length,summarizedCount:root.refs.length-new Set(root.batches.flatMap((parts,i)=>jobs[i]?.status==='succeeded'?[]:parts.map(sourceIndex))).size,reasons:[...reasons]},blockedReason:policy.paused?'POLICY_PAUSED':policy.model!==root.modelRef.model||policy.providerId!==root.modelRef.providerId?'MODEL_CHANGED':jobs.some(j=>j.status==='queued')?'QUEUED_OR_DAILY_BUDGET':null};
  }
 }
 module.exports={ProjectInsightsService,outputSchema};

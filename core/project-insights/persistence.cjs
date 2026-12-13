@@ -98,7 +98,16 @@ function persistence(db,transaction,check,automation){
    const old=parse(db.prepare('SELECT data FROM project_summaries WHERE extension_id=? AND request_key=?').get(context.id,input.requestKey));
    if(old){if(old.cacheKey!==input.cacheKey)fail('CONFLICT');return summaryRead(context,old.id);}
    const cached=parse(db.prepare('SELECT data FROM project_summaries WHERE extension_id=? AND cache_key=? AND created>=? ORDER BY created DESC LIMIT 1').get(context.id,input.cacheKey,Date.now()-CACHE_RETENTION));
-   if(cached){const jobs=cached.children.map(id=>parse(db.prepare('SELECT data FROM automation_jobs WHERE id=?').get(id)));const retryable=cached.status==='cancelled'||jobs.length===cached.batches.length&&jobs.every(j=>j&&['failed','cancelled'].includes(j.status));if(!retryable)return summaryRead(context,cached.id);}
+   if(cached){
+    const ids=[...cached.children,...Object.values(cached.mergeNodes||{})];
+    const jobs=ids.map(id=>parse(db.prepare('SELECT data FROM automation_jobs WHERE id=?').get(id)));
+    // A new request key is an explicit regenerate, not a replay of a live or
+    // uncertain job. Keep the original record while allowing terminal partials.
+    const terminalFailure=cached.children.length===cached.batches.length
+     && jobs.every(j=>j&&['succeeded','failed','cancelled'].includes(j.status))
+     && jobs.some(j=>['failed','cancelled'].includes(j.status));
+    if(cached.status!=='cancelled'&&!terminalFailure)return summaryRead(context,cached.id);
+   }
    if(db.prepare('SELECT count(*) n FROM project_summaries WHERE extension_id=?').get(context.id).n>=500)fail('QUOTA_EXCEEDED');
    if(input.refs.some(ref=>source(input.projectId,ref)!=='available'))fail('SOURCE_EXPIRED');
    const job={...input,id:randomUUID(),extensionId:context.id,generation:context.generation,createdAt:Date.now(),children:[],status:'preparing'};

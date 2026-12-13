@@ -88,3 +88,56 @@ test('summary references identify outer turns, reject message indexes and expose
  f.automation.request=async()=>({items:[{text:'Wrong source reference',sourceIndexes:[1]}]});await f.automation.runJob();
  const result=await f.insights.forExtension(f.context,'summaries.get',{id:root.id});assert.equal(result.status,'failed');assert.equal(result.items.length,0);assert.ok(result.coverage.reasons.includes('INVALID_OUTPUT'));
 });
+
+test('DeepSeek log summary regains output headroom once and respects configured account limits',async t=>{
+ const f=await fixture(t),refs=await f.commit(15),model='deepseek-flash';
+ let effectiveLimits={maxOutputTokens:12000};
+ f.providers.list=async()=>({providers:[{id:'provider',models:[model]}]});
+ f.providers.secret=async()=>({id:'provider',baseUrl:'https://worklog-summary.invalid/v1',protocol:'chat',model,effectiveLimits});
+ await f.automation.manage({id,action:'policy',policy:{paused:false,providerId:'provider',model,dailyLimit:20}});
+ f.automation.request=require('../core/automation/provider.cjs').generate;
+ const read=root=>f.insights.forExtension(f.context,'summaries.get',{id:root.id});
+ const prepare=requestKey=>f.insights.forExtension(f.context,'summaries.prepare',{projectId:'p',turns:refs,requestKey,ruleVersion:'ai-work-log-v3',language:'zh-CN',modelRef:{providerId:'provider',model}});
+ const calls=[];
+ const original=global.fetch;
+ try{
+  global.fetch=async(url,opts)=>{
+   assert.equal(url,'https://worklog-summary.invalid/v1/chat/completions');
+   const body=JSON.parse(opts.body);
+   calls.push(body.max_tokens);
+   const success=calls.length===2||calls.length===3;
+   return new Response(JSON.stringify({choices:[{finish_reason:success?'stop':'length',message:{content:success?'{"items":[{"text":"完整摘要","sourceIndexes":[0]}]}':'{"items":'}}],usage:{prompt_tokens:20,completion_tokens:body.max_tokens,total_tokens:20+body.max_tokens}}));
+  };
+  let report=await prepare('15-sources');assert.equal(report.totalBatches,2);
+  await f.automation.runJob();await f.automation.runJob();
+  report=await read(report);
+  assert.equal(report.phase,'merging');assert.equal(report.status,'generating');assert.equal(report.usageJobIds.length,3);
+  // Exhaust the merge twice; completed batch notes must remain reviewable.
+  await f.automation.runJob();
+  const merged=await read(report);
+  assert.deepEqual(calls,[8192,12000,8192,8192,12000]);
+  assert.equal(merged.status,'partial');
+  assert.deepEqual(merged.coverage.reasons,['OUTPUT_LIMIT']);
+  assert.equal(merged.items.length,2);
+  assert.equal(merged.items[0].text,'完整摘要');
+  assert.equal((await prepare('15-sources')).id,merged.id);
+  // An explicit re-generation does not return the terminal partial cached result.
+  const regenerated=await prepare('15-sources-new');
+  assert.notEqual(regenerated.id,merged.id);
+  assert.equal((await read(merged)).status,'partial');
+  await f.insights.forExtension(f.context,'summaries.cancel',{id:regenerated.id});
+  // An explicit lower provider cap must not be silently exceeded or retried.
+  effectiveLimits={maxOutputTokens:2048};calls.length=0;
+  global.fetch=async(url,opts)=>{
+   calls.push(JSON.parse(opts.body).max_tokens);
+   return new Response(JSON.stringify({choices:[{finish_reason:'length',message:{content:''}}]}));
+  };
+  const capped=await prepare('configured-cap');
+  await f.automation.runJob();await f.automation.runJob();
+  const failed=await read(capped);
+  assert.deepEqual(calls,[2048,2048]);
+  assert.equal(failed.status,'failed');
+  assert.equal(failed.items.length,0);
+  assert.deepEqual(failed.coverage.reasons,['OUTPUT_LIMIT']);
+ }finally{global.fetch=original;}
+});
