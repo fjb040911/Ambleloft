@@ -21,7 +21,7 @@ async function setup(page:Page,kind:'skill'|'extension'='skill'){
   };
  },{kind});await page.goto('/');
 }
-async function begin(page:Page){await page.getByRole('combobox',{name:'当前项目'}).click();await page.getByRole('option',{name:'创建试验'}).click();await page.locator('.activity-rail').getByRole('button',{name:'扩展',exact:true}).click();await page.getByRole('button',{name:'技能与扩展',exact:true}).click();await page.getByRole('button',{name:'创建技能 / 扩展',exact:true}).click();await page.getByRole('button',{name:'填入聊天输入框',exact:true}).click();await page.getByRole('button',{name:'发送任务',exact:true}).click();await expect(page.getByLabel('创建进度', {exact:true})).toBeVisible();}
+async function begin(page:Page){await page.getByRole('combobox',{name:'当前项目'}).click();await page.getByRole('option',{name:'创建试验'}).click();await page.locator('.activity-rail').getByRole('button',{name:'扩展',exact:true}).click();await page.getByRole('button',{name:'创建工具',exact:true}).click();await page.getByRole('button',{name:'填入聊天输入框',exact:true}).click();await page.getByRole('button',{name:'发送任务',exact:true}).click();await expect(page.getByLabel('创建进度', {exact:true})).toBeVisible();}
 test('single center creation entry preserves draft and never sends on click',async({page})=>{
  await setup(page);await expect(page.getByRole('button',{name:'创建技能 / 扩展',exact:true})).toHaveCount(0);
  await page.getByRole('combobox',{name:'当前项目'}).click();await page.getByRole('option',{name:'创建试验'}).click();

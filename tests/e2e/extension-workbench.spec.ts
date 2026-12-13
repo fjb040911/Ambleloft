@@ -28,7 +28,7 @@ test('rail changes sidebar; direct pages, repeated clicks and manager return pre
  await setup(page);await rail(page).click();await expect(entries(page).locator('.extension-nav-row')).toHaveCount(2);await expect(page.getByRole('region',{name:'我的项目'})).toBeHidden();
  await expect(entries(page).locator('.extension-nav-row svg')).toHaveCount(0);await expect(page.locator('.toolbar .toolbar-title')).toHaveText('售后服务');await expect.poll(async()=>(await opens(page)).length).toBe(1);
  await rail(page).click();await rail(page).click();expect((await opens(page)).length).toBe(1);
- await page.getByRole('button',{name:'技能与扩展',exact:true}).click();await page.getByRole('tab',{name:'发现',exact:true}).click();await expect(page.locator('.store-feature')).toBeVisible();
+ await page.getByRole('button',{name:'技能与扩展',exact:true}).click();await page.getByRole('tab',{name:'发现',exact:true}).click();await expect(page.getByRole('heading',{name:'工具市场'})).toBeVisible();
  await page.locator('.activity-rail').getByRole('button',{name:'任务',exact:true}).click();await rail(page).click();await expect(page.getByRole('tab',{name:'发现',exact:true})).toHaveAttribute('aria-selected','true');
  await entries(page).getByRole('button',{name:'售后服务',exact:true}).click();await expect(page.locator('.toolbar .toolbar-title')).toHaveText('售后服务');
  await entries(page).getByRole('searchbox').fill('设备');await expect(entries(page).locator('.extension-nav-row')).toHaveCount(1);await entries(page).getByRole('searchbox').fill('');
@@ -59,7 +59,16 @@ test('classic layout and late inventory show home entries only; new installs syn
 });
 
 test('English empty workspace and keyboard navigation remain clear at narrow widths',async({page})=>{
- await setup(page,{language:'en'});await page.evaluate(()=>{const f=(window as any).__fixture;f.entries.splice(0);f.emit();});await page.setViewportSize({width:650,height:850});await page.locator('.activity-rail').getByRole('button',{name:'Extensions',exact:true}).click();await expect(page.getByRole('dialog',{name:'Main navigation'})).toBeVisible();await page.keyboard.press('Escape');await expect(page.getByText('Your business tools, in one workspace',{exact:true})).toBeVisible();await page.getByRole('button',{name:'Discover tools',exact:true}).click();await expect(page.locator('.store-feature')).toBeVisible();await page.screenshot({path:'test-results/extension-workbench-empty-en.png'});
+ await setup(page,{language:'en'});
+ await page.evaluate(()=>{const f=(window as any).__fixture;f.entries.splice(0);f.emit();});
+ await page.setViewportSize({width:650,height:850});
+ await page.locator('.activity-rail').getByRole('button',{name:'Extensions',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Tool marketplace'})).toBeVisible();
+ await expect(page.getByRole('tab',{name:'Discover',exact:true})).toHaveAttribute('aria-selected','true');
+ await expect(page.getByRole('dialog',{name:'Main navigation'})).toBeHidden();
+ await expect(page.getByRole('button',{name:'Create a tool',exact:true})).toBeInViewport();
+ expect(await page.locator('.skill-extension-center').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ await page.screenshot({path:'test-results/extension-workbench-empty-en.png'});
 });
 
 test('global search opens a business page directly',async({page})=>{
