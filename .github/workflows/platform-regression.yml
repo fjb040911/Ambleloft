@@ -50,6 +50,8 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
           node -e 'const assert=require("node:assert/strict"); assert.equal(require("./package.json").version,process.env.CANDIDATE_VERSION); const os={win32:"windows",darwin:"macos",linux:"linux"}; assert.equal(os[process.platform]+"-"+process.arch,process.env.EXPECTED_PLATFORM)'
+      - name: Prepare bundled engine for integration tests
+        run: npm run engine:prepare
       - name: Validate artifacts, model switching, permissions and workspace portability
         run: node --test --test-concurrency=2 tests/artifacts.test.cjs tests/runtime.test.cjs tests/model-switch.test.cjs tests/permission-switch.test.cjs tests/model-engine.test.cjs tests/permission-engine.test.cjs tests/updates.test.cjs tests/extension-packages.test.cjs tests/extension-hosts.test.cjs tests/file-applications.test.cjs tests/terminal.test.cjs tests/storage-management.test.cjs tests/historical-reasoning.test.cjs tests/save-recovery.test.cjs tests/attachment-pdf.test.cjs tests/office-preview.test.cjs tests/chat-budget.test.cjs tests/provider-stream.test.cjs tests/workforce-discussion-host.test.cjs tests/workforce-plans.test.cjs tests/conversation-data.test.cjs tests/project-insights.test.cjs tests/automation.test.cjs tests/workspace-resources.test.cjs
       - name: Prepare browser
