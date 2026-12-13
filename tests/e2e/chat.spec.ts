@@ -2445,22 +2445,51 @@ for(const scenario of ['direct','worker','reduced motion'] as const)test(`short 
   const w=window as any,r=w.__demoRun;
   r.status='running';r.approvals=[];r.tools=[];r.messages=[r.messages[0]];
   if(worker)r.messages.push({id:'plan',role:'assistant',phase:'commentary',text:'核对项目里的文件。'});
-  r.messages.push({id:'result',role:'assistant',agentRole:worker?undefined:'conversation',phase:'final_answer',text:'三个文件都已核对。'});
+  r.messages.push({id:'result',role:'assistant',agentRole:worker?undefined:'conversation',phase:'final_answer',text:'**三个文件**都已核对。'});
   w.__emit();
  },worker);
- const answer=page.locator('[data-answer-id="result"] p');
+ // The lazy plain-text preview also has a paragraph. Observe the rendered
+ // answer so the preview handoff cannot be mistaken for a completion remount.
+ const answer=page.locator('[data-answer-id="result"] p').filter({has:page.locator('strong')});
  await expect(answer).toBeInViewport();
- const positions=await answer.evaluate(async paragraph=>{
+ await page.evaluate(()=>document.fonts.ready);
+ const positions=await answer.evaluate(async (paragraph,animateFold)=>{
   const top=()=>{if(!paragraph.isConnected)throw Error('Answer paragraph was remounted');return paragraph.getBoundingClientRect().top;};
   const samples=[top()],w=window as any;
+  const article=paragraph.closest<HTMLElement>('[data-answer-id]')!;
+  let fold:Animation|undefined;
+  const animate=article.animate;
+  if(animateFold){
+   article.animate=function(keyframes,options){
+    const animation=animate.call(this,keyframes,options);
+    if(Array.isArray(keyframes)&&keyframes.some(frame=>'paddingBlockStart' in frame)){
+     animation.pause();
+     animation.currentTime=0;
+     fold=animation;
+    }
+    return animation;
+   };
+  }
   w.__demoRun.status='completed';w.__emit();
   const start=performance.now();
   while(performance.now()-start<500){
    await new Promise(requestAnimationFrame);
+   if(!animateFold)samples.push(top());
+   if(fold)break;
+  }
+  if(animateFold){
+   if(!fold)throw Error('Expected the trace to fold with an animation');
+   const duration=fold.effect!.getComputedTiming().duration as number;
+   // Sample equal animation-time intervals even if the CI renderer drops frames.
+   for(let step=0;step<=12;step++){
+    fold.currentTime=duration*step/12;
+    samples.push(top());
+   }
+   fold.finish();
    samples.push(top());
   }
   return samples;
- });
+ },scenario==='worker');
  const maxStep=Math.max(...positions.slice(1).map((value,i)=>Math.abs(value-positions[i])));
  if(worker){
   expect(positions[0]-positions.at(-1)!).toBeGreaterThan(10);
