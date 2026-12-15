@@ -1,0 +1,208 @@
+{
+  "scenario": "Ambleloft isolated ordinary chat",
+  "revision": "R5",
+  "driverSha256": "0d3fb4ae9a1bc4747ffd97362cd81183801d4024fdf622052ad51b90e5e6cd98",
+  "backend": "windows-mcp",
+  "model": "glm-5.4",
+  "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+  "prompt": "给我看字符映射表的高级查看界面",
+  "status": "completed",
+  "answer": "已完成：字符映射表（窗口已打开在前台）里的“高级查看(V)”复选框已勾选，窗口中现在显示了高级查看面板，包括“分组依据(G)”“字符集(T)”等下拉选项。\n\n如果你还需要切换字体、分组方式或字符集，告诉我即可。",
+  "submitted": true,
+  "requests": [
+    {
+      "status": 200,
+      "images": 0,
+      "error": null
+    },
+    {
+      "status": 200,
+      "images": 0,
+      "error": null
+    },
+    {
+      "status": 200,
+      "images": 0,
+      "error": null
+    },
+    {
+      "status": 200,
+      "images": 1,
+      "error": null
+    },
+    {
+      "status": 200,
+      "images": 2,
+      "error": null
+    }
+  ],
+  "requestCount": 5,
+  "requestsWithImages": 2,
+  "imageEntries": 3,
+  "calls": [
+    {
+      "tool": "computer_use_open_app",
+      "action": null,
+      "requestImage": false,
+      "durationMs": 2,
+      "code": null,
+      "readback": {
+        "state": null,
+        "displayed": false,
+        "verification": null
+      },
+      "targetCandidates": [],
+      "advancedFields": [],
+      "result": {
+        "reused": null,
+        "dispatched": null,
+        "backend": null,
+        "items": 0,
+        "images": 0,
+        "windowImage": false
+      }
+    },
+    {
+      "tool": "computer_use_open_app",
+      "action": null,
+      "requestImage": false,
+      "durationMs": 3250,
+      "code": null,
+      "readback": {
+        "state": null,
+        "displayed": false,
+        "verification": null
+      },
+      "targetCandidates": [
+        {
+          "label": "高级查看",
+          "role": "UIA CheckBox",
+          "interaction": "navigate",
+          "checked": false,
+          "hasRef": true
+        }
+      ],
+      "advancedFields": [],
+      "result": {
+        "reused": true,
+        "dispatched": null,
+        "backend": "windows-mcp",
+        "items": 10,
+        "images": 1,
+        "windowImage": false
+      }
+    },
+    {
+      "tool": "computer_use_app_window",
+      "action": "navigate",
+      "requestImage": false,
+      "durationMs": 12942,
+      "code": null,
+      "readback": {
+        "state": "changed",
+        "displayed": false,
+        "verification": "checked"
+      },
+      "targetCandidates": [
+        {
+          "label": "高级查看",
+          "role": "UIA CheckBox",
+          "checked": true,
+          "hasRef": false
+        }
+      ],
+      "advancedFields": [
+        {
+          "label": "分组依据(G):",
+          "role": "UIA ComboBox"
+        },
+        {
+          "label": "字符集(T):",
+          "role": "UIA ComboBox"
+        }
+      ],
+      "result": {
+        "reused": null,
+        "dispatched": true,
+        "backend": "windows-mcp",
+        "items": 14,
+        "images": 1,
+        "windowImage": false
+      }
+    }
+  ],
+  "dispatchedActions": 1,
+  "navigationMs": 12942,
+  "approvalRequests": 0,
+  "approvalClicks": 0,
+  "takeovers": 0,
+  "guardDenials": 0,
+  "barEvents": [
+    {
+      "kind": "phase",
+      "value": "opening"
+    },
+    {
+      "kind": "phase",
+      "value": "observing"
+    },
+    {
+      "kind": "phase",
+      "value": "thinking"
+    },
+    {
+      "kind": "phase",
+      "value": "acting"
+    },
+    {
+      "kind": "phase",
+      "value": "verifying"
+    },
+    {
+      "kind": "phase",
+      "value": "thinking"
+    },
+    {
+      "kind": "closed"
+    }
+  ],
+  "independent": {
+    "source": "Win32 BM_GETCHECK and UIA",
+    "sameWindow": true,
+    "before": 0,
+    "after": 1,
+    "fields": [
+      {
+        "role": "ControlType.Pane",
+        "label": "字符集(T):"
+      },
+      {
+        "role": "ControlType.Pane",
+        "label": "转到 Unicode(U):"
+      },
+      {
+        "role": "ControlType.Pane",
+        "label": "分组依据(G):"
+      },
+      {
+        "role": "ControlType.Pane",
+        "label": "搜索(E):"
+      },
+      {
+        "role": "ControlType.Pane",
+        "label": "搜索(R)"
+      }
+    ]
+  },
+  "cleanup": {
+    "grantRevoked": true,
+    "targetStopped": true,
+    "privateKeyRemoved": true,
+    "ciphertextRemoved": true
+  },
+  "screenshot": {
+    "file": "charmap-advanced.jpg",
+    "source": "independently captured final Character Map window",
+    "sha256": "6ec126537bfbcac2314b1f4dad59151249603aae8654f25547de1f0fe37af567"
+  }
+}

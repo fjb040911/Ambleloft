@@ -7,6 +7,7 @@ const {receipt:hostReceipt}=require('./verification-receipt.cjs');
 const {imageInputCapability}=require('../../electron/model-capabilities.cjs');
 const {detailPage,comparePages}=require('./reading-page.cjs');
 const {allowedDiagnostics}=require('../terminal/diagnostic-policy.cjs');
+const actionsPolicy=require('./desktop-actions.cjs');
 const {desktopBackend}=require('./desktop-backend.cjs');
 const {nativeDriver}=require('./native-driver.cjs');
 const {executablePath}=require('./capabilities.cjs');
@@ -32,23 +33,33 @@ function displayedDestination(task,titles){
   const normalize=s=>s.normalize('NFKC').toLowerCase().trim();
   const clause=normalize(task).replace(/[。.!！]+$/u,'').split(/[,;。；，]|然后|再(?=打开|显示)|\band then\b/u).at(-1).trim();
   const wanted=clause.match(/^(?:请)?(?:打开|显示|展示)\s*(.+?)(?:给我看|让我看看|给我看看)[。.!！]?$/u)
+    ||clause.match(/^(?:请)?(?:给我看|让我看看)\s*(.+?)$/u)
     ||clause.match(/^(?:please )?show (?:me )?(?:the )?(.+?)[.!]?$/u);
   if(wanted)return titles.find(title=>normalize(title)===normalize(wanted[1]));
 }
 const {requestedTarget,matchTarget,namedNavigationPolicy}=require('./named-target.cjs');
 const {desktopTools}=require('./desktop-tools.cjs');
 const tools=desktopTools(process);
-function createAppTask(runtime,context,app,approve,current){
+function createAppTask(runtime,context,app,approve,current,phase=()=>{},controlsVisible=()=>false){
+  const {fingerprint,readStable,preview,requestedPage,selectionDestination,scrollGuard}=require('./desktop-progress.cjs');
+  const scrolls=scrollGuard();
+  let prior,windowPreview,expected,geometry,observedAt,readOnly=false;
+  const canShare=()=>!!revision && grants.read(key)?.windowImages===true && imageInputCapability(context.config)==='supported';
   const windowsHost=process.platform==='win32';
   const backend=desktopBackend(process);
   const windowsMcp=backend==='windows-mcp';
+  const extended=process.platform==='darwin'||windowsMcp;
   const mcp=windowsMcp?{creationSent:false,unknown:false,visitedMenus:new Set()}:null;
   let selected,key,revision,driver,bound,token,refs=new Map(),closed=false;
+  let listedWindows=new Set();
   let namedTarget,openedItem,navigationStopped=false,allowedAppsListed=false;
   let previousWindowsView, lastAutomaticVisualView;
   let previousWords=[],observedPage,observation=0;
+  let filled=false;
   const userTask=context.run.messages?.find(m=>m.id===context.turnKey&&m.role==='user')?.text||'';
   const requestedCreation=creationType(userTask);
+  const finalWindow=extended && !requestedCreation ? require('./window-goal.cjs').windowGoal(userTask) : undefined;
+  const ordered=extended && !requestedCreation ? require('./ordered-views.cjs').orderedViews(userTask,context.desktopIntent) : undefined;
   const creationClicks=new Set();
   let dialogActive=false,typedCreationWindow,windowsChooser,blankAttempted=false;
   let windowsTypeAttempted=false,windowsTemplateWindow;
@@ -63,18 +74,22 @@ function createAppTask(runtime,context,app,approve,current){
     if(bound && !view && !closed)actions.add('observe');
     for(const item of view?.items||[]){
       if(!item.ref)continue;
+      if(item.actions){for(const name of item.actions)actions.add(name);continue;}
       if(item.interaction==='list row' || item.interaction==='navigate' || navigationActions.has(item.interaction))actions.add('navigate');
-      else actions.add('click');
+      else actions.add(item.interaction==='fill'?'fill':'click');
     }
     if(view?.pane?.scrollDownRef)actions.add('scroll');
     if(view?.queryRef)actions.add('runQuery');
+    if(view?.keyboard)actions.add('pressKey');
+    if(extended && view?.windowId && !queryAttempted && !dialogActive && canShare() && !view.allowedActions?.length)actions.add('inspectRegion');
+    if(readOnly||mcp?.unknown){actions.clear();actions.add('observe');}
     const visualText=view?.items?.some(item=>item.kind==='visible text');
     const window=view?.windowId!=null?{id:view.windowId,title:view.title??bound?.name}:
       !view?.windows && bound?{id:bound.id,title:bound.name}:null;
     const stage=view?.displayedDestination?'destinationObserved':
       view?.windowId!=null && Array.isArray(view.items)?'observed':callAction?.status??'notDispatched';
     const evidence=hostReceipt('native',window && bound?.id===window.id?boundRef:null,stage);
-    return {window,evidence,backend,capabilities:{modelImages:imageInputCapability(context.config),
+    return {window,evidence,backend,capabilities:{windowImage:!!key && canShare(),modelImages:imageInputCapability(context.config),
       windowObserved:stage==='observed'||stage==='destinationObserved'},currentDispatch:callAction?.status??'notDispatched',
       availableActions:[...actions],lastAction,
       ...(view?.displayedDestination?{displayedDestination:view.displayedDestination}:{}),
@@ -101,12 +116,60 @@ function createAppTask(runtime,context,app,approve,current){
       const controls=await driver.observeDialog(token);check(signal);
       return dialogObservation(controls);
     }
-    let view=await sampleWindow(windowId,signal,false,pixels);
-    for(const wait of [180,420,800]){
-      if(!view.waitingFor)break;
-      await delay(wait,undefined,{signal});check(signal);
-      view=await sampleWindow(view.windowId,signal,true,pixels);
+    const after=callAction?.status==='dispatched' && callAction.action!=='openApp';
+    phase(after?'verifying':'observing');
+    const view=await readStable(async(recheck,id)=>{
+      windowPreview=undefined;
+      const result=await sampleWindow(id??windowId,signal,recheck,pixels,!after && !recheck && windowId!=null);
+      check(signal);
+      if(!readOnly && !mcp?.unknown && !namedTarget && !requestedCreation){
+        const pane=selectionDestination(userTask,result);
+        if(pane){
+          refs.clear();
+          return {windowId:result.windowId,title:result.title,surface:result.surface,
+            displayedDestination:pane,selectedPane:pane,allowedActions:['observe'],
+            items:pixels?.inspectControls?result.items.map(({kind,label,selected})=>({kind,label,selected})):[],
+            instruction:'The requested view is already selected and its title matches. Leave it visible. Do not scroll, enumerate or change the view. Report this display outcome now; only continue independent remaining goals.'};
+        }
+      }
+      return result;
+    },after?prior:null,signal,phase,undefined,after?expected:undefined,callAction?.action);
+    prior=fingerprint(view);
+    scrolls.update(prior);
+    observedAt=Date.now();
+    if(!windowsHost && geometry?.size)for(const item of refs.values()){
+      if(item.x!=null && !item.position)item.position={x:Math.floor(item.x*1000/geometry.size.width),y:Math.floor(item.y*1000/geometry.size.height)};
     }
+    if(readOnly || mcp?.unknown){
+      refs.clear();
+      for(const item of view.items||[]){delete item.ref;delete item.interaction;}
+      delete view.queryRef;delete view.pane;delete view.directMatches;
+      view.allowedActions=['observe'];
+      view.instruction='Observation only. Control interrupted or dispatch uncertain. Do not replay.';
+    }else if(extended){
+      actionsPolicy.decorate(view,refs,{extended:!!revision,mcp:windowsMcp,observation,keyboard:geometry?.navigationKeys,
+        restricted:!!(namedTarget||view.blockingNotice||view.queryRef||view.surface==='popup'||view.displayedDestination||view.visibleDialogTitles?.length)});
+    }
+    if(ordered && revision && !namedTarget && !readOnly && !mcp?.unknown)ordered.observe(view,refs,boundRef);
+    if(finalWindow && !readOnly && !mcp?.unknown){
+      // Focus can change while collecting the tree or screenshot. Recheck
+      // after the observation, never raise a window at turn completion.
+      if(finalWindow.onlyObserve)refs.clear();
+      const {windows}=await json(['app-windows',selected.path],signal);
+      check(signal);
+      finalWindow.record(view,windows,bound);
+    }
+    if(pixels?.region && windowPreview){
+      const {x,y,width,height}=pixels.region;
+      view.regionRefs=(view.items||[]).filter(i=>i.ref && i.location && i.location.x>=x&&i.location.x<x+width &&
+        i.location.y>=y&&i.location.y<y+height).map(i=>i.ref);
+    }
+    if(pixels?.windowImage && canShare() && windowPreview){
+      if(pixels.region)view.inspectedRegion=pixels.region;
+      view.candidateImages??=[];
+      view.windowImageIndex=view.candidateImages.push(windowPreview)-1;
+    }
+    windowPreview=undefined;
     return view;
   }
   function dialogObservation(controls){
@@ -119,7 +182,7 @@ function createAppTask(runtime,context,app,approve,current){
     });
     return {windowId:bound.id,surface:'dialog',items,instruction:'Inspect the choices and select only the requested document type.'};
   }
-  async function sampleWindow(windowId,signal,recheck=false,pixels){
+  async function sampleWindow(windowId,signal,recheck=false,pixels,explicitWindow=false){
     refs.clear();
     let snapshot=await json(['app-windows',selected.path],signal);
     check(signal);
@@ -132,6 +195,11 @@ function createAppTask(runtime,context,app,approve,current){
       }
     }
     const {windows,reason}=snapshot;
+    const previouslyListed=listedWindows;
+    listedWindows=new Set(windows.map(windowKey));
+    const destination=finalWindow?.resolve(windows);
+    if(destination && ['ambiguous','changed'].includes(destination.status))
+      return {windows:windowChoices(windows),allowedActions:['observe'],instruction:'The requested final window cannot be uniquely verified.'};
     if(!windows.length){
       const reasons={screenPermission:'缺少屏幕录制权限',accessibilityPermission:'缺少辅助功能权限',notRunning:'应用进程未就绪'};
       throw Object.assign(Error(reasons[reason]||'授权应用没有可读取的可见窗口'),{code:({screenPermission:'SCREEN_PERMISSION_REQUIRED',accessibilityPermission:'ACCESSIBILITY_REQUIRED',notRunning:'APP_NOT_RUNNING'})[reason]||'WINDOW_NOT_OBSERVABLE'});
@@ -148,10 +216,20 @@ function createAppTask(runtime,context,app,approve,current){
     if(recheck && bound && (w.id!==bound.id || w.pid!==bound.pid))throw Error('等待过程中窗口已改变，请重新观察');
     const initialBinding=!bound && !['click','navigate'].includes(lastAction?.action);
     const needsRaise=!bound || bound.pid!==w.pid || bound.id!==w.id;
+    let switched=false;
+    if(windowsMcp && explicitWindow && bound && needsRaise && !w.focused){
+      if(!revision || readOnly || mcp.unknown || !previouslyListed.has(windowKey(w)) ||
+         !windows.some(v=>v.focused && windowKey(v)===windowKey(bound)) || !driver?.switchWindow)
+        throw Object.assign(Error('窗口列表或前台已改变，未切换。请重新观察。'),{code:'WINDOW_NOT_FOCUSED'});
+      await driver.switchWindow(w,signal,()=>check(signal));
+      check(signal);
+      for(const v of windows)v.focused=v===w;
+      switched=true;
+    }
     // Keep the MCP control period when the same authorized process opens
     // another window. Starting another server would focus a new consent
     // countdown and dismiss transient menus before their click.
-    const sameDriver=(recheck||windowsMcp) && driver && (windowKey(bound)===windowKey(w) ||
+    const sameDriver=switched || (recheck||windowsMcp) && driver && (windowKey(bound)===windowKey(w) ||
       (windowsMcp && bound.pid===w.pid && driver.bindWindow?.(w.id,w.pid,selected.path)));
     if(!bound || bound.id!==w.id || bound.pid!==w.pid)boundRef=randomUUID();
     refs.clear();bound=w;token=randomUUID();
@@ -167,17 +245,20 @@ function createAppTask(runtime,context,app,approve,current){
       }
     }
     const view=await driver.observe(token,'detail',signal,windowsMcp?{
-      task:userTask,creation:requestedCreation,label:pixels?.visualLabel,
+      region:pixels?.region,windowImage:!!pixels?.windowImage && canShare(),task:userTask,creation:requestedCreation,label:pixels?.visualLabel,
       template:!!revision && mcp.typeOrigin?.pid===w.pid && mcp.typeOrigin.key!==windowKey(w) &&
         !mcp.unknown && !mcp.creationSent && !mcp.editorAfterEntry && !blankAttempted,
       share:grants.read(key)?.candidateImages===true && imageInputCapability(context.config)==='supported'
     }:undefined);
     if(windowsMcp){
       check(signal);
+      geometry={bounds:view.mcp.bounds,navigationKeys:!!view.mcp.keyboard};
+      phase('observing',geometry.bounds);
+      windowPreview=view.mcp.preview;
       observation++;
       return require('./windows-mcp-chat.cjs').mcpObservation(view.mcp,{
         state:mcp,w,key:windowKey(w),windows:windowChoices(windows),refs,observation,
-        userTask,requestedCreation,namedTarget,windowsChooser,windowsTemplateWindow,
+        userTask,desktopIntent:context.desktopIntent,requestedCreation,namedTarget,windowsChooser,windowsTemplateWindow,
         windowsTypeAttempted,blankAttempted,remembered:!!revision,inspectControls:pixels?.inspectControls,
         shown:displayedDestination(userTask,[view.mcp.title])
       });
@@ -189,6 +270,8 @@ function createAppTask(runtime,context,app,approve,current){
     let words=[],frame;
     if(!windowsHost){
       frame=await driver.capture(token);
+      geometry={...driver.geometry,size:frame.getSize?.()};
+      phase('observing',geometry?.bounds);
       const png=frame.toPNG();check(signal);
       words=await new Promise((resolve,reject)=>{
         const child=execFile(probe,['window-words'],{signal,timeout:9000,maxBuffer:1024*1024},(err,out)=>{
@@ -197,6 +280,11 @@ function createAppTask(runtime,context,app,approve,current){
         });child.stdin.on('error',()=>{});child.stdin.end(png);
       });
       check(signal);
+    }
+    if(pixels?.windowImage && canShare()){
+      const image=frame || await driver.observeWindowsPixels(token,{windowImage:true},false,signal);
+      check(signal);
+      if(image?.getSize)windowPreview=preview(image,pixels.region);
     }
     previousWords=words;
     observedPage=driver.readingPane && detailPage(driver.readingPane,words,driver.rowRegions);
@@ -217,10 +305,14 @@ function createAppTask(runtime,context,app,approve,current){
       return ref;
     }
     const titles=(windowsHost?view.visibleDialogTitles:driver.visibleDialogTitles)||[];
-    const displayed=displayedDestination(userTask,[...titles,w.name]);
-    if(displayed && !pixels?.inspectControls && !driver.preferences?.some(item=>item.kind==='notice')){
-      return {windowId:w.id,title:w.name,visibleDialogTitles:titles,displayedDestination:displayed,
-        items:[],allowedActions:['observe'],instruction:'The requested destination is already displayed. Leave it visible. Continue any remaining task outcomes separately.'};
+    const selectedPane=view.elements.find(e=>e.toolbarSegment && e.checkedState===1 && e.label===w.name);
+    const displayed=displayedDestination(userTask,[...titles,w.name]) ||
+      (selectedPane && displayedDestination(userTask,['页面','选项卡','列表','视图'].map(s=>w.name+s)) ? w.name : undefined);
+    if(displayed && (selectedPane || !pixels?.inspectControls) && !driver.preferences?.some(item=>item.kind==='notice')){
+      // Inspecting an already selected pane can supply labels, not another action.
+      const items=pixels?.inspectControls ? view.elements.map(({role,label})=>({kind:role,label})) : [];
+      return {windowId:w.id,title:w.name,visibleDialogTitles:titles,displayedDestination:displayed,selectedPane:selectedPane?.label,
+        items,allowedActions:['observe'],instruction:'The requested destination is already displayed. Leave it visible. Continue any remaining task outcomes separately.'};
     }
     const preferences=driver.preferences||[];
     const notice=preferences.find(target=>target.kind==='notice');
@@ -326,9 +418,37 @@ function createAppTask(runtime,context,app,approve,current){
       }
     }
     for(const e of view.elements){
+      if(e.action==='fill' && e.searchField && e.empty && revision && !filled &&
+         view.elements.filter(c=>c.searchField).length===1){
+        add(e.label,{action:'fill',id:e.id,search:true},'search field');
+        items.at(-1).interaction='fill';
+        continue;
+      }
+      if(!windowsHost && e.action==='fill' && !e.searchField && !actionsPolicy.sensitive(e.label) && e.empty && revision && !filled && !driver.terminalReady){
+        add(e.label,{action:'fill',id:e.id,editable:true},e.role);
+        items.at(-1).interaction='type';
+        continue;
+      }
       if(!navigationActions.has(e.action) && e.action!=='click')continue;
-      add(e.label,{action:e.action,id:e.id},e.role);
-      if(e.checkedState!==undefined)items.at(-1).selected=Boolean(e.checkedState);
+      const scope=e.scopeChoice && (/^(?:全部|所有|all)$/iu.test(e.label)||userTask.includes(e.label)) && e.checkedState===0 && !/发送|删除|保存|发布|提交|共享|上传|支付|购买|send|delete|save|publish|submit|share|upload|pay|buy/iu.test(e.label) &&
+        view.elements.some(c=>c.scopeChoice && /^(?:全部|所有|all)$/iu.test(c.label)) &&
+        view.elements.filter(c=>c.searchField).length===1 && view.elements.filter(c=>c.scopeChoice&&c.label===e.label).length===1 &&
+        require('./desktop-intent.cjs').lookupTask(userTask);
+      const page=!!revision && !windowsHost && (scope||requestedPage(userTask,e,view.elements));
+      if(e.scopeChoice && !page && require('./desktop-intent.cjs').lookupTask(userTask)){
+        items.push({label:e.label,kind:e.role,selected:e.checkedState===1,interaction:'observe'});
+        continue;
+      }
+      const toggle=!!revision && e.role==='AXCheckBox' && e.checkedState===0 &&
+        view.elements.filter(c=>c.label===e.label).length===1 &&
+        require('./desktop-intent.cjs').displayToggle(userTask,e.label,context.desktopIntent);
+      const anchor=geometry?.anchors?.[e.id],size=frame?.getSize?.();
+      const position=anchor && size?{x:Math.floor(1000*anchor.x/size.width),y:Math.floor(1000*anchor.y/size.height)}:undefined;
+      add(e.label,{action:e.action,id:e.id,page:page||toggle,toggle,toolbarSegment:e.toolbarSegment,...anchor,position},e.role);
+      if(e.role==='AXPopUpButton' && e.selectedValue)items.at(-1).value=e.selectedValue;
+      if(e.role==='AXCheckBox')items.at(-1).checked=e.checkedState===1;
+      if(page||toggle)items.at(-1).interaction='navigate';
+      if(e.checkedState===0||e.checkedState===1)items.at(-1).selected=e.checkedState===1;
     }
     const candidateImages=[];
     let pixelObservation;
@@ -409,6 +529,17 @@ function createAppTask(runtime,context,app,approve,current){
     }
     const onCreationPage=typedCreationWindow?.id===w.id && typedCreationWindow.pid===w.pid &&
       typedCreationWindow.from!==w.name && !blankAttempted;
+    // Only corroborate visible read-only text. The original OCR, targeting
+    // references and command verification never consume a corrected label.
+    const corroborated=new Map();
+    if(!windowsHost && !namedTarget && !requestedCreation && !driver.terminalReady &&
+       driver.checkText && /(?:^|[，,。；;]\s*)只读(?:[，,。；;]|$)/u.test(userTask)){
+      const lines=words.filter(t=>!grouped.has(t) && t.label.length<=160 &&
+        /[-‐‑‒–—−'‘’"“”]/u.test(t.label)).slice(0,8);
+      const labels=await driver.checkText(token,lines);
+      check(signal);
+      labels.forEach((label,i)=>{if(label)corroborated.set(lines[i],label);});
+    }
     const menus=!windowsHost && driver.menuEvidence?await driver.menuEvidence(token,userTask):[];
     check(signal);
     for(const menu of menus){
@@ -418,6 +549,11 @@ function createAppTask(runtime,context,app,approve,current){
     for(const word of words){
       if(menus.some(menu=>Math.abs(menu.x-word.x)<word.width/2 && Math.abs(menu.y-word.y)<word.height/2))continue;
       if(grouped.has(word)||preferences.some(t=>Math.abs(word.x-t.x)<8&&Math.abs(word.y-t.y)<8))continue;
+      if(items.some(item=>item.label===word.label && refs.get(item.ref)?.page))continue;
+      if(corroborated.has(word)){
+        items.push({label:corroborated.get(word),kind:'AX-confirmed visible text',position:{x:word.x,y:word.y}});
+        continue;
+      }
       const op={action:'point',x:word.x,y:word.y};
       if(onCreationPage && blankChoice(requestedCreation,w.name,word.label) &&
          words.filter(other=>other.label===word.label).length===1){
@@ -438,7 +574,11 @@ function createAppTask(runtime,context,app,approve,current){
       ...(pixelObservation?{pixelObservation,visualGuidance:'Use the fresh semantic ref if its role and label match. For a relevant OCR label without a ref, observe this window with visualLabel set to its exact text. Act only on a ref from that new observation. If inspection supplies no ref or no relevant evidence, report the blocker; do not retry the same action or switch to a shell.'}:{}),...(candidateImages.length?{candidateImages}:{}),
       ...(!items.length&&!driver.terminalReady?{waitingFor:"visible controls",allowedActions:["observe"]}:{})};
   }
-  return {receipt,dispose(){
+  return {receipt,invalidate(){
+    refs.clear();prior=windowPreview=undefined;token=randomUUID();
+    driver?.dispose();driver=undefined;dialogActive=false;
+    if(callAction?.status==='unknown')readOnly=true;
+  },dispose(){
     closed=true;driver?.dispose();refs.clear();
     if(context.run.desktopActivity?.turn===context.turnKey){
       delete context.run.desktopActivity;
@@ -446,6 +586,7 @@ function createAppTask(runtime,context,app,approve,current){
     }
   },async call(name,args,signal){
     callAction=null;
+    expected=require('./desktop-progress.cjs').expectation(args.expect);
     check(signal);
     if(name===tools[0].name){
       const allowed=[...new Set(grants.list().filter(g=>g.scope==='本地聊天').map(g=>g.name))];
@@ -456,11 +597,15 @@ function createAppTask(runtime,context,app,approve,current){
       if(args.app===undefined)return listAllowed();
       if(typeof args.app!=='string'||!args.app.trim()||args.app.length>100)throw Error('本轮只能绑定一个目标应用');
       const discoverFirst=windowsHost && !selected && allowed.length>0;
-      if(discoverFirst && !allowedAppsListed && !requestsApp(userTask,[args.app]))return listAllowed();
+      const intent=context.desktopIntent;
+      const known=require('./desktop-intent.cjs').matchesIntent(intent,args.app);
+      if(discoverFirst && !known && !allowedAppsListed && !requestsApp(userTask,[args.app]))return listAllowed();
       let resolved;
       try{
-        const matched=windowsHost?grants.list().filter(g=>g.scope==='本地聊天'&&g.appPath&&g.name.toLowerCase()===args.app.trim().toLowerCase()):[];
-        resolved=await json(matched.length===1?['describe-app',matched[0].appPath]:['resolve-app',args.app],signal);
+        const matched=windowsHost?grants.list().filter(g=>g.scope==='本地聊天'&&g.appPath&&
+          (known?g.appPath===intent.appPath:g.name.toLowerCase()===args.app.trim().toLowerCase())):[];
+        const appName=known && !windowsHost?require('node:path').basename(intent.appPath,'.app'):args.app;
+        resolved=await json(matched.length===1?['describe-app',matched[0].appPath]:['resolve-app',appName],signal);
       }catch(error){
         if(error.code!==3)throw error;
         if(discoverFirst && !requestsApp(userTask,[args.app]))return listAllowed();
@@ -476,6 +621,8 @@ function createAppTask(runtime,context,app,approve,current){
       }
       resolved.hash=await signatureHash(resolved.path,signal);
       check(signal);
+      if(context.desktopIntent && (!context.desktopIntent.revision || context.desktopIntent.appPath!==resolved.path ||
+        context.desktopIntent.revision!==grants.read(grants.settingsKey(resolved))?.revision))throw Error('指定应用或授权已改变');
       if(selected){
         if(resolved.id!==selected.id || resolved.path!==selected.path || resolved.hash!==selected.hash)
           throw Error('本轮已绑定其他应用；请继续观察原应用');
@@ -513,9 +660,18 @@ function createAppTask(runtime,context,app,approve,current){
       check(signal);
       const surfaceHint=windowsHost && typeof args.targetName==='string' &&
         userTask.includes(args.targetName) && creationSurfaceHint(requestedCreation,args.targetName);
-      namedTarget=requestedTarget(userTask,resolved.names,surfaceHint?undefined:args.targetName);
+      const lookup=context.desktopIntent && /查询|查一下|查找|搜索|检索|look up|search/iu.test(userTask) &&
+        require('./desktop-intent.cjs').searchValue(userTask,args.targetName) && !/选择|选中|双击|连接|select|connect/iu.test(userTask);
+      // A model may echo the resolved application as the in-window hint.
+      // Keep explicit user targets and the other backends' matching rules.
+      const appNames=[...resolved.names,...(windowsMcp?[args.app]:[]),...(context.desktopIntent?.aliases||[])];
+      // A sequence has several destinations. Treating its first Latin label
+      // (or a model hint) as a single named item hides all later selections.
+      namedTarget=(ordered || finalWindow?.onlyObserve) && revision ? undefined :
+        requestedTarget(userTask,appNames,surfaceHint||lookup?undefined:args.targetName,windowsMcp);
       selected=resolved;
-      context.run.desktopActivity={turn:context.turnKey,app:args.app};
+      context.run.desktopActivity={turn:context.turnKey,app:existing?.name||args.app};
+      phase('opening');
       runtime.changed?.(context.run);
       const visible=await json(['app-windows',selected.path],signal);
       if(!visible.windows.length){
@@ -534,6 +690,9 @@ function createAppTask(runtime,context,app,approve,current){
       try{return {...opened,observation:await observe(undefined,signal)};}
       catch(error){
         check(signal);
+        if(error.code==='INTERACTIVE_DESKTOP_UNAVAILABLE')
+          return {...opened,reason:error.message,code:error.code,stop:true,allowedActions:[],
+            instruction:'Stop. The Windows interactive desktop is unavailable. Report the blocker. Do not retry or switch tools.'};
         return {...opened,reason:error.message,...(error.code?{code:error.code}:{}),allowedActions:['observe'],
           instruction:'Observe the authorized window again to confirm readiness. Do not launch the app a second time.'};
       }
@@ -548,21 +707,45 @@ function createAppTask(runtime,context,app,approve,current){
         throw Error('缺少可执行的操作引用：命令已提交一次；只能在原窗口 observe 或 scroll');
       }
       if(args.action==='scroll' && !['up','down'].includes(args.direction))throw Error('滚动需要 up 或 down；可先 observe');
-      if(args.action==='scroll')mark('scroll','unknown');
+      if(args.action==='scroll'){
+        const stopped=scrolls.prevent('output',args.direction);
+        if(stopped)return {...stopped,submittedOnce:true};
+        mark('scroll','unknown');
+      }
       const live=await driver.readQueryWindow(token,args.action==='observe'?'observe':args.direction);
       check(signal);
       if(live.blocked)return {submittedOnce:true,reason:live.blocked,allowedActions:['observe']};
       if(args.action==='scroll')mark('scroll','dispatched');
       if(live.output)queryReceipt.output=live.output;
-      return {...queryReceipt,viewport:live.viewport,observation:++observation,
+      const result={...queryReceipt,viewport:live.viewport,observation:++observation,
         instruction:'Viewport is fresh and may contain history. Use the bounded output for attribution; scroll to reconcile unclear fields. Do not repeat the command.'};
+      const currentFrame=fingerprint(result);
+      const unchanged=prior===currentFrame && !!live.viewport?.length;
+      prior=currentFrame;
+      scrolls.update(prior);
+      if(args.action==='scroll'){
+        result.dispatched=true;
+        return scrolls.record(result,'output',args.direction,unchanged);
+      }
+      return result;
     }
-    if(args.action==='observe'){
+    if(args.action==='observe'||args.action==='inspectRegion'){
+      const inspect=args.action==='inspectRegion';
+      if(inspect && (!extended||!bound||dialogActive||args.windowId!=null&&args.windowId!==bound.id))throw Error('仅可查看当前授权窗口区域');
+      if(args.windowImage===true||inspect){
+        if(!canShare())throw Error('当前应用未授权整窗截图或模型不支持图片。请使用语义观察');
+        const region=inspect?actionsPolicy.regionOf(args.region):undefined;
+        const view=await observe(inspect?bound.id:args.windowId,signal,{windowImage:true,region,inspectControls:args.inspectControls===true});
+        if(view.windowImageIndex==null)view.visualUnavailable=true;
+        return view;
+      }
       const visualLabel=typeof args.visualLabel==='string'?args.visualLabel.trim().slice(0,160):'';
       return observe(args.windowId,signal,windowsHost && (args.readVisibleText===true || visualLabel)?{visualLabel,readVisibleText:args.readVisibleText===true,inspectControls:args.inspectControls===true}:args.inspectControls===true?{inspectControls:true}:undefined);
     }
-    if(['click','navigate','scroll','doubleClick','runQuery'].includes(args.action))mark(args.action,'notDispatched');
-    if(args.windowId!=null && args.windowId!==bound?.id)throw Error('引用不属于该窗口，请重新观察');
+    if(readOnly||mcp?.unknown)throw Error('当前仅允许观察，不能重试结果未知的操作');
+    mark(args.action,'notDispatched');
+    if(extended && Date.now()-observedAt>60000)throw Object.assign(Error('观察已过期'),{code:'STALE_DESKTOP_REF'});
+    if(args.windowId!=null && args.windowId!==bound?.id)throw Object.assign(Error('引用不属于该窗口，请重新观察'),{code:'STALE_DESKTOP_REF'});
     const item=refs.get(args.ref);
     if(args.action==='runQuery'){
       if(item?.action!=='terminalQuery'||queryAttempted)throw Error('缺少当前目标的只读查询引用');
@@ -570,6 +753,7 @@ function createAppTask(runtime,context,app,approve,current){
       if(!allowedDiagnostics.includes(command))throw Error('需要选择受支持的只读查询命令');
       queryAttempted=true;
       refs.clear();
+      phase('acting');
       mark('typeQuery','unknown');
       const typed=await driver.apply({token,action:'typeQuery',value:command});
       check(signal);
@@ -577,24 +761,40 @@ function createAppTask(runtime,context,app,approve,current){
       mark('enter','unknown');
       if(await driver.apply({token,action:'enter'})!==true)throw Error('提交未确认，请观察；不要重试');
       mark('enter','dispatched');
+      phase('verifying');
       await delay(650,undefined,{signal});check(signal);
       queryReceipt={windowId:bound.id,allowedActions:['observe','scroll'],inputVerified:true,submittedOnce:true,output:driver.queryOutput??{complete:false,lines:[]},
         instruction:'Report only the returned lines. Mark � as unreadable and never guess missing characters. If extentVerified is missing and complete is false, the start or end could not be verified. If the requested fields are legible, count and report them even if decorations are uncertain. To inspect further, observe or scroll in this window. Never repeat the command.'};
       return queryReceipt;
     }
-    const doubleClick=args.action==='doubleClick';
-    if(doubleClick && !['point','listText','openItem','openCollectionItem'].includes(item?.action))throw Error('双击需要当前窗口的文字位置引用');
-    if(!['click','navigate','scroll','doubleClick'].includes(args.action))throw Error('不支持该窗口动作，未派发；请 observe 后选择可用操作');
     if(!item){
       const reason=!args.ref?'缺少目标引用':typeof args.ref==='string' && /^\d+\./u.test(args.ref) && Number(args.ref.split('.')[0])!==observation?'目标引用已过期':'目标引用无效';
-      throw Error(reason+'，未派发；需要当前观察中的目标。请 observe 后原样使用返回的 ref');
+      throw Object.assign(Error(reason+'，未派发；需要当前观察中的目标。请 observe 后原样使用返回的 ref'),{code:'STALE_DESKTOP_REF'});
     }
+    if(item.ordered && !['navigate','click'].includes(args.action))throw Error('仅允许按当前引用导航，请重新观察');
+    const extra=extended && actionsPolicy.plan(args,item,refs,userTask,windowsMcp);
+    if(item.action==='pressKey' && !extra)throw Error('键盘引用不支持点击');
+    const typing=extended && args.action==='type';
+    const filling=args.action==='fill'||typing;
+    if(filling || item.action==='fill'){
+      if(!filling||item.action!=='fill'||filled||!revision||
+         !(typing?item.editable && extra:item.search && require('./desktop-intent.cjs').searchValue(userTask,args.value)))
+        throw Error('仅可填写已授权空搜索框或已确认的空文本框，内容必须逐字来自本轮用户消息');
+    }
+    const doubleClick=args.action==='doubleClick';
+    if(!extra && doubleClick && !['point','listText','openItem','openCollectionItem'].includes(item.action))throw Error('双击需要当前窗口的文字位置引用');
+    if(!extra && !['click','navigate','scroll','doubleClick','fill'].includes(args.action))throw Error('不支持该窗口动作，未派发；请 observe 后选择可用操作');
     if(windowsMcp && item.verifyLabel && args.visualLabel!==item.label)throw Error('请核对本次候选图。仅当目标一致时在操作中传入不含快捷键的 visualLabel，未派发');
-    if(windowsMcp && (mcp.unknown || !['click','navigate'].includes(args.action) || (args.action==='navigate'&&!item.mcpNavigation)))throw Error('该动作未获可用引用，未派发');
+    if(windowsMcp && !extra && (mcp.unknown || !['click','navigate','fill'].includes(args.action) || (args.action==='navigate'&&!item.mcpNavigation)))throw Error('该动作未获可用引用，未派发');
     const scrolling=args.action==='scroll';
     if(namedTarget&&scrolling)throw Error('请只操作已经核实的指定目标');
-    if(scrolling&&(!['point','listText','readPage'].includes(item.action)||!['up','down'].includes(args.direction)))throw Error('滚动需要内容区域的可见文字和方向');
+    if(scrolling&&!extra&&(!['point','listText','readPage'].includes(item.action)||!['up','down'].includes(args.direction)))throw Error('滚动需要内容区域的可见文字和方向');
     if(item.action==='readPage' && (!scrolling || args.direction!=='down'))throw Error('阅读区引用只允许向下滚动');
+    const area=item.action==='readPage'?'pane':item.action==='listText'?'list':'window';
+    if(scrolling){
+      const stopped=scrolls.prevent(area,args.direction);
+      if(stopped)return stopped;
+    }
     const clickKey=JSON.stringify([bound.pid,bound.id,item.label]);
     if(windowsHost && (blankAttempted || windowsTypeAttempted && !item.blankTemplate) && item.action==='click' &&
        (item.create || creationControl(requestedCreation,item.kind,item.label,true))){
@@ -613,7 +813,7 @@ function createAppTask(runtime,context,app,approve,current){
     // Creation consent applies to validated semantic controls only. Raw coordinates
     // do not inherit permission from a nearby creation label.
     let listText=false;
-    if(item.action==='listText' && !scrolling){
+    if(!extra && item.action==='listText' && !scrolling){
       for(const anchor of [{x:item.x,y:item.y},...(item.anchors||[])]){
         if(await driver.classifyListText(token,anchor.x,anchor.y)){
           item.x=anchor.x;item.y=anchor.y;listText=true;break;
@@ -626,40 +826,67 @@ function createAppTask(runtime,context,app,approve,current){
     const requestedSettings=userTask.match(/(?:打开|显示|查看|进入|open|show|view)\s*(?:the\s+)?((?:(?:工程|项目|页面|应用|文档|显示|编辑器|系统|通用)?(?:设置|偏好设置))|(?:(?:project|application|document|editor|display|page|general) )?(?:settings|preferences|options))/iu);
     const destination=revision && !doubleClick && requestedSettings ?
       {requested:requestedSettings[1],observed:item.label} : undefined;
-    const pointNavigation=!scrolling&&item.action==='point'&&await driver.classifyNavigation(token,item.x,item.y,destination);
+    const pointNavigation=!extra&&!scrolling&&item.action==='point'&&await driver.classifyNavigation(token,item.x,item.y,destination);
     check(signal);
     const requestedOptions=windowsHost && revision && (item.action==='click' || item.visualInspection) && ['UIA Button','UIA MenuItem'].includes(item.kind) &&
       /^(选项|设置|options|settings|preferences)$/iu.test(item.label.trim().replace(/(?:…|\.{3})$/u,'')) &&
       /(?:打开|显示|查看|open|show|view).{0,24}(?:选项|设置|options|settings|preferences)/iu.test(userTask);
-    const reusable=item.mcpNavigation||requestedOptions||item.create||(item.action==='preference'&&!item.needsApproval)||pointNavigation||scrolling||navigationActions.has(item.action)||listText;
+    const reusable=filling||item.page||item.mcpNavigation||requestedOptions||item.create||(item.action==='preference'&&!item.needsApproval)||pointNavigation||scrolling||navigationActions.has(item.action)||listText;
     const policy=namedTarget?namedNavigationPolicy(windowsHost && item.visualInspection?'click':item.action,{doubleClick,listText,pointNavigation}):undefined;
     if(policy==='stop'){
       navigationStopped=true;
       throw Error('已核实目标名称，但无法确认该操作会打开或选择此条目。已停止，未派发点击。');
     }
-    if(policy ? policy==='approve' : doubleClick||!reusable){
-      await approve({method:'computerUse/click/requestApproval',detail:{reason:'在 '+selected.id+' 的窗口中'+(doubleClick?'双击':'点击')+'「'+item.label+'」。请核对目标后决定。'}},signal);
+    const requiresApproval=extra ? extra.approve : policy ? policy==='approve' : doubleClick||!reusable;
+    if(requiresApproval){
+      await approve({method:'computerUse/click/requestApproval',detail:{reason:'在 '+selected.id+' 的窗口中'+(extra?.description||(doubleClick?'双击':'点击'))+'「'+item.label+'」'+(extra?.destination?'到「'+extra.destination+'」':'')+'。请核对目标后决定。'}},signal);
     }
     check(signal);
     const {windows}=await json(['app-windows',selected.path],signal);
-    if(!windows.some(w=>w.pid===bound.pid&&w.id===bound.id&&w.name===bound.name))throw Error('目标已改变，未派发；请 observe 并使用新引用');
+    if(!windows.some(w=>w.pid===bound.pid&&w.id===bound.id&&w.name===bound.name)){
+      failedClicks.delete(clickKey);
+      throw Object.assign(Error('目标已改变，未派发；请 observe 并使用新引用'),{code:'STALE_DESKTOP_REF'});
+    }
     check(signal);
-    const op=doubleClick&&!['openItem','openCollectionItem'].includes(item.action)?{...item,action:'doublePoint'}:scrolling?{...item,action:item.action==='readPage'?'readPageDown':args.direction==='down'?'scrollDown':'scrollUp'}:pointNavigation?{...item,action:'performNavigation'}:item.action==='listText'?{...item,action:listText?'selectListText':'point'}:item;
+    if(extended && Date.now()-observedAt>60000){
+      failedClicks.delete(clickKey);
+      throw Object.assign(Error('确认期间窗口观察已过期，请重新观察'),{code:'STALE_DESKTOP_REF'});
+    }
+    const op=extra?extra.op:doubleClick&&!['openItem','openCollectionItem'].includes(item.action)?{...item,action:'doublePoint'}:scrolling?{...item,action:item.action==='readPage'?'readPageDown':args.direction==='down'?'scrollDown':'scrollUp'}:pointNavigation?{...item,action:'performNavigation'}:item.action==='listText'?{...item,action:listText?'selectListText':'point'}:item;
     try{
+      phase('acting',undefined,args.action);
       if(item.create)creationClicks.add(clickKey);
       if(item.typedChoice)windowsTypeAttempted=true;
       if(item.verifiedBlank || (windowsHost && item.create && !item.typedChoice &&
           !/^(?:新建|new)$/iu.test(item.label.trim())))blankAttempted=true;
       mark(args.action,'unknown');
-      const operation={token,...op,followDialog:item.create && item.action==='click'};
-      const applied=await driver.apply(operation,signal,()=>check(signal));
+      if(filling){filled=true;if(mcp)mcp.filled=true;}
+      const operation={token,...op,...(filling?{value:args.value}:{}),followDialog:item.create && item.action==='click'};
+      // Only a saved automatic grant can stand in for the first control prompt.
+      // Never infer one from a user-supplied app name, a screenshot or a tool argument.
+      const canReuseControl=()=>{
+        const grant=grants.read(key);
+        return !!revision && grant?.revision===revision && grant.appPath===selected.path &&
+          ((grant.scope==='本地聊天' && key===grants.settingsKey(selected)) ||
+           (grant.scope==='当前项目' && key===grants.projectKey(selected,context.run.projectId))) &&
+          controlsVisible();
+      };
+      const merged=windowsMcp && !requiresApproval && canReuseControl();
+      if(merged)operation.hostControl=true;
+      if(!windowsHost && !requiresApproval)operation.watchInput=true;
+      if(requiresApproval && context.owner?.window?.isFocused?.())operation.returnFromApproval=true;
+      const applied=await driver.apply(operation,signal,()=>{
+        check(signal);
+        if(merged && !canReuseControl())throw Error('控制状态已改变，未派发');
+      });
       check(signal);
-      if(windowsMcp && applied===true){
+      if(windowsMcp && applied===true && !extra){
         if(item.pickerEntry){mcp.pickerEntry=item.pickerEntry;mcp.choiceNotSent=false;}
         if(item.typedChoice)mcp.typeOrigin={pid:bound.pid,key:windowKey(bound)};
         if(item.create && !item.typedChoice)mcp.creationSent=true;
         if(item.menuKey)mcp.visitedMenus.add(item.menuKey);
       }
+      if(item.ordered && applied===true)ordered.sent();
       if(applied===true || Array.isArray(applied?.dialog))mark(args.action,'dispatched');
       if(item.create && Array.isArray(applied?.dialog))return {dispatched:true,observation:dialogObservation(applied.dialog)};
       if(item.action==='dialogClick'){
@@ -668,17 +895,31 @@ function createAppTask(runtime,context,app,approve,current){
       }
       if(applied!==true)throw Error('点击结果未确认，请观察当前窗口；不要重试未知操作');
     }catch(error){
+      if(error.code==='DESKTOP_PREFLIGHT_BLOCKED'){
+        mark(args.action,'notDispatched');
+        return {dispatched:false,code:error.code,reason:error.message,allowedActions:['observe']};
+      }
+      if(error.code==='DESKTOP_TAKEOVER'){
+        readOnly=true;mark(args.action,'notDispatched');
+        return {dispatched:false,code:error.code,allowedActions:['observe'],reason:'检测到人工操作，已停止输入'};
+      }
       if(windowsMcp){
+        if(error.code==='MCP_TAKEOVER'){
+          mark(args.action,'notDispatched');
+          mcp.unknown=true;
+          return {dispatched:false,code:error.code,allowedActions:['observe'],reason:'控制已中断。本轮仅可观察，不要重试或重新获取焦点。'};
+        }
         if(error.code==='MCP_NOT_DISPATCHED'){
+          if(filling){filled=false;mcp.filled=false;}
           if(item.typedChoice)mcp.choiceNotSent=true;
           mark(args.action,'notDispatched');failedClicks.delete(clickKey);
           if(item.create){creationClicks.delete(clickKey);blankAttempted=false;if(item.typedChoice)windowsTypeAttempted=false;}
           check(signal);
-          return {dispatched:false,reason:error.message,allowedActions:['observe']};
+          return {dispatched:false,code:error.code,refreshWindow:true,reason:error.message,allowedActions:['observe']};
         }
         mcp.unknown=true;
       }
-      if(!scrolling && error.code==='STALE_PIXELS_BEFORE_DISPATCH'){
+      if(error.code==='STALE_PIXELS_BEFORE_DISPATCH'){
         mark(args.action,'notDispatched');
         if(item.action==='windowsVisualInvoke' && item.verifiedBlank){
           creationClicks.delete(clickKey);
@@ -688,28 +929,32 @@ function createAppTask(runtime,context,app,approve,current){
         stalePixels.set(clickKey,failures);
         if(failures<3){
           failedClicks.delete(clickKey);
-          return {dispatched:false,reason:'目标像素已改变，请重新观察并使用新的引用'};
+          return {dispatched:false,refreshWindow:true,reason:'目标像素已改变，请重新观察并使用新的引用'};
         }
       }
+      if(callAction?.status==='unknown')readOnly=true;
       throw error;
     }
     stalePixels.delete(clickKey);
-    if(scrolling){
+    if(scrolling&&!windowsMcp){
       const anchorLines=words=>words.filter(w=>Math.abs(w.x-item.x)<190).map(w=>w.label).join('\n');
       const before=anchorLines(previousWords),beforePage=observedPage;
       await new Promise(r=>setTimeout(r,450));check(signal);
       const view=await observe(bound.id,signal);
-      return {...view,dispatched:true,readingPaneTextChanged:before!==anchorLines(previousWords),
+      const result={...view,dispatched:true,readingPaneTextChanged:before!==anchorLines(previousWords),
         ...(beforePage && observedPage?{pageComparison:comparePages(beforePage,observedPage)}:{})};
+      return scrolls.record(result,area,args.direction,view.readback==='unchanged' &&
+        !result.readingPaneTextChanged && result.pageComparison?.sameViewport!==false);
     }
     if(item.action==='openCollectionItem' || (windowsHost && namedTarget && item.action==='openItem')){
       openedItem={windowId:bound.id,pid:bound.pid,from:bound.name};
       navigationStopped=true;
     }
     failedClicks.delete(clickKey);
-    const details={...(item.prefKind?{operation:item.prefKind}:{}),
+    const details={...(filling?{inputVerified:true}:{}),...(item.prefKind?{operation:item.prefKind}:{}),
       ...(item.action==='openCollectionItem'?{gesture:'primaryDoubleClick'}:{}),hitChecks:driver.hitChecks};
     try{
+      phase('verifying');
       await delay(200,undefined,{signal});check(signal);
       let nextWindow=bound.id;
       if(windowsHost){
@@ -727,8 +972,19 @@ function createAppTask(runtime,context,app,approve,current){
         }
         if(focused)nextWindow=focused.id;
       }
+      const before=bound;
       const observation=await observe(nextWindow,signal);
-      return {dispatched:true,...details,observation,instruction:item.create?'Inspect the resulting window and available document types. Verify the requested editor and empty content before reporting success. Do not repeat creation.':'Verify the requested change in this new observation before continuing.'};
+      if(scrolling){
+        scrolls.record(observation,area,args.direction,observation.readback==='unchanged');
+        return {dispatched:true,...details,observation,instruction:observation.instruction||observation.verificationGuidance};
+      }
+      if(item.toggle){
+        const matches=observation.items.filter(e=>e.label===item.label && e.kind===item.kind);
+        const verified=before.id===nextWindow && bound?.pid===before.pid && matches.length===1 && matches[0].checked===true;
+        return {dispatched:true,...details,observation,verification:verified?'checked':'unknown',
+          instruction:verified?'Requested view toggle is now checked. Verify visible content, then finish.':'State unverified. Observe only. Never toggle again.'};
+      }
+      return {dispatched:true,...details,observation,instruction:observation.displayedDestination?observation.instruction:item.create?'Inspect the resulting window and available document types. Verify the requested editor and empty content before reporting success. Do not repeat creation.':'Verify the requested change in this new observation before continuing.'};
     }catch(error){
       check(signal);failedClicks.add(clickKey);
       return {dispatched:true,...details,verification:'unknown',reason:error.message,allowedActions:['observe'],

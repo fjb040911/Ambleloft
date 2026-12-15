@@ -1,3 +1,5 @@
+import {Badge} from './components/ui/badge';
+import TaskSurface from './TaskSurface';
 import {Button} from './components/ui/button';
 import {useEffect,useRef,useState} from 'react';
 import {ChevronDown,ChevronUp,RotateCcw} from 'lucide-react';
@@ -6,7 +8,12 @@ import type {TaskApp} from './types';
 import './task-app.css';
 
 /** The iframe has an opaque origin and no Electron bridge. Only its own WindowProxy is accepted. */
-export default function TaskAppCard({app,runId,visible,archived}:{app:TaskApp;runId:string;visible:boolean;archived:boolean}){
+type Props={app:TaskApp;runId:string;visible:boolean;archived:boolean};
+export default function TaskAppCard(props:Props){
+ if(props.app.superseded)return <Badge className="my-2" variant="secondary">{props.app.title} · {t('已在后续对话中更新')}</Badge>;
+ return props.app.resourceUri.startsWith('a2ui:')?<TaskSurface {...props}/>:<SandboxAppCard {...props}/>;
+}
+function SandboxAppCard({app,runId,visible,archived}:Props){
  const [expanded,setExpanded]=useState(false),[attempt,setAttempt]=useState(0);
  const [url,setUrl]=useState(''),[error,setError]=useState(''),[ready,setReady]=useState(false),[height,setHeight]=useState(320);
  const frame=useRef<HTMLIFrameElement>(null),loads=useRef(0),failCurrent=useRef<()=>void>(()=>{});

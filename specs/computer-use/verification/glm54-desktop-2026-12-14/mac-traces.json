@@ -1,0 +1,431 @@
+[
+  {
+    "task": "打开时钟，给我看秒表页面。",
+    "model": "glm-5.4",
+    "status": "interrupted",
+    "tools": [
+      {
+        "tool": "computer_use_open_app",
+        "status": "failed",
+        "code": "APP_NOT_FOUND"
+      },
+      {
+        "tool": "computer_use_open_app",
+        "status": "completed"
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "observe",
+        "inspectControls": true,
+        "items": 22
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "inProgress",
+        "action": "click"
+      }
+    ]
+  },
+  {
+    "task": "用词典查一下英文单词 orchard，告诉我它的意思。",
+    "model": "glm-5.4",
+    "status": "interrupted",
+    "tools": [
+      {
+        "type": "mcpToolCall",
+        "status": "completed"
+      },
+      {
+        "type": "mcpToolCall",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "failed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "failed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "completed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "inProgress"
+      }
+    ]
+  },
+  {
+    "task": "打开 ColorSync 实用工具，给我看设备列表。",
+    "model": "glm-5.4",
+    "status": "interrupted",
+    "tools": [
+      {
+        "tool": "computer_use_open_app",
+        "status": "failed",
+        "code": "APP_NOT_FOUND"
+      },
+      {
+        "tool": "computer_use_open_app",
+        "status": "completed",
+        "waitingFor": "named target",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "observe",
+        "inspectControls": true,
+        "waitingFor": "named target",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed"
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "observe",
+        "inspectControls": true,
+        "waitingFor": "named target",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "navigate",
+        "dispatched": false,
+        "waitingFor": "named target",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_open_app",
+        "status": "completed",
+        "waitingFor": "named target",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed"
+      },
+      {
+        "type": "mcpToolCall",
+        "status": "completed"
+      },
+      {
+        "type": "mcpToolCall",
+        "status": "completed"
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "observe",
+        "inspectControls": true,
+        "waitingFor": "named target",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_open_app",
+        "status": "completed",
+        "waitingFor": "named target",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "navigate",
+        "dispatched": false,
+        "waitingFor": "named target",
+        "items": 0
+      },
+      {
+        "type": "mcpToolCall",
+        "status": "failed"
+      },
+      {
+        "type": "mcpToolCall",
+        "status": "failed"
+      }
+    ]
+  },
+  {
+    "task": "打开时钟，给我看秒表页面。",
+    "model": "glm-5.4",
+    "status": "completed",
+    "tools": [
+      {
+        "tool": "computer_use_open_app",
+        "status": "failed",
+        "code": "APP_NOT_FOUND"
+      },
+      {
+        "tool": "computer_use_open_app",
+        "status": "completed",
+        "items": 25
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "click",
+        "dispatched": true,
+        "readback": "changed",
+        "items": 16
+      }
+    ]
+  },
+  {
+    "task": "打开 ColorSync 实用工具，给我看设备列表。",
+    "model": "glm-5.4",
+    "status": "interrupted",
+    "tools": [
+      {
+        "tool": "computer_use_open_app",
+        "status": "completed",
+        "items": 29
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "navigate",
+        "dispatched": true,
+        "readback": "changed",
+        "items": 22
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed"
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "inProgress",
+        "action": "click"
+      }
+    ]
+  },
+  {
+    "task": "用词典查一下英文单词 orchard，告诉我它的意思。",
+    "model": "glm-5.4",
+    "status": "interrupted",
+    "tools": [
+      {
+        "type": "commandExecution",
+        "status": "failed"
+      },
+      {
+        "type": "commandExecution",
+        "status": "inProgress"
+      }
+    ]
+  },
+  {
+    "task": "打开 ColorSync 实用工具，给我看设备列表。",
+    "model": "glm-5.4",
+    "status": "interrupted",
+    "tools": [
+      {
+        "tool": "computer_use_open_app",
+        "status": "failed",
+        "code": "APP_NOT_FOUND"
+      },
+      {
+        "tool": "computer_use_open_app",
+        "status": "completed",
+        "displayedDestination": "设备",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "observe",
+        "inspectControls": true,
+        "items": 22
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "inProgress",
+        "action": "click"
+      }
+    ]
+  },
+  {
+    "task": "打开 macOS 自带的 Dictionary 应用，给我看词典的主窗口。",
+    "model": "glm-5.4",
+    "status": "completed",
+    "tools": [
+      {
+        "tool": "computer_use_open_app",
+        "status": "completed",
+        "waitingFor": "named target",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "observe",
+        "waitingFor": "named target",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed"
+      }
+    ]
+  },
+  {
+    "task": "打开 ColorSync 实用工具，给我看设备列表。",
+    "model": "glm-5.4",
+    "status": "completed",
+    "tools": [
+      {
+        "tool": "computer_use_open_app",
+        "status": "failed",
+        "code": "APP_NOT_FOUND"
+      },
+      {
+        "tool": "computer_use_open_app",
+        "status": "completed",
+        "displayedDestination": "设备",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "observe",
+        "displayedDestination": "设备",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed"
+      }
+    ]
+  },
+  {
+    "task": "打开 ColorSync 实用工具，给我看滤镜页面。",
+    "model": "glm-5.4",
+    "status": "completed",
+    "tools": [
+      {
+        "tool": "computer_use_open_app",
+        "status": "failed",
+        "code": "APP_NOT_FOUND"
+      },
+      {
+        "tool": "computer_use_open_app",
+        "status": "completed",
+        "items": 21
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "click",
+        "dispatched": true,
+        "readback": "changed",
+        "displayedDestination": "滤镜",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "observe",
+        "inspectControls": true,
+        "displayedDestination": "滤镜",
+        "items": 24
+      }
+    ]
+  },
+  {
+    "task": "打开 ColorSync 实用工具，给我看设备列表。",
+    "model": "glm-5.4",
+    "status": "completed",
+    "tools": [
+      {
+        "tool": "computer_use_open_app",
+        "status": "failed",
+        "code": "APP_NOT_FOUND"
+      },
+      {
+        "tool": "computer_use_open_app",
+        "status": "completed",
+        "items": 40
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "click",
+        "dispatched": true,
+        "readback": "changed",
+        "displayedDestination": "设备",
+        "items": 0
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed"
+      },
+      {
+        "tool": "computer_use_app_window",
+        "status": "completed",
+        "action": "observe",
+        "inspectControls": true,
+        "displayedDestination": "设备",
+        "items": 8
+      }
+    ]
+  }
+]

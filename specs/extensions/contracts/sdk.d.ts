@@ -5,7 +5,7 @@ export type Capability = 'projects.read' | 'projects.path.read' | 'conversations
   | 'conversations.open' | 'agent.hooks' | 'conversations.read' | 'background.jobs' | 'project.activity.read' | 'project.usage.read' | 'project.summaries.generate' | 'storage' | 'configuration' | 'secrets';
 export type ErrorCode = 'INVALID_ARGUMENT' | 'INVALID_OUTPUT' | 'NOT_FOUND' | 'UNSUPPORTED'
   | 'UNTRUSTED' | 'DISABLED' | 'FORBIDDEN' | 'GRANT_REQUIRED' | 'INTERACTION_REQUIRED'
-  | 'SOURCE_EXPIRED' | 'RANGE_TOO_LARGE' | 'MODEL_UNAVAILABLE' | 'CANCELLED' | 'TIMEOUT' | 'OUTCOME_UNKNOWN' | 'BUSY' | 'CONFLICT'
+  | 'SOURCE_EXPIRED' | 'SOURCE_UNAVAILABLE' | 'RANGE_TOO_LARGE' | 'MODEL_UNAVAILABLE' | 'CANCELLED' | 'TIMEOUT' | 'OUTCOME_UNKNOWN' | 'BUSY' | 'CONFLICT'
   | 'ACTIVATION_FAILED' | 'HOST_UNAVAILABLE' | 'STORAGE_UNAVAILABLE' | 'QUOTA_EXCEEDED' | 'INTERNAL';
 export interface Failure {
   code: ErrorCode;
@@ -44,6 +44,8 @@ export interface InvocationContext {
   message?: {invocationId:string;messageId:string;actionId:string};
   readonly requestId: string;
   readonly caller: 'page' | 'agent';
+  /** Opaque task scope. A replacing native card may receive its last published prefill. */
+  readonly task?: {readonly ref?: string; readonly surfaceId?: string; readonly previousDraft?: JsonObject};
   readonly projectId?: string;
   readonly signal: AbortSignal;
   readonly resources: ProjectResources;

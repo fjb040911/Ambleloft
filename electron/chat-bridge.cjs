@@ -155,6 +155,26 @@ async function readUpstreamError(response,key){
   const label=rejectsImages?'当前模型不支持图片输入':category==='context_length_exceeded'?'上下文超限':category==='output_budget_rejected'?'输出预算不受服务支持':category==='image_request_error'?'图片请求不受支持或格式无效':'请求被模型服务拒绝';
   return {upstreamCode:code||category,errorCategory:category,upstreamMessage:message?`${label}；${message}`:label};
 }
+// Complete the existing App Server turn with a labelled host receipt. This
+// path has no provider request, inferred tool call, or token usage.
+async function emitDisplayReceipt(emit,text){
+  const id='msg_desktop_'+randomUUID();
+  const response={id:'resp_desktop_'+randomUUID(),object:'response',created_at:Math.floor(Date.now()/1000),status:'in_progress',output:[]};
+  const item={id,type:'message',role:'assistant',phase:'final_answer',status:'in_progress',content:[]};
+  const part={type:'output_text',text:'',annotations:[]};
+  const index={output_index:0,item_id:id,content_index:0};
+  await emit('response.created',{response});
+  await emit('response.output_item.added',{output_index:0,item});
+  await emit('response.content_part.added',{...index,part});
+  await emit('response.output_text.delta',{...index,delta:text});
+  await emit('response.output_text.done',{...index,text});
+  part.text=text;
+  await emit('response.content_part.done',{...index,part});
+  item.status='completed';item.content.push(part);
+  await emit('response.output_item.done',{output_index:0,item});
+  response.status='completed';response.output.push(item);
+  await emit('response.completed',{response});
+}
 async function startChatBridge(config, sessionId = randomUUID(), passthrough = false, onDiagnostic = () => {}, onUsage = () => {}, options = {}) {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(sessionId)) throw new Error("模型会话 ID 无效");
   // Make discovered context capacity available before the engine is launched.
@@ -185,6 +205,13 @@ async function startChatBridge(config, sessionId = randomUUID(), passthrough = f
       const rawData=JSON.parse(raw);
       const attachedMessages=currentImageMessages(rawData.input,registeredImages);
       let data=applyImageInputPolicy(rawData,config,attachedMessages);
+      const route=options.displayRoute?.(data,diagnostic);
+      if(route?.confirmation){
+        res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
+        await emitDisplayReceipt(emit,route.confirmation);
+        diagnostic.stage='desktop_receipt';diagnostic.done=true;res.end();return;
+      }
+      if(route?.data)data=route.data;
       diagnostic.diagnosticVersion=1;
       const fingerprint=value=>loopGuard.fingerprint(value);
       diagnostic.tools=toolCatalog(data.tools,fingerprint);
@@ -226,7 +253,19 @@ async function startChatBridge(config, sessionId = randomUUID(), passthrough = f
         usageAttempt.providerRequestId=result.headers.get('x-request-id')||undefined;
         return result;
       }
-      let upstream=await openUpstream(requestBody);
+      let upstream;
+      try{upstream=await openUpstream(requestBody);}
+      catch(error){
+        // Only retry explicit request validation failures. No streamed output
+        // or action can have been accepted at this point. Keep the same tool.
+        if(!route?.data || ![400,422].includes(error.httpStatus) ||
+          !/tool[_ ]choice/iu.test(diagnostic.upstreamMessage+' '+diagnostic.upstreamCode))throw error;
+        await usageNotify('failed');
+        delete diagnostic.upstreamCode;delete diagnostic.upstreamMessage;delete diagnostic.errorCategory;
+        delete body.tool_choice;
+        diagnostic.toolChoice='auto';diagnostic.toolChoiceFallback=true;
+        upstream=await openUpstream(JSON.stringify(body),'-choice-fallback');
+      }
       async function reconnect(error,safe){
         deadline.signal.throwIfAborted();
         const interruption=streamInterruption(error,deadline.signal,{model:config.model,requestId:usageAttempt?.providerRequestId||diagnostic.requestId});

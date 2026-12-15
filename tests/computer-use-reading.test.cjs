@@ -12,6 +12,7 @@ test('reading scope reuses semantic selection and scrolling, while command click
  const approvals=[],effects=[],signal=new AbortController().signal;
  const window={pid:123,id:456,name:'Document'};
  const driver={rowRegions:[{x:36,y:80,w:70,h:40},{x:36,y:130,w:70,h:40},{x:36,y:180,w:70,h:40}],open:async()=>{},dispose(){},observe:async()=>({elements:[
+   {label:'Document',id:'55',action:'click',role:'AXButton',toolbarSegment:true,checkedState:1},
    {label:'First row',id:'1',action:'select',role:'AXRow'},
    {label:'Details',id:'5',action:'expand',role:'AXDisclosureTriangle'},
    {label:'Formats',id:'6',action:'showMenu',role:'AXPopUpButton'},
@@ -51,6 +52,14 @@ test('reading scope reuses semantic selection and scrolling, while command click
  task=makeTask();
  assert.equal((await task.call('computer_use_open_app',{app:'Reader'},signal)).remembered,true);
  assert.equal(ctx.run.desktopActivity.app,'Reader');
+ ctx.run.messages=[{id:'turn',role:'user',text:'给我看Document列表。'}];
+ task.dispose();task=makeTask();
+ const shown=await task.call('computer_use_open_app',{app:'Reader'},signal);
+ assert.equal(shown.observation.displayedDestination,'Document');
+ assert.deepEqual(shown.observation.items,[]);
+ const inspected=await call('observe',{inspectControls:true});
+ assert.ok(inspected.items.length && inspected.items.every(item=>!item.ref));
+ assert.deepEqual(task.receipt(inspected).availableActions,['observe']);
  ctx.run.messages=[{id:'turn',role:'user',text:'统计数量，再打开排版选项给我看。'}];
  task.dispose();task=makeTask();driver.visibleDialogTitles=['排版选项'];
  const reused=await task.call('computer_use_open_app',{app:'Reader'},signal);
@@ -249,6 +258,27 @@ test('reading scope reuses semantic selection and scrolling, while command click
    driver.readingPane=undefined;
  });
 
+ await t.test('two still scrolls suppress another dispatch across refresh and reuse without claiming a verified tail',async()=>{
+   ctx.run.messages=[{id:'turn',role:'user',text:'Open Reader, read the contents'}];
+   task=makeTask();
+   const count=effects.length;
+   driver.readingPane={x:0,y:0,w:400,h:160,axTailVisible:false};
+   try{
+     for(let n=1;n<=3;n++){
+       const {observation:view}=await task.call('computer_use_open_app',{app:'Reader'},signal);
+       const next=await call('scroll',{ref:view.pane.scrollDownRef,direction:'down'});
+       assert.equal(next.scrollProgress.blocked,n>=2);
+       if(n<3)assert.equal(next.pane.tailVisible,false);
+       else{
+         assert.equal(next.code,'SCROLL_NO_PROGRESS');
+         assert.equal(next.dispatched,false);
+         assert.equal(task.receipt(next).currentDispatch,'notDispatched');
+       }
+     }
+     assert.deepEqual(effects.slice(count),['readPageDown','readPageDown']);
+   }finally{task.dispose();driver.readingPane=undefined;}
+ });
+
  await t.test('modal warning masks background controls and exposes only its guarded dismissal',async()=>{
    for(const [instruction,allowed] of [['Close warning',true],['Do not close warning',false]]){
      ctx.run.messages=[{id:'turn',role:'user',text:'Open Reader, '+instruction}];
@@ -372,6 +402,12 @@ test('reading scope reuses semantic selection and scrolling, while command click
      if(verified){
        assert.deepEqual(after.viewport,['observe']);
        assert.deepEqual((await call('scroll',{direction:'up'})).viewport,['up']);
+       for(let i=0;i<2;i++)await call('scroll',{direction:'up'});
+       const blocked=await call('scroll',{direction:'up'});
+       assert.equal(blocked.code,'SCROLL_NO_PROGRESS');
+       assert.equal(blocked.submittedOnce,true);
+       assert.equal(blocked.dispatched,false);
+       assert.deepEqual((await call('scroll',{direction:'down'})).viewport,['down']);
        await assert.rejects(call('observe',{windowId:999}),/原窗口/);
      }
      assert.deepEqual(sent.map(op=>op.action),verified?['typeQuery','enter']:['typeQuery']);

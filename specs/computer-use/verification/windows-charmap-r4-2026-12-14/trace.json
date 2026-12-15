@@ -1,0 +1,248 @@
+{
+  "scenario": "Ambleloft isolated ordinary chat",
+  "backend": "windows-mcp",
+  "model": "glm-5.4",
+  "endpoint": "https://open.bigmodel.cn/api/v1/responses",
+  "prompt": "给我看字符映射表的高级查看界面",
+  "status": "completed",
+  "answer": "字符映射表已打开，并且「高级查看(V)」已经勾选。\n\n现在窗口下方显示出了高级查看面板，其中包含：\n- **字符集(T)**：Unicode\n- **转到 Unicode(U)**：输入框，用于跳转到指定码位\n- **分组依据(G)**：全部\n- **搜索(E)**：输入框，用于搜索字符\n- **选定字符**：U+0021: !号\n\n如果你需要查看某个字符的编码，或者要按分组筛选字符，请告诉我。",
+  "requests": [
+    {
+      "status": 200,
+      "images": 0
+    },
+    {
+      "status": 200,
+      "images": 0
+    },
+    {
+      "status": 200,
+      "images": 0
+    },
+    {
+      "status": 200,
+      "images": 1
+    },
+    {
+      "status": 200,
+      "images": 2
+    },
+    {
+      "status": 200,
+      "images": 4
+    }
+  ],
+  "requestCount": 6,
+  "requestsWithImages": 3,
+  "imageEntries": 7,
+  "calls": [
+    {
+      "tool": "computer_use_open_app",
+      "action": null,
+      "requestImage": false,
+      "durationMs": 2,
+      "code": null,
+      "readback": {
+        "state": null,
+        "displayed": false,
+        "verification": null
+      },
+      "targetCandidates": [],
+      "advancedFields": [],
+      "result": {
+        "reused": null,
+        "dispatched": null,
+        "backend": null,
+        "items": 0,
+        "images": 0,
+        "windowImage": false
+      }
+    },
+    {
+      "tool": "computer_use_open_app",
+      "action": null,
+      "requestImage": false,
+      "durationMs": 4945,
+      "code": null,
+      "readback": {
+        "state": null,
+        "displayed": false,
+        "verification": null
+      },
+      "targetCandidates": [
+        {
+          "label": "高级查看",
+          "role": "UIA CheckBox",
+          "interaction": "navigate",
+          "checked": false,
+          "hasRef": true
+        }
+      ],
+      "advancedFields": [],
+      "result": {
+        "reused": true,
+        "dispatched": null,
+        "backend": "windows-mcp",
+        "items": 10,
+        "images": 1,
+        "windowImage": false
+      }
+    },
+    {
+      "tool": "computer_use_app_window",
+      "action": "navigate",
+      "requestImage": false,
+      "durationMs": 13636,
+      "code": null,
+      "readback": {
+        "state": "changed",
+        "displayed": false,
+        "verification": "checked"
+      },
+      "targetCandidates": [
+        {
+          "label": "高级查看",
+          "role": "UIA CheckBox",
+          "checked": true,
+          "hasRef": false
+        }
+      ],
+      "advancedFields": [
+        {
+          "label": "分组依据(G):",
+          "role": "UIA ComboBox"
+        },
+        {
+          "label": "字符集(T):",
+          "role": "UIA ComboBox"
+        }
+      ],
+      "result": {
+        "reused": null,
+        "dispatched": true,
+        "backend": "windows-mcp",
+        "items": 14,
+        "images": 1,
+        "windowImage": false
+      }
+    },
+    {
+      "tool": "computer_use_app_window",
+      "action": "observe",
+      "requestImage": true,
+      "durationMs": 1114,
+      "code": null,
+      "readback": {
+        "state": null,
+        "displayed": false,
+        "verification": null
+      },
+      "targetCandidates": [
+        {
+          "label": "高级查看",
+          "role": "UIA CheckBox",
+          "checked": true,
+          "hasRef": false
+        }
+      ],
+      "advancedFields": [
+        {
+          "label": "分组依据(G):",
+          "role": "UIA ComboBox"
+        },
+        {
+          "label": "字符集(T):",
+          "role": "UIA ComboBox"
+        }
+      ],
+      "result": {
+        "reused": null,
+        "dispatched": null,
+        "backend": "windows-mcp",
+        "items": 14,
+        "images": 2,
+        "windowImage": true
+      }
+    }
+  ],
+  "approvalRequests": 0,
+  "approvalClicks": 0,
+  "takeovers": 0,
+  "guardDenials": 0,
+  "barEvents": [
+    {
+      "kind": "phase",
+      "value": "opening"
+    },
+    {
+      "kind": "phase",
+      "value": "observing"
+    },
+    {
+      "kind": "phase",
+      "value": "thinking"
+    },
+    {
+      "kind": "phase",
+      "value": "acting"
+    },
+    {
+      "kind": "phase",
+      "value": "verifying"
+    },
+    {
+      "kind": "phase",
+      "value": "thinking"
+    },
+    {
+      "kind": "phase",
+      "value": "observing"
+    },
+    {
+      "kind": "phase",
+      "value": "thinking"
+    },
+    {
+      "kind": "closed"
+    }
+  ],
+  "independent": {
+    "source": "Win32 BM_GETCHECK and UIA",
+    "sameWindow": true,
+    "before": 0,
+    "after": 1,
+    "fields": [
+      {
+        "role": "ControlType.Pane",
+        "label": "字符集(T):"
+      },
+      {
+        "role": "ControlType.Pane",
+        "label": "转到 Unicode(U):"
+      },
+      {
+        "role": "ControlType.Pane",
+        "label": "分组依据(G):"
+      },
+      {
+        "role": "ControlType.Pane",
+        "label": "搜索(E):"
+      },
+      {
+        "role": "ControlType.Pane",
+        "label": "搜索(R)"
+      }
+    ]
+  },
+  "cleanup": {
+    "grantRevoked": true,
+    "targetStopped": true,
+    "privateKeyRemoved": true,
+    "ciphertextRemoved": true
+  },
+  "screenshot": {
+    "file": "charmap-advanced.jpg",
+    "source": "independently captured final Character Map window",
+    "sha256": "6c4c961bd91fc2e78c0ae1c7d96b5ec4cde722f60bf9761452e659da2ed2e049"
+  }
+}

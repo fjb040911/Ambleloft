@@ -284,3 +284,21 @@ test('attached screenshots are acknowledged by the router and delivered to the a
  const bubble=f.run.messages.find(m=>m.userInputId==='picture');
  assert.deepEqual(bubble.attachments.map(({name,path})=>({name,path})),attachments);assert.ok(args.input[0].text.includes(bubble.attachments[0].attachmentId));assert.equal(bubble.inputDeliveryState,'delivered');
 });
+
+test('blank projects supply permitted connector hints to the conversation agent without changing user text',async()=>{
+ const inputs=[];
+ const f=fixture(async(_config,{input})=>{inputs.push(input);return {action:'execute',reply:'Checking'}});
+ f.run.projectId='p';
+ f.runtime.extensionRouter={list:async({caller,projectId})=>{
+   assert.equal(caller,'agent');assert.equal(projectId,'p');
+   return [{id:'test.app.form',effect:'read',discovery:{summary:'Compare quotes'},inputSchema:{default:'private'}}];
+ }};
+ await f.runtime.conversation.decide(f.context,'Compare two quotes',true);
+ assert.equal(inputs[0].userMessage,'Compare two quotes');
+ assert.equal(inputs[0].projectContext,'');
+ assert.match(inputs[0].connectorCandidates,/Compare quotes/);
+ assert.doesNotMatch(inputs[0].connectorCandidates,/private/);
+ f.context.remoteProject={};
+ await f.runtime.conversation.decide(f.context,'Compare two quotes',true);
+ assert.equal(inputs[1].connectorCandidates,undefined);
+});

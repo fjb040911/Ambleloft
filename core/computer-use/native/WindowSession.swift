@@ -147,16 +147,22 @@ struct NativeWindow {
         return nodes.count<=24 && labels.count==1 ? labels.first : nil
     }
     // A toolbar radio group whose entire set names views is a presentation selector.
-    static func viewSegment(_ el:AXUIElement)->Bool {
+    static func viewSegment(_ el:AXUIElement, explicitPage:Bool=false)->Bool {
         guard let group=attribute(el,kAXParentAttribute),CFGetTypeID(group)==AXUIElementGetTypeID() else{return false}
         let parent=group as! AXUIElement
         guard attribute(parent,kAXRoleAttribute) as? String==kAXRadioGroupRole,
               let children=attribute(parent,kAXChildrenAttribute) as? [AXUIElement],children.count>=2,
               children.allSatisfy({child in
                   let text=(attribute(child,kAXDescriptionAttribute) as? String) ?? (attribute(child,kAXTitleAttribute) as? String) ?? ""
+                  if explicitPage {
+                      return !text.isEmpty && attribute(child,kAXRoleAttribute) as? String==kAXRadioButtonRole &&
+                          attribute(child,kAXSubroleAttribute) as? String=="AXSegment" &&
+                          attribute(child,kAXValueAttribute) is NSNumber
+                  }
                   return attribute(child,kAXSubroleAttribute) as? String=="AXSegment" &&
                       (text.hasSuffix("视图") || text.lowercased().hasSuffix(" view"))
               }) else{return false}
+        if explicitPage && children.filter({(attribute($0,kAXValueAttribute) as? NSNumber)?.boolValue==true}).count != 1 {return false}
         var ancestor=parent
         for _ in 0..<5 {
             if attribute(ancestor,kAXRoleAttribute) as? String==kAXToolbarRole{return true}
@@ -164,6 +170,40 @@ struct NativeWindow {
             ancestor=next as! AXUIElement
         }
         return false
+    }
+    func searchScope(_ el:AXUIElement)->Bool {
+        guard let p=Self.attribute(el,kAXParentAttribute),CFGetTypeID(p)==AXUIElementGetTypeID() else{return false}
+        let group=p as! AXUIElement
+        guard Self.attribute(group,kAXRoleAttribute) as? String==kAXRadioGroupRole,
+              let parent=Self.attribute(group,kAXParentAttribute),CFEqual(parent,ax),
+              let children=Self.attribute(group,kAXChildrenAttribute) as? [AXUIElement],children.count>=2,
+              children.allSatisfy({Self.attribute($0,kAXSubroleAttribute) as? String=="AXToggle" &&
+                Self.attribute($0,kAXRoleAttribute) as? String==kAXRadioButtonRole &&
+                Self.attribute($0,kAXValueAttribute) is NSNumber}) else{return false}
+        return children.filter{(Self.attribute($0,kAXValueAttribute) as? NSNumber)?.boolValue==true}.count==1
+    }
+    // Only expose the menu of a visible popup button under this window.
+    func popupChoice(_ el:AXUIElement)->Bool {
+        guard let menu=Self.attribute(el,kAXParentAttribute),CFGetTypeID(menu)==AXUIElementGetTypeID(),
+              Self.attribute(menu as! AXUIElement,kAXRoleAttribute) as? String==kAXMenuRole,
+              let button=Self.attribute(menu as! AXUIElement,kAXParentAttribute),CFGetTypeID(button)==AXUIElementGetTypeID(),
+              Self.attribute(button as! AXUIElement,kAXRoleAttribute) as? String==kAXPopUpButtonRole,
+              let window=Self.attribute(button as! AXUIElement,kAXWindowAttribute),CFEqual(window,ax),
+              let visible=Self.attribute(menu as! AXUIElement,kAXVisibleChildrenAttribute) as? [AXUIElement]
+        else{return false}
+        return visible.contains{CFEqual($0,el)}
+    }
+    // Only consider a selected toolbar child that identifies the current pane.
+    func paneState(_ el:AXUIElement)->Int? {
+        guard let parent=Self.attribute(el,kAXParentAttribute),CFGetTypeID(parent)==AXUIElementGetTypeID() else{return nil}
+        let toolbar=parent as! AXUIElement
+        guard Self.attribute(toolbar,kAXRoleAttribute) as? String==kAXToolbarRole,
+              let selected=Self.attribute(toolbar,kAXSelectedChildrenAttribute) as? [AXUIElement],selected.count==1,
+              Self.attribute(selected[0],kAXTitleAttribute) as? String==name,
+              let children=Self.attribute(toolbar,kAXChildrenAttribute) as? [AXUIElement],children.count>=2,
+              children.allSatisfy({Self.attribute($0,kAXRoleAttribute) as? String==kAXButtonRole}),
+              children.contains(where:{CFEqual($0,selected[0])}) else{return nil}
+        return CFEqual(el,selected[0]) ? 1 : 0
     }
     func controls(reading:Bool=false,root:AXUIElement?=nil) -> [Control] {
         var result=[Control](), queue=[root ?? ax], visited=0
@@ -188,14 +228,21 @@ struct NativeWindow {
                 } else if reading,role==kAXRadioButtonRole,(subrole=="AXTabButton" || (subrole=="AXSegment" && Self.viewSegment(el))),let label,
                    Self.attribute(el,kAXValueAttribute) is NSNumber {
                     result.append(Control(element:el,role:role,label:label,original:nil,checked:(Self.attribute(el,kAXValueAttribute) as? NSNumber)?.intValue,tab:true,selectable:true))
+                } else if reading,role==kAXRadioButtonRole,subrole=="AXSegment",let label,Self.viewSegment(el,explicitPage:true) {
+                    result.append(Control(element:el,role:role,label:label,original:nil,checked:(Self.attribute(el,kAXValueAttribute) as? NSNumber)?.intValue,tab:true))
+                } else if reading,role==kAXRadioButtonRole,subrole=="AXToggle",let label,searchScope(el) {
+                    result.append(Control(element:el,role:role,label:label,original:nil,checked:(Self.attribute(el,kAXValueAttribute) as? NSNumber)?.intValue,tab:true))
                 } else if reading,role==kAXRowRole,let label=label ?? Self.rowLabel(el),
                    AXUIElementIsAttributeSettable(el,kAXSelectedAttribute as CFString,&canSelect) == .success,canSelect.boolValue {
                     result.append(Control(element:el,role:role,label:label,original:nil,checked:(Self.attribute(el,kAXSelectedAttribute) as? NSNumber)?.intValue,selectable:true))
+                } else if reading,role==kAXMenuItemRole,enabled,let label,popupChoice(el) {
+                    result.append(Control(element:el,role:role,label:label,original:nil))
                 } else if role==kAXCheckBoxRole, enabled, let label,
                    let state=Self.attribute(el,kAXValueAttribute) as? NSNumber {
                     result.append(Control(element:el,role:role,label:label,original:nil,checked:state.intValue))
                 } else if role==kAXButtonRole, enabled, let label {
-                    result.append(Control(element:el,role:role,label:label,original:nil))
+                    let state=reading ? paneState(el) : nil
+                    result.append(Control(element:el,role:role,label:label,original:nil,checked:state,tab:state != nil))
                 } else if [kAXTextFieldRole,kAXTextAreaRole].contains(role), enabled || enabledStatus == .attributeUnsupported, subrole==nil || subrole=="AXStandardTextField" || subrole==kAXSearchFieldSubrole {
                     var writable=DarwinBoolean(false)
                     if AXUIElementIsAttributeSettable(el,kAXValueAttribute as CFString,&writable) == .success, writable.boolValue,
@@ -209,6 +256,46 @@ struct NativeWindow {
             }
         }
         return result
+    }
+    // Corroborate punctuation only. Never disclose an AX line based on
+    // proximity alone, or supply text to targeting and input verification.
+    func checkedLine(_ text:String, at point:CGPoint, controls:[Control])->String? {
+        guard text.utf16.count <= 160, text.filter({$0.isLetter || $0.isNumber}).count >= 3,
+              pointChecks(point).values.allSatisfy({$0=="target"}) else {return nil}
+        var hit:AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit) == .success,
+              let leaf=hit, let c=controls.first(where:{$0.role==kAXTextAreaRole && CFEqual($0.element,leaf)}),
+              Self.attribute(leaf,kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole,
+              let original=c.original,original.utf16.count<=100000,
+              Self.attribute(leaf,kAXValueAttribute) as? String==original else{return nil}
+        func query(_ key:String,_ param:CFTypeRef)->CFTypeRef? {
+            var out:CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(leaf,key as CFString,param,&out) == .success else{return nil}
+            return out
+        }
+        let content=original as NSString
+        func range(_ attr:CFTypeRef?)->NSRange? {
+            var r=CFRange()
+            guard let attr,CFGetTypeID(attr)==AXValueGetTypeID(),
+                  AXValueGetValue(attr as! AXValue,.cfRange,&r),r.location>=0,r.length>0,
+                  r.location<=content.length,r.length<=content.length-r.location else{return nil}
+            return NSRange(location:r.location,length:r.length)
+        }
+        var p=point
+        guard let pos=AXValueCreate(.cgPoint,&p),
+              let index=range(query(kAXRangeForPositionParameterizedAttribute,pos)),
+              let number=query(kAXLineForIndexParameterizedAttribute,NSNumber(value:index.location)) as? NSNumber,
+              let line=range(query(kAXRangeForLineParameterizedAttribute,number)),
+              let shown=range(Self.attribute(leaf,kAXVisibleCharacterRangeAttribute)),
+              NSLocationInRange(index.location,line),NSIntersectionRange(line,shown)==line,
+              line.length<=162 else{return nil}
+        let actual=content.substring(with:line).trimmingCharacters(in:.newlines)
+        guard actual.count==text.count else{return nil}
+        let families=["-‐‑‒–—−","'‘’","\"“”"]
+        for (a,b) in zip(actual,text) where a != b {
+            guard families.contains(where:{$0.contains(a) && $0.contains(b)}) else{return nil}
+        }
+        return actual
     }
 }
 func reply(_ object: Any) {
@@ -242,6 +329,12 @@ func reply(_ object: Any) {
     }
     let reading=request=="observe-read" || request=="observe-detail"
     guard request=="observe" || reading else {return}
+    func physicalInput()->[UInt32] {
+        [CGEventType.keyDown,.leftMouseDown,.rightMouseDown,.otherMouseDown,.scrollWheel].map {
+            CGEventSource.counterForEventType(.hidSystemState,eventType:$0)
+        }
+    }
+    let initialInput=physicalInput()
     let controls=window.controls(reading:reading)
     let elements=controls.enumerated().map { index,control -> [String:Any] in
         var descriptor:[String:Any]=["id":String(index+1),"action":control.action,"role":control.role,"label":control.label]
@@ -249,6 +342,20 @@ func reply(_ object: Any) {
            let parent=NativeWindow.attribute(control.element,kAXParentAttribute),CFGetTypeID(parent)==AXUIElementGetTypeID(),
            let visible=NativeWindow.attribute(parent as! AXUIElement,kAXVisibleRowsAttribute) as? [AXUIElement] {
             descriptor["visibleRow"]=visible.contains{CFEqual($0,control.element)}
+        }
+        if reading,control.action=="fill",NativeWindow.attribute(control.element,kAXSubroleAttribute) as? String==kAXSearchFieldSubrole {
+            descriptor["searchField"]=true
+        }
+        if reading,control.action=="fill" {
+            descriptor["empty"]=control.original?.isEmpty==true
+        }
+        if reading,control.role==kAXPopUpButtonRole,
+           let value=NativeWindow.attribute(control.element,kAXValueAttribute) as? String,
+           !value.isEmpty,value.count<=160 {
+            descriptor["selectedValue"]=value
+        }
+        if control.tab && !control.selectable {
+            descriptor[window.searchScope(control.element) ? "scopeChoice" : "toolbarSegment"]=true
         }
         if let checked=control.checked { descriptor["checkedState"]=checked }
         return descriptor
@@ -294,6 +401,15 @@ func reply(_ object: Any) {
             }
             let rows=reading ? window.visibleListRows(frame,next:&nextListRow):[]
             var capture:[String:Any]=["png":png.base64EncodedString(),"preferences":descriptors,"rows":rows,"visibleDialogTitles":visibleTitles]
+            capture["bounds"]=["x":bounds.minX,"y":bounds.minY,"width":bounds.width,"height":bounds.height]
+            capture["navigationKeys"]=focus != nil && !capturedCanvas && window.terminalInputFocus == nil && !window.isCanvasTerminal
+            var anchors=[String:[String:Int]]()
+            for (index,c) in controls.enumerated() where reading {
+                guard let rect=window.box(c.element),!rect.isEmpty,bounds.contains(rect) else{continue}
+                anchors[String(index+1)]=["x":Int((rect.midX-bounds.minX)*CGFloat(image.width)/bounds.width),
+                                          "y":Int((rect.midY-bounds.minY)*CGFloat(image.height)/bounds.height)]
+            }
+            capture["anchors"]=anchors
             if window.queryFocusValid {
                 if let ax=window.terminalAX(){capture["terminalReady"]=isEmptyPrompt(ax.line)}
                 else if let detail=try? await WindowFrame.capture(window,detail:true),
@@ -302,6 +418,20 @@ func reply(_ object: Any) {
             if request=="observe-detail"{capture["pane"]=window.readingPane(frame,rows,next:&nextReadingText)}
             reply(capture)
         } catch { let e=error as NSError; reply(["error":"capture","domain":e.domain,"code":e.code]);return }
+        command=readLine()
+    }
+    if reading,let line=command,
+       let q=(try? JSONSerialization.jsonObject(with:Data(line.utf8))) as? [String:Any],
+       q["action"] as? String=="checkText",let image=screenshot,
+       let words=q["words"] as? [[String:Any]],words.count<=8,window.stillSelected(host) {
+        let labels=words.map { word -> String in
+            guard let label=word["label"] as? String,let x=word["x"] as? Int,let y=word["y"] as? Int,
+                  x>=0,x<image.width,y>=0,y<image.height else{return ""}
+            let point=CGPoint(x:bounds.minX+(CGFloat(x)+0.5)*bounds.width/CGFloat(image.width),
+                              y:bounds.minY+(CGFloat(y)+0.5)*bounds.height/CGFloat(image.height))
+            return window.checkedLine(label,at:point,controls:controls) ?? ""
+        }
+        reply(["labels":window.stillSelected(host) && physicalInput()==initialInput ? labels:[]])
         command=readLine()
     }
     // Nominate visible menu destinations for observation. Dispatch still uses
@@ -431,6 +561,20 @@ func reply(_ object: Any) {
     }
     guard let line=command,var op=(try? JSONSerialization.jsonObject(with:Data(line.utf8))) as? [String:String],
           window.stillSelected(host) else { reply(["applied":false]);return }
+    if op["watchInput"]=="true",initialInput != physicalInput(){
+        reply(["applied":false,"reason":"takeover"]);return
+    }
+    // Return only from this host's focused approval UI. Never displace a third app.
+    if op["returnFromApproval"]=="true",NSWorkspace.shared.frontmostApplication?.processIdentifier==host {
+        guard let app=NSRunningApplication(processIdentifier:window.owner),app.activate(options:[]),
+              AXUIElementPerformAction(window.ax,kAXRaiseAction as CFString) == .success else{reply(["applied":false,"reason":"focus"]);return}
+        for _ in 0..<25 {
+            if app.isActive{break}
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier==host else{break}
+            try? await Task.sleep(nanoseconds:20_000_000)
+        }
+        guard app.isActive,window.stillSelected(host) else{reply(["applied":false,"reason":"focus"]);return}
+    }
     let listScroll=op["action"]=="listPageDown"
     if listScroll || op["action"]=="readPageDown",let next=listScroll ? nextListRow:nextReadingText {
         guard #available(macOS 14.0,*),NSRunningApplication(processIdentifier:window.owner)?.isActive==true,
@@ -476,7 +620,7 @@ func reply(_ object: Any) {
         reply(["applied":NativeWindow.performNavigation(el,action)]);return
     }
     if op["action"]=="selectListText" && (listText==nil || op["x"] != listX || op["y"] != listY){reply(["applied":false]);return}
-    if ["selectListText","point","doublePoint","scrollDown","scrollUp","typeText","typeQuery","enter","verifyExisting"].contains(op["action"]) {
+    if ["selectListText","point","doublePoint","hoverPoint","rightPoint","dragPoint","pressKey","scrollDown","scrollUp","typeText","typeQuery","enter","verifyExisting"].contains(op["action"]) {
         guard #available(macOS 14.0,*),let image=screenshot else {reply(["applied":false]);return}
         let frame=WindowFrame(image:image,bounds:bounds)
         // Enter is only accepted as a continuation of this helper's verified typing request.

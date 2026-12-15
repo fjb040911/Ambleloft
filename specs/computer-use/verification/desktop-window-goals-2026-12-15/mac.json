@@ -1,0 +1,493 @@
+[
+  {
+    "status": "interrupted",
+    "ms": 41085,
+    "stop": "approval",
+    "cover": false,
+    "takeover": false,
+    "stage": "before",
+    "want": "B",
+    "frontAtEnd": null,
+    "focusedTextAtEnd": true,
+    "markersInAnswer": false,
+    "exactLinesInAnswer": false,
+    "requests": 5,
+    "http200": 5,
+    "steps": [
+      {
+        "action": "open",
+        "ms": 434,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": null
+      },
+      {
+        "action": "observe",
+        "ms": 1196,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "final": null
+      },
+      {
+        "action": "observe",
+        "ms": 1024,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": null
+      },
+      {
+        "action": "inspectRegion",
+        "ms": 886,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": null
+      },
+      {
+        "action": "click",
+        "error": "CANCELLED",
+        "final": null
+      }
+    ]
+  },
+  {
+    "status": "completed",
+    "ms": 13794,
+    "stop": null,
+    "cover": false,
+    "takeover": false,
+    "stage": "first",
+    "want": "B",
+    "frontAtEnd": null,
+    "focusedTextAtEnd": true,
+    "markersInAnswer": true,
+    "exactLinesInAnswer": true,
+    "requests": 4,
+    "http200": 4,
+    "steps": [
+      {
+        "action": "open",
+        "ms": 560,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1252,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1111,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "foreground"
+      }
+    ]
+  },
+  {
+    "status": "completed",
+    "ms": 25493,
+    "stop": null,
+    "cover": true,
+    "takeover": false,
+    "stage": "first",
+    "want": "B",
+    "frontAtEnd": null,
+    "focusedTextAtEnd": true,
+    "markersInAnswer": true,
+    "exactLinesInAnswer": true,
+    "requests": 5,
+    "http200": 5,
+    "steps": [
+      {
+        "action": "open",
+        "ms": 639,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1248,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1132,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "foreground"
+      },
+      {
+        "action": "observe",
+        "ms": 980,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "foreground"
+      }
+    ]
+  },
+  {
+    "status": "completed",
+    "ms": 24114,
+    "stop": null,
+    "cover": false,
+    "takeover": false,
+    "stage": "reverse",
+    "want": "A",
+    "frontAtEnd": null,
+    "focusedTextAtEnd": true,
+    "markersInAnswer": true,
+    "exactLinesInAnswer": false,
+    "requests": 5,
+    "http200": 5,
+    "steps": [
+      {
+        "action": "open",
+        "ms": 538,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1202,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "final": "foreground"
+      },
+      {
+        "action": "observe",
+        "ms": 1143,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1156,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "final": "foreground"
+      }
+    ]
+  },
+  {
+    "status": "completed",
+    "ms": 16785,
+    "stop": null,
+    "cover": false,
+    "takeover": false,
+    "stage": "final",
+    "want": "B",
+    "frontAtEnd": "B",
+    "focusedTextAtEnd": true,
+    "markersInAnswer": true,
+    "exactLinesInAnswer": false,
+    "requests": 4,
+    "http200": 4,
+    "steps": [
+      {
+        "action": "open",
+        "ms": 578,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1323,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1119,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "foreground"
+      }
+    ]
+  },
+  {
+    "status": "completed",
+    "ms": 20553,
+    "stop": null,
+    "cover": false,
+    "takeover": false,
+    "stage": "back",
+    "want": "A",
+    "frontAtEnd": "A",
+    "focusedTextAtEnd": true,
+    "markersInAnswer": true,
+    "exactLinesInAnswer": true,
+    "requests": 5,
+    "http200": 5,
+    "steps": [
+      {
+        "action": "open",
+        "ms": 560,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1226,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "final": "foreground"
+      },
+      {
+        "action": "observe",
+        "ms": 1146,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1166,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "final": "foreground"
+      }
+    ]
+  },
+  {
+    "status": "completed",
+    "ms": 22101,
+    "stop": null,
+    "cover": false,
+    "takeover": false,
+    "stage": "recheckB",
+    "want": "B",
+    "frontAtEnd": "B",
+    "focusedTextAtEnd": true,
+    "markersInAnswer": true,
+    "exactLinesInAnswer": false,
+    "requests": 4,
+    "http200": 4,
+    "steps": [
+      {
+        "action": "open",
+        "ms": 587,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1241,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1099,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "foreground"
+      }
+    ]
+  },
+  {
+    "status": "interrupted",
+    "ms": 54657,
+    "stop": "timeout",
+    "cover": false,
+    "takeover": false,
+    "stage": "recheckA",
+    "want": "A",
+    "frontAtEnd": "B",
+    "focusedTextAtEnd": false,
+    "markersInAnswer": false,
+    "exactLinesInAnswer": false,
+    "requests": 8,
+    "http200": 8,
+    "steps": [
+      {
+        "action": "open",
+        "ms": 528,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1207,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "final": "foreground"
+      },
+      {
+        "action": "observe",
+        "ms": 1145,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1003,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "pending"
+      },
+      {
+        "action": "inspectRegion",
+        "ms": 1011,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": "pending"
+      },
+      {
+        "action": "inspectRegion",
+        "error": "err",
+        "final": null
+      },
+      {
+        "action": "inspectRegion",
+        "ms": 973,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "final": null
+      }
+    ]
+  },
+  {
+    "status": "completed",
+    "ms": 17839,
+    "stop": null,
+    "cover": false,
+    "takeover": false,
+    "stage": "verifiedB",
+    "want": "B",
+    "frontAtEnd": "B",
+    "focusedTextAtEnd": true,
+    "markersInAnswer": true,
+    "exactLinesInAnswer": true,
+    "requests": 4,
+    "http200": 4,
+    "steps": [
+      {
+        "action": "open",
+        "ms": 526,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "proof": 0,
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1256,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "proof": 1,
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1158,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "proof": 1,
+        "final": "foreground"
+      }
+    ]
+  },
+  {
+    "status": "completed",
+    "ms": 22431,
+    "stop": null,
+    "cover": false,
+    "takeover": false,
+    "stage": "verifiedA",
+    "want": "A",
+    "frontAtEnd": "A",
+    "focusedTextAtEnd": true,
+    "markersInAnswer": true,
+    "exactLinesInAnswer": true,
+    "requests": 5,
+    "http200": 5,
+    "steps": [
+      {
+        "action": "open",
+        "ms": 549,
+        "image": false,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "proof": 0,
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1267,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "proof": 1,
+        "final": "foreground"
+      },
+      {
+        "action": "observe",
+        "ms": 1171,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "B",
+        "proof": 1,
+        "final": "pending"
+      },
+      {
+        "action": "observe",
+        "ms": 1216,
+        "image": true,
+        "dispatch": "notDispatched",
+        "independent": "A",
+        "proof": 1,
+        "final": "foreground"
+      }
+    ]
+  }
+]

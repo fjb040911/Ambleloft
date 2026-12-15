@@ -1,0 +1,3 @@
+{"attempt":1,"dispatch":"dispatched","readback":"unchanged","progress":{"area":"window","direction":"down","unchanged":1,"blocked":false},"axSame":true}
+{"attempt":2,"dispatch":"dispatched","readback":"unchanged","progress":{"area":"window","direction":"down","unchanged":2,"blocked":true},"axSame":true}
+{"attempt":3,"dispatch":"notDispatched","progress":{"area":"window","direction":"down","unchanged":2,"blocked":true},"code":"SCROLL_NO_PROGRESS","axSame":true}

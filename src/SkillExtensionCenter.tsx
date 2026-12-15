@@ -13,6 +13,7 @@ import {ArrowLeft,ArrowRight,ChevronDown,BookOpen,FolderOpen,Package,RefreshCw,S
 import {Button} from './components/ui/button';
 import {Badge} from './components/ui/badge';
 import {Tabs,TabsList,TabsTrigger,TabsContent} from './components/ui/tabs';
+import StoreInstallErrorDialog, {type StoreInstallFailure} from './StoreInstallErrorDialog';
 import CatalogDetailDialog from './CatalogDetailDialog';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription,DialogFooter} from './components/ui/dialog';
 import {Alert,AlertDescription} from './components/ui/alert';
@@ -65,6 +66,7 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
  const lang=useLanguage();const local=(value:{zh:string;en:string}|undefined)=>value?(lang==='en'?value.en:value.zh):'';
  const {skills,systemSkills,error:skillError}=useSkills();const {snapshot:extensions,error:extensionError}=useExtensions();
  const api=window.desktop?.store;
+ const [installFailure,setInstallFailure]=useState<StoreInstallFailure|null>(null);
  const [busy,setBusy]=useState<string|null>(null);
  const [noticeError,setNoticeError]=useState('');
  const [tab,setTab]=useState(request?.tab||'installed'),[query,setQuery]=useState(''),[kind,setKind]=useState('all');
@@ -149,7 +151,7 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
  const install=async(item:StoreListing)=>{
   if(!api||!catalog.source||installing.current)return;installing.current=true;setBusy(item.id);setError('');
   try{const result=await api.install({listingId:item.id,sourceId:catalog.source.id,upgradeFromDigest:upgradeDigest(item),...(updateId?{updateEntityId:updateId,targetDigest:item.release.artifactSha256}:{})});if(result.cancelled)return;skillsChanged();extensionsChanged();await reload();if(mounted.current){clear();setAvailable(old=>{const next={...old};delete next[result.entityId];return next;});setCheckNote('');setSelected(null);setUpdateId(undefined);setTab('installed');if(result.kind==='extension')setManagement({kind:'extension',id:result.entityId});}}
-  catch(e){if(mounted.current)setError(e instanceof Error?e.message:String(e));}finally{installing.current=false;if(mounted.current)setBusy(null);}
+  catch(error){if(mounted.current)setInstallFailure({item,error});}finally{installing.current=false;if(mounted.current)setBusy(null);}
  };
  const cancel=async(id:string)=>{try{await api?.cancel({listingId:id});}catch(e){setError(e instanceof Error?e.message:String(e));}};
  const terms=query.trim().toLocaleLowerCase();
@@ -309,6 +311,7 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
     {detail.kind==='extension'&&<p className="store-footnote">{t('扩展可运行本机代码。安装前请核对来源、用途与权限。')}</p>}
    </>}
   </CatalogDetailDialog>}
+  {installFailure&&<StoreInstallErrorDialog failure={installFailure} onClose={()=>setInstallFailure(null)}/>}
 
   <Dialog open={!!useRequest} onOpenChange={open=>{if(!open)setUseRequest(null);}}><DialogContent className="store-use-dialog"><DialogHeader><DialogTitle>{useRequest?.title}</DialogTitle><DialogDescription>{t('选择项目，将引导填入聊天输入框。你确认发送后才会开始。')}</DialogDescription></DialogHeader><FieldGroup><Field><FieldLabel htmlFor="store-use-project">{t('项目')}</FieldLabel><NativeSelect id="store-use-project" value={projectId} onChange={e=>setProjectId(e.target.value)}><NativeSelectOption value="" disabled>{t('请选择项目')}</NativeSelectOption>{projects.filter(project=>!useRequest?.localOnly||project.type!=='ssh').map(project=><NativeSelectOption value={project.id} key={project.id}>{project.name}{project.type==='ssh'?' · SSH':''}</NativeSelectOption>)}</NativeSelect>{useRequest?.localOnly&&<FieldDescription>{t('当前仅支持在本地项目中使用。远端项目暂不可选。')}</FieldDescription>}</Field><Field><FieldLabel htmlFor="store-use-prompt">{t('聊天引导')}</FieldLabel><Textarea id="store-use-prompt" rows={5} value={draft} onChange={e=>setDraft(e.target.value)}/></Field></FieldGroup><DialogFooter><Button variant="outline" onClick={()=>{setUseRequest(null);onAddProject();}}>{t('新建项目')}</Button><Button disabled={!projectId||!draft.trim()||!window.desktop} onClick={()=>{if(useRequest){onUse(projectId,draft.trim(),useRequest.skillId);setUseRequest(null);}}}>{t('填入聊天输入框')}<ArrowRight data-icon="inline-end"/></Button></DialogFooter></DialogContent></Dialog>
  </section></div>;

@@ -1,0 +1,37 @@
+[
+  {
+    "hint": null,
+    "observed": true,
+    "refs": 20,
+    "matched": [
+      [
+        "AXButton",
+        "navigate",
+        false
+      ]
+    ],
+    "changed": false
+  },
+  {
+    "hint": "滤镜",
+    "observed": true,
+    "evidence": "matched",
+    "refs": 1,
+    "matched": [
+      [
+        "named target",
+        "confirm",
+        null
+      ]
+    ],
+    "changed": false
+  },
+  {
+    "hint": "滤镜页面",
+    "observed": true,
+    "evidence": "unconfirmed",
+    "refs": 0,
+    "matched": [],
+    "changed": false
+  }
+]

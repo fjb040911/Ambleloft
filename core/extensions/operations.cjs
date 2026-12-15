@@ -2,6 +2,14 @@ const {randomUUID,createHash}=require('node:crypto');
 const {compileCondition}=require('./condition.cjs');const {failure}=require('./hosts.cjs');
 const codeOf=e=>e.code||String(e.message).split(':')[0];
 function redactInput(value){if(Array.isArray(value))return value.map(redactInput);if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,/secret|token|password|credential|authorization|api.?key/i.test(k)?'[redacted]':redactInput(v)]));return value;}
+// Project selection belongs to the host. Keep the original schema for validation
+// and page callers, but don't ask an agent to discover opaque workspace IDs.
+function agentInput(operation,context){
+ const schema=operation.inputSchema;
+ if(context.caller!=='agent'||!context.projectId||!operation.projectScoped||!schema?.properties?.projectId)return schema;
+ const {projectId,...properties}=schema.properties;
+ return {...schema,properties,required:(schema.required||[]).filter(k=>k!=='projectId')};
+}
 class OperationRouter{
  constructor({service,confirm,workspace,publishWorkspace,openConversation,prepareOperation}){Object.assign(this,{service,confirm,workspace,publishWorkspace,openConversation,prepareOperation});this.pending=new Set();}
  item(id){const item=this.service.items.find(i=>i.kind==='package'&&i.manifest.operations?.some(op=>op.id===id));if(!item)throw failure('NOT_FOUND','Operation not found');if(!item.enabled||!item.trusted||item.pending)throw failure('FORBIDDEN','Extension unavailable');return item;}
@@ -14,11 +22,30 @@ class OperationRouter{
   if(operation.enablement&&!compileCondition(operation.enablement,types)(values))throw failure('FORBIDDEN','Operation disabled');
   for(const capability of operation.requiredPermissions||[])await this.service.check({id:item.id,generation:item.generation,projectId:binding.projectId},capability,binding.projectId);
  }
- async list(context){const result=[];for(const item of this.service.items)for(const operation of item.manifest?.operations||[])try{const binding={item,operation,context,input:{},projectId:context.projectId};await this.check(binding);result.push({id:operation.id,title:this.service.localized(item,operation.title),description:this.service.localized(item,operation.description),inputSchema:operation.inputSchema,exposeTo:operation.exposeTo,...(operation._meta?{_meta:operation._meta}:{}),effect:operation.effect,risk:operation.risk});}catch{}return result;}
+ async list(context){
+  const result=[];
+  for(const item of this.service.items)for(const operation of item.manifest?.operations||[]){
+   if(!operation.exposeTo?.includes(context.caller))continue;
+   try{
+    await this.check({item,operation,context,input:{},projectId:context.projectId});
+    const localize=text=>this.service.localized(item,text);
+    const hint=operation.discovery;
+    const discovery=hint&&{summary:localize(hint.summary),...(hint.examples?{examples:hint.examples.map(localize)}:{})};
+    result.push({id:operation.id,title:localize(operation.title),description:localize(operation.description),
+      ...(discovery?{discovery}:{}),inputSchema:agentInput(operation,context),exposeTo:operation.exposeTo,
+      ...(operation._meta?{_meta:operation._meta}:{}),effect:operation.effect,risk:operation.risk});
+   }catch{ /* Omit unavailable operations and their hints together. */ }
+  }
+  return result;
+ }
  invalidate(id){for(const b of this.pending)if(b.item.id===id)b.abort.abort();}
  async invoke(operationId,input,context){const requestId=randomUUID();let binding;
   try{
    const item=structuredClone(this.item(operationId)),operation=item.manifest.operations.find(op=>op.id===operationId);
+   if(context.caller==='agent'&&context.projectId&&operation.projectScoped&&operation.inputSchema?.properties?.projectId
+      &&input&&typeof input==='object'&&!Array.isArray(input)&&!Object.hasOwn(input,'projectId')){
+    input={...input,projectId:context.projectId};
+   }
    let message='工具参数无效，请核对该操作声明的输入格式。';
    const valid=await this.service.packages.validateValue(operation.inputSchema,input,reason=>{message=reason;});
    input=structuredClone(input);const abort=new AbortController();const cancel=()=>abort.abort();context.signal?.addEventListener('abort',cancel,{once:true});
@@ -27,19 +54,23 @@ class OperationRouter{
     return {ok:false,error:{code:'INVALID_ARGUMENT',message,requestId,effectStatus:'notStarted'}};
    }
    const key='extensions.approval.'+createHash('sha256').update(JSON.stringify([item.id,item.active,item.generation,operation,context.caller,binding.projectId])).digest('hex');
-   const eligible=operation.effect==='write'&&operation.projectScoped&&operation.risk?.reversible===true&&operation.risk.impacts.length===0&&JSON.stringify(redactInput(input))===JSON.stringify(input);
+   const eligible=!operation.outputSchema?.properties?.taskWatch&&operation.effect==='write'&&operation.projectScoped&&operation.risk?.reversible===true&&operation.risk.impacts.length===0&&JSON.stringify(redactInput(input))===JSON.stringify(input);
    const exempt=!context.form&&!context.message&&eligible&&await this.service.database.call('readSetting',{key});
    if(operation.effect==='write'&&!exempt){
     const projectName=binding.projectId?(await this.workspace?.read())?.projects.find(p=>p.id===binding.projectId)?.name:undefined;
-    const answer=await this.confirm(binding,{kind:'operation',extensionName:this.service.displayName(item),extensionId:item.id,capabilities:operation.requiredPermissions||[],title:this.service.localized(item,operation.title),description:this.service.localized(item,operation.description),project:projectName||binding.projectId,caller:context.caller,impact:operation.risk?.impacts||[],input:redactInput(input),allowRemember:eligible&&!context.form&&!context.message});
+    const preview=redactInput(input);
+    const fields=context.fieldLabels?.filter(f=>f.choice?typeof preview[f.name]==='string'&&preview[f.name].length<=200:Number.isFinite(preview[f.name]))
+      .map(f=>({label:f.label,unit:f.unit,value:preview[f.name]}));
+    const answer=await this.confirm(binding,{kind:'operation',extensionName:this.service.displayName(item),extensionId:item.id,capabilities:operation.requiredPermissions||[],title:this.service.localized(item,operation.title),description:this.service.localized(item,operation.description),project:projectName||binding.projectId,caller:context.caller,impact:operation.risk?.impacts||[],input:preview,...(fields?.length?{fields}:{}),allowRemember:eligible&&!context.form&&!context.message});
     await this.check(binding);if(!answer||answer.cancel)throw failure('CANCELLED','Confirmation cancelled');
     if(answer.remember===true&&eligible&&!context.form&&!context.message)await this.service.database.call('writeSetting',{key,value:true});
    }
    await this.check(binding);
    const preparation=this.prepareOperation?.(binding);
    if(preparation){await preparation;await this.check(binding);}
-   const value=await this.service.hosts.invoke(item.id,operationId,input,{signal:abort.signal,caller:context.caller,form:context.form,message:context.message,projectId:binding.projectId,timeout:operation.timeoutMs,guard:()=>this.check(binding),onDispatch:async()=>{await context.onDispatch?.();binding.started=true;},resources:(method,params)=>this.resource(binding,method,params)});
+   const value=await this.service.hosts.invoke(item.id,operationId,input,{signal:abort.signal,caller:context.caller,form:context.form,message:context.message,task:binding.projectId?context.task:undefined,projectId:binding.projectId,timeout:operation.timeoutMs,guard:()=>this.check(binding),onDispatch:async()=>{await context.onDispatch?.();binding.started=true;},resources:(method,params)=>this.resource(binding,method,params)});
    await this.check(binding);
+   if(value?.taskWatch)await this.taskEvents?.watch(binding,value.taskWatch);
    if(operation.effect==='read' && context.caller==='agent'){
     // An adapter may attest coverage in its validated output. A successful
     // transport or a returned array alone says nothing about completeness.

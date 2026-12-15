@@ -15,7 +15,7 @@ async function listWindows({desktopCapturer,BrowserWindow,systemPreferences}=req
 function nativeDriver(target){
   const binary=executablePath(require('electron').app);
   const mac=process.platform==='darwin';
-  let terminalReady=false,queryOutput,readingPane,current,identity,lastHitChecks,rowRegions=[],visibleDialogTitles=[],preferences=[],closed=false,canFill=mac;
+  let geometry,terminalReady=false,queryOutput,readingPane,current,identity,lastHitChecks,rowRegions=[],visibleDialogTitles=[],preferences=[],closed=false,canFill=mac;
   let visual;
   function discardVisual(){
     if(visual){visual.child.kill();visual=undefined;}
@@ -57,7 +57,7 @@ function nativeDriver(target){
       identity=ready.identity;canFill=mac||ready.canFill===true;return session;
     }catch(error){if(current===session)discard();throw error;}
   }
-  return {get visibleDialogTitles(){return visibleDialogTitles;},get terminalReady(){return terminalReady;},get queryOutput(){return queryOutput;},get readingPane(){return readingPane;},get preferences(){return preferences;},get rowRegions(){return rowRegions;},get hitChecks(){return lastHitChecks;},get canFill(){return canFill;},canCapture:mac && Number.parseInt(process.getSystemVersion(),10)>=14,
+  return {get geometry(){return geometry;},get visibleDialogTitles(){return visibleDialogTitles;},get terminalReady(){return terminalReady;},get queryOutput(){return queryOutput;},get readingPane(){return readingPane;},get preferences(){return preferences;},get rowRegions(){return rowRegions;},get hitChecks(){return lastHitChecks;},get canFill(){return canFill;},canCapture:mac && Number.parseInt(process.getSystemVersion(),10)>=14,
     open:async()=>{
       const session=await start();
       try{
@@ -72,7 +72,7 @@ function nativeDriver(target){
       const session=await start();session.token=token;session.process.stdin.write(mac&&reading==='detail'?'observe-detail\n':mac&&reading?'observe-read\n':'observe\n');
       try{return await session.read();}catch(error){if(current===session)discard();throw error;}
     },
-    async observeWindowsPixels(token, {matches,visualLabel,shareImages,discoverLabel}, han, signal){
+    async observeWindowsPixels(token, {matches,visualLabel,shareImages,discoverLabel,windowImage}, han, signal){
       if(mac || !target.exe || !current || current.token!==token || closed)return null;
       const original=current;
       const child=spawn(binary,['session',target.id.split(':')[1],String(process.pid),target.exe,String(target.pid)],
@@ -97,6 +97,8 @@ function nativeDriver(target){
         child.stdin.write('visual-capture\n');
         const frame=await receive();
         if(typeof frame.png!=='string')return null;
+        if(windowImage && current===original && visual===session && !signal.aborted)
+          return require('electron').nativeImage.createFromBuffer(Buffer.from(frame.png,'base64'));
         const {recognize}=require('./windows-ocr.cjs');
         const normalize=s=>s.normalize('NFKC').trim().replace(/\s+/gu,han?'':' ');
         const words=await recognize(Buffer.from(frame.png,'base64'),han,signal);
@@ -145,13 +147,22 @@ function nativeDriver(target){
       if(!mac || !observed || observed.token!==token || observed.captured)throw Error('截图授权已失效');
       observed.captured=true;
       observed.process.stdin.write('capture\n');
-      const {png,rows,pane,visibleDialogTitles:titles,terminalReady:ready,preferences:targets}=await observed.read();
+      const {png,rows,pane,bounds,anchors,navigationKeys,visibleDialogTitles:titles,terminalReady:ready,preferences:targets}=await observed.read();
+      geometry={bounds,anchors,navigationKeys};
       visibleDialogTitles=titles||[];terminalReady=ready===true;readingPane=pane;preferences=targets||[];
       rowRegions=rows||[];
       if(current!==observed || typeof png!=='string')throw Error('截图目标已改变');
       const image=require('electron').nativeImage.createFromBuffer(Buffer.from(png,'base64'));
       if(image.isEmpty())throw Error('未取得窗口截图');
       return image;
+    },
+    async checkText(token,words){
+      const session=current;
+      if(!mac || !session?.captured || session.token!==token || !words.length)return [];
+      session.process.stdin.write(JSON.stringify({action:'checkText',words:words.map(({label,x,y})=>({label,x,y}))})+'\n');
+      const result=await session.read();
+      if(current!==session || !Array.isArray(result.labels))throw Error('文字观察已失效');
+      return result.labels;
     },
     async menuEvidence(token,task){
       const session=current;
@@ -200,7 +211,7 @@ function nativeDriver(target){
       if(current!==session || !Array.isArray(result.dialog))throw Error('弹窗已改变');
       return result.dialog;
     },
-    async apply({token,id,action,value,x,y,followDialog,namedRow}){
+    async apply({token,id,action,value,x,y,x2,y2,key,watchInput,returnFromApproval,followDialog,namedRow}){
       lastHitChecks=undefined;
       if(action==='windowsVisualInvoke'){
         const session=visual;
@@ -231,9 +242,9 @@ function nativeDriver(target){
           observed.readOnly=retained;
           return receipt.applied===true;
         }
-        const visual=mac&&observed.captured&&['openCollectionItem','performNavigation','selectListText','point','doublePoint','scrollDown','scrollUp','readPageDown','listPageDown','typeText','typeQuery','verifyExisting'].includes(action);
+        const visual=mac&&observed.captured&&['openCollectionItem','performNavigation','selectListText','point','doublePoint','hoverPoint','rightPoint','dragPoint','pressKey','scrollDown','scrollUp','readPageDown','listPageDown','typeText','typeQuery','verifyExisting'].includes(action);
         if(!visual&&((action!=='click' && !(mac&&['select','expand','showMenu','openItem','preference'].includes(action)) && !(!mac && ['select','expand','openItem'].includes(action)) && !(canFill && action==='fill' && typeof value==='string' && value.length<=2000))||!/^\d+$/.test(id)))return false;
-        const line=canFill?JSON.stringify({id,action,value,...(namedRow?{namedRow:"true"}:{}),...(followDialog?{followDialog:"true"}:{}),...(x===undefined?{}:{x:String(x),y:String(y)})}):id;
+        const line=canFill?JSON.stringify({id,action,value,key,...(returnFromApproval?{returnFromApproval:"true"}:{}),...(watchInput?{watchInput:"true"}:{}),...(x2===undefined?{}:{x2:String(x2),y2:String(y2)}),...(namedRow?{namedRow:"true"}:{}),...(followDialog?{followDialog:"true"}:{}),...(x===undefined?{}:{x:String(x),y:String(y)})}):id;
         observed.process.stdin.write(line+'\n');
         const result=await observed.read();
         if((action==='typeText'||action==='typeQuery'||action==='verifyExisting')&&result.applied===true){
@@ -245,10 +256,11 @@ function nativeDriver(target){
           observed.dialog=true;retained=true;return {dialog:result.dialog};
         }
         lastHitChecks=result.hitChecks;
+        if(result.reason==='takeover')throw Object.assign(Error('检测到人工操作'),{code:'DESKTOP_TAKEOVER'});
         if(result.reason){
           const reasons={window:'已授权窗口已改变',focus:'焦点未从审批卡返回原窗口，或用户已切换应用',pixels:'目标位置或像素已改变',mouseHit:'鼠标落点由其他窗口接收或不可用',axHit:'辅助功能命中无法归属已授权窗口',unavailable:'系统不支持定向点击'};
           const failure=Error((reasons[result.reason]||'目标未通过复核')+(lastHitChecks?.mouseWindow?' · mouseWindow='+lastHitChecks.mouseWindow+' · accessibilityWindow='+lastHitChecks.accessibilityWindow:''));
-          if(result.reason==='pixels')failure.code='STALE_PIXELS_BEFORE_DISPATCH';
+          failure.code=result.reason==='pixels'?'STALE_PIXELS_BEFORE_DISPATCH':'DESKTOP_PREFLIGHT_BLOCKED';
           throw failure;
         }
         return result.applied===true;

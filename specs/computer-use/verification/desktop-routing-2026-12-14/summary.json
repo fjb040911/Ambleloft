@@ -1,0 +1,150 @@
+[
+  {
+    "stage": "initial",
+    "app": "ColorSync Utility",
+    "passed": 5,
+    "matched": 5,
+    "approvals": 1,
+    "timeouts": 0,
+    "reusedNoDispatch": 1,
+    "dispatches": 4,
+    "missingDesktop": 0,
+    "hostConfirmations": 5,
+    "hostTailMs": [
+      32,
+      101
+    ],
+    "providerCalls": 11,
+    "desktopCalls": 11,
+    "elapsedMs": [
+      21126,
+      13915,
+      4000,
+      12710,
+      15430,
+      8843
+    ]
+  },
+  {
+    "stage": "initial",
+    "app": "Font Book",
+    "passed": 6,
+    "matched": 6,
+    "approvals": 0,
+    "timeouts": 0,
+    "reusedNoDispatch": 2,
+    "dispatches": 4,
+    "missingDesktop": 0,
+    "hostConfirmations": 6,
+    "hostTailMs": [
+      79,
+      137
+    ],
+    "providerCalls": 10,
+    "desktopCalls": 10,
+    "elapsedMs": [
+      9436,
+      8723,
+      3888,
+      14887,
+      16826,
+      5937
+    ]
+  },
+  {
+    "stage": "initial",
+    "app": "Dictionary",
+    "passed": 6,
+    "matched": 6,
+    "approvals": 0,
+    "timeouts": 0,
+    "reusedNoDispatch": 2,
+    "dispatches": 4,
+    "missingDesktop": 0,
+    "hostConfirmations": 0,
+    "providerCalls": 18,
+    "desktopCalls": 12,
+    "elapsedMs": [
+      9687,
+      17915,
+      11019,
+      17204,
+      12225,
+      26012
+    ]
+  },
+  {
+    "stage": "retest",
+    "app": "ColorSync Utility",
+    "passed": 6,
+    "matched": 6,
+    "approvals": 0,
+    "timeouts": 0,
+    "reusedNoDispatch": 2,
+    "dispatches": 4,
+    "missingDesktop": 0,
+    "hostConfirmations": 6,
+    "hostTailMs": [
+      57,
+      121
+    ],
+    "providerCalls": 10,
+    "desktopCalls": 10,
+    "elapsedMs": [
+      11368,
+      7908,
+      4018,
+      6814,
+      7913,
+      5862
+    ]
+  },
+  {
+    "stage": "retest",
+    "app": "Font Book",
+    "passed": 6,
+    "matched": 6,
+    "approvals": 0,
+    "timeouts": 0,
+    "reusedNoDispatch": 2,
+    "dispatches": 4,
+    "missingDesktop": 0,
+    "hostConfirmations": 6,
+    "hostTailMs": [
+      19,
+      83
+    ],
+    "providerCalls": 10,
+    "desktopCalls": 10,
+    "elapsedMs": [
+      10474,
+      9151,
+      4997,
+      16918,
+      11333,
+      4764
+    ]
+  },
+  {
+    "stage": "retest",
+    "app": "Dictionary",
+    "passed": 6,
+    "matched": 6,
+    "approvals": 0,
+    "timeouts": 0,
+    "reusedNoDispatch": 2,
+    "dispatches": 5,
+    "missingDesktop": 0,
+    "hostConfirmations": 0,
+    "providerCalls": 18,
+    "desktopCalls": 12,
+    "elapsedMs": [
+      10304,
+      16913,
+      11299,
+      14019,
+      20568,
+      13919
+    ]
+  }
+]

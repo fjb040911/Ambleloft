@@ -12,7 +12,7 @@ function fixture(){
  const run={id:'run',conversationId:'conversation',projectId:'p'},runtime={runs:[run],changed(){},async persist(){persisted++;}};
  const apps=new McpApps({service,router,runtime});apps.readResource=async()=>({contents:[{text:'<h1>app</h1>'}]});
  const owner={id:'window',window:{isDestroyed:()=>false,webContents:{send(){}}}};
- const capture=()=>apps.invokeTask(op.id,{projectId:'p'},{caller:'agent',projectId:'p'},run,'turn');
+ const capture=(turn='turn')=>apps.invokeTask(op.id,{projectId:'p'},{caller:'agent',projectId:'p'},run,turn);
  const open=()=>apps.open(owner,{runId:'run',appId:run.taskApps[0].id});
  const rpc=(sessionId,id,method,params)=>apps.rpc(owner,sessionId,{jsonrpc:'2.0',...(id===undefined?{}:{id}),method,params});
  const init=async sessionId=>{await rpc(sessionId,1,'ui/initialize',{protocolVersion:VERSION,appInfo:{name:'test',version:'1'},appCapabilities:{}});return rpc(sessionId,undefined,'ui/notifications/initialized');};
@@ -66,4 +66,149 @@ test('standard tools/call may omit arguments for a no-input operation',async()=>
  const f=fixture();await f.capture();f.write.projectScoped=false;f.write.requiredPermissions=[];const {sessionId}=await f.open();await f.init(sessionId);
  assert.equal((await f.rpc(sessionId,2,'tools/call',{name:f.write.id})).result.structuredContent.value,42);
  assert.equal((await f.rpc(sessionId,3,'tools/call',{name:f.write.id,arguments:null})).error.message,'INVALID_ARGUMENT');
+});
+
+function nativeFixture(){
+ const f=fixture();
+ const {catalogId}=require('../core/extensions/a2ui/protocol.cjs');
+ const surfaceId='sample';
+ const messages=[
+   {version:'1.0',createSurface:{surfaceId,catalogId,sendDataModel:false}},
+   {version:'1.0',updateComponents:{surfaceId,components:[
+    {component:'Column',id:'root',children:['status','submit']},
+    {component:'Refresh',id:'status',operation:'status',watch:{'@path':'/view/running'}},
+    {component:'Button',id:'submit',variant:'default',label:'Save',action:{event:{name:'save',context:{x:{'@path':'/draft/x'}}}}}
+   ]}},
+   {version:'1.0',updateDataModel:{surfaceId,path:'/draft',value:{x:2}}}
+ ];
+ const action={version:'1.0',action:{name:'save',surfaceId,sourceComponentId:'submit',timestamp:new Date().toISOString(),context:{x:3}}};
+ delete f.op._meta;
+ f.op.outputSchema={properties:{a2ui:{type:'string'}}};
+ f.write.outputSchema={properties:{a2uiPatch:{type:'string'}}};
+ const status={...f.write,id:'test.app.status',effect:'read'};
+ f.item.manifest.operations.push(status);
+ let calls=0;
+ f.service.hosts.invoke=async(_id,_op,input,options)=>{
+   await options.guard();options.onDispatch();
+   assert.equal(input.projectId,'p');
+   assert.match(options.task.ref,/^[a-f0-9]{64}$/);
+   if(!calls++)return {a2ui:JSON.stringify(messages),summary:'Ready'};
+   assert.equal(options.task.surfaceId,surfaceId);
+   return {a2uiPatch:JSON.stringify(messages.slice(2))};
+ };
+ return {...f,messages,action,status};
+}
+test('native task snapshots stay local and accept authorized events only',async()=>{
+ const f=nativeFixture();
+ assert.deepEqual((await f.capture()).value,{presented:true,summary:'Ready'});
+ const {sessionId,surface}=await f.open();assert.deepEqual(surface,f.messages);
+ assert.ok((await f.rpc(sessionId,'read','a2ui/read')).result);
+ assert.equal(f.counts().confirmed,0);
+ const forged=structuredClone(f.action);forged.action.context.projectId='q';
+ assert.ok((await f.rpc(sessionId,'forged','a2ui/action',forged)).error);
+ assert.ok((await f.apps.rpc({id:'another'},sessionId,{jsonrpc:'2.0',id:'1',method:'a2ui/read'})).error);
+ assert.ok((await f.rpc(sessionId,'save','a2ui/action',f.action)).result);
+ assert.ok((await f.rpc(sessionId,'save','a2ui/action',f.action)).error);
+ f.status.effect='write';
+ assert.ok((await f.rpc(sessionId,'read2','a2ui/read')).error);
+ f.run.archivedAt='now';
+ assert.ok((await f.rpc(sessionId,'save2','a2ui/action',f.action)).error);
+ assert.equal(f.counts().confirmed,1);
+});
+test('native catalog forbids executable data, other surfaces and undeclared actions',()=>{
+ const protocol=require('../core/extensions/a2ui/protocol.cjs');
+ const {messages,action}=nativeFixture();
+ const parse=m=>protocol.definition(JSON.stringify(m));
+ for(const change of [
+   m=>m[0].version='0.9',m=>m[0].createSurface.catalogId='other',
+   m=>m[1].updateComponents.components[1].component='Remote',
+   m=>m[1].updateComponents.components[2].url='https://invalid.example',
+   m=>m[1].updateComponents.components[0].children.reverse(),
+   m=>m[2].updateDataModel.value={'@call':'unsafe'},
+   m=>m[2].updateDataModel.surfaceId='other'
+ ]){
+  const copy=structuredClone(messages);change(copy);assert.throws(()=>parse(copy));
+ }
+ for(const diff of [{surfaceId:'other'},{sourceComponentId:'status'},{name:'status'},{context:{}}]){
+  assert.throws(()=>protocol.intent(parse(messages),{method:'a2ui/action',params:{...action,action:{...action.action,...diff}}}));
+ }
+});
+test('only an opted-in replacement retires earlier native cards in the conversation',async()=>{
+ const f=nativeFixture();
+ f.op.outputSchema.properties.replacePrevious={type:'boolean'};
+ const invoke=f.service.hosts.invoke;
+ let first;
+ f.service.hosts.invoke=async(...args)=>{
+   first??=await invoke(...args);
+   return {...first,replacePrevious:true};
+ };
+ await f.capture();const prior=await f.open();
+ await f.capture('next-turn');
+ assert.equal(f.run.taskApps[0].superseded,true);
+ assert.ok((await f.rpc(prior.sessionId,'read','a2ui/read')).error);
+ await assert.rejects(f.open());
+ assert.ok((await f.apps.open(f.owner,{runId:f.run.id,appId:f.run.taskApps[1].id})).surface);
+});
+
+test('concurrent and sequential card retries dispatch once, recheck grants, and allow changes',async()=>{
+ const f=nativeFixture();
+ f.op.outputSchema.properties.replacePrevious={type:'boolean'};
+ let count=0;
+ f.service.hosts.invoke=async()=>{count++;return {a2ui:JSON.stringify(f.messages),summary:'Ready',replacePrevious:true}};
+ const [a,b]=await Promise.all([f.capture(),f.capture()]);
+ assert.deepEqual(a,b);
+ assert.equal(a.value.presented,true);
+ assert.deepEqual(await f.capture(),a);
+ assert.equal(count,1);
+ assert.equal(f.run.taskApps.length,1);
+ f.service.check=async()=>{throw Error('revoked')};
+ await assert.rejects(f.capture(),/revoked/);
+ f.service.check=async()=>{};
+ await f.apps.invokeTask(f.op.id,{projectId:'p',x:3},{caller:'agent',projectId:'p'},f.run,'turn');
+ assert.equal(count,2);
+ await f.capture('next-turn');
+ assert.equal(count,3);
+ f.item.generation++;
+ await f.capture('next-turn');
+ assert.equal(count,4);
+});
+
+test('failed reads and non-replacing cards are not memoized',async()=>{
+ const f=nativeFixture();
+ f.op.outputSchema.properties.replacePrevious={type:'boolean'};
+ let calls=0;
+ f.service.hosts.invoke=async()=>{if(!calls++)throw Error('unavailable');return {a2ui:JSON.stringify(f.messages),replacePrevious:false}};
+ assert.equal((await f.capture()).ok,false);
+ await f.capture();await f.capture();
+ assert.equal(calls,3);
+ assert.equal(f.run.taskApps.length,2);
+});
+
+test('only the same project, conversation, operation and revision may reuse a previous prefill',async()=>{
+ const f=nativeFixture(),seen=[];
+ f.op.outputSchema.properties.replacePrevious={type:'boolean'};
+ f.service.hosts.invoke=async(_id,_op,_input,opts)=>{
+   seen.push(opts.task.previousDraft);
+   return {a2ui:JSON.stringify(f.messages),replacePrevious:true};
+ };
+ await f.capture();
+ await f.capture('next');
+ f.run.conversationId='another';await f.capture('other');
+ f.item.active='different';await f.capture('updated');
+ assert.deepEqual(seen,[undefined,{x:2},undefined,undefined]);
+ const last=f.run.taskApps.at(-1);
+ assert.equal(f.apps.previousDraft({...f.run,projectId:'another'},last.surfaceGroup,f.item.active),undefined);
+ assert.equal(f.apps.previousDraft(f.run,last.surfaceGroup+'2',f.item.active),undefined);
+});
+
+test('after upgrade only prior native operation names scoped to this extension and task are shared',async()=>{
+ const f=nativeFixture();
+ await f.capture();
+ const old=f.run.taskApps[0];
+ f.item.active='next';
+ assert.deepEqual(f.apps.priorSurfaceOperations(f.run,f.item),[f.op.id]);
+ for(const different of [{conversationId:'other'},{projectId:'other'},{extensionId:'other'},{operationId:'foreign'},{resourceUri:'ui://other'}]){
+   f.run.taskApps=[{...old,...different}];
+   assert.deepEqual(f.apps.priorSurfaceOperations(f.run,f.item),[]);
+ }
 });

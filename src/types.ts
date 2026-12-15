@@ -36,7 +36,7 @@ export interface TaskPlan {turnKey:string;explanation:string;steps:{step:string;
 export interface DeliveredFile {kind?:'delivery'|'change';title?:string;id:string;turnKey:string;path:string;name:string;size:number;modifiedAt:string}
 export interface FileChange {id:string;path:string;status:'added'|'modified'|'deleted';additions?:number;deletions?:number;reason?:string;hunks?:{oldStart:number;oldLines:number;newStart:number;newLines:number;lines:string[]}[]}
 export interface TurnFileChanges {turnKey:string;files:FileChange[];notice?:string}
-export interface TaskApp {id:string;turnKey:string;title:string;extensionName:string;extensionId:string;resourceUri:string}
+export interface TaskApp {surfaceGroup?:string;superseded?:boolean;id:string;turnKey:string;title:string;extensionName:string;extensionId:string;resourceUri:string}
 export type ModelChoice={providerId?:string;model:string};
 export interface ModelChange {id:string;turnKey?:string;requested:ModelChoice;previous:ModelChoice;state:'switching'|'configured'|'applied'|'failed';effective:ModelChoice|null;error?:string;startedAt?:string;finishedAt?:string}
 export interface PermissionChange {id:string;requested:'default'|'full';previous:'default'|'full';state:'switching'|'applied'|'configured'|'failed';effective:'default'|'full'|null;error?:string;startedAt?:string;finishedAt?:string}
@@ -61,7 +61,7 @@ export interface AgentRun {
   lastEventAt?:string;plans?:TaskPlan[];artifacts?:DeliveredFile[];
   id: string; remote?:{connectionId:string;path:string;environment?:RemoteEnvironment}; permission?:'default'|'full'; archivedAt?:string|null; providerId?:string; title: string; projectId: string | null; cwd: string; model: string; baseUrl: string;
   createdAt: string; updatedAt?: string; status: 'preparing' | 'running' | 'waiting' | 'stopping' | 'completed' | 'failed' | 'interrupted'; error: string;
-  messages: { historyItemKey?:string;historyPosition?:number;historyHiddenBefore?:number;historyDeferred?:boolean; historyTrace?:{anchorKey?:string;id:string;count:number;generation:string}; composerRequest?:{id:string;digest?:string}; attachments?:{name:string;path:string}[]; textPreview?:boolean;textVersion?:string;textChars?:number; userInputId?:string; inputSource?:'user'; inputDeliveryState?:'queued'|'delivered'|'failed'; agentRole?:'conversation'; inputRecord?:{requestId:string;state:'pending'|'answered';questions:{id:string;label:string;answer?:string}[]};formSubmissionId?:string; model?:string; skills?:SkillSnapshot[]; id: string; role: 'user' | 'assistant'; modelChange?:string|null; text: string; kind?: 'reasoning'; reasoningCleared?:boolean; reasoningFormat?: 'summary'|'text'; status?: string; timing?: TurnTiming; phase?: 'commentary' | 'final_answer'; turnKey?: string; order?: number }[];
+  messages: { taskEvent?:{source:string;appId?:string};historyItemKey?:string;historyPosition?:number;historyHiddenBefore?:number;historyDeferred?:boolean; historyTrace?:{anchorKey?:string;id:string;count:number;generation:string}; composerRequest?:{id:string;digest?:string}; attachments?:{name:string;path:string}[]; textPreview?:boolean;textVersion?:string;textChars?:number; userInputId?:string; inputSource?:'user'; inputDeliveryState?:'queued'|'delivered'|'failed'; agentRole?:'conversation'; inputRecord?:{requestId:string;state:'pending'|'answered';questions:{id:string;label:string;answer?:string}[]};formSubmissionId?:string; model?:string; skills?:SkillSnapshot[]; id: string; role: 'user' | 'assistant'; modelChange?:string|null; text: string; kind?: 'reasoning'; reasoningCleared?:boolean; reasoningFormat?: 'summary'|'text'; status?: string; timing?: TurnTiming; phase?: 'commentary' | 'final_answer'; turnKey?: string; order?: number }[];
   tools: { historyItemKey?:string;historyPosition?:number;historyHiddenBefore?:number;historyDeferred?:boolean; historyToolOrder?:number;historyCleared?:boolean; analysisTitle?:string; nativeLifecycle?:{status:string;at:string}[]; detailPreview?:boolean;detailVersion?:string;nativeActivity?:{type?:string;textPreview?:boolean;textVersion?:string;id:string;title:string;text:string;status:string}[]; nativeThreadId?:string; nativeIdentityError?:string; analysisAgent?:{id:string;name:string;avatar:number}; analysisTask?:string; analysisReads?:string[]; commandActions?: {type:'read'|'listFiles'|'search'|'unknown';name?:string;path?:string;query?:string}[]; id: string; type: string; label: string; status: string; detail: string; progress?:string; turnKey?: string; order?: number }[];
   retrying?:boolean;
   questions?:{id:string;blocking:boolean;questions:{id:string;header:string;question:string;isSecret?:boolean;options?:{label:string;description:string}[]|null}[]}[];
@@ -100,7 +100,7 @@ declare global {
       };
       taskApps?: {
         onContextChanged(listener:(value:{sessionId:string;context:unknown})=>void):()=>void;
-        open(input:{runId:string;appId:string}):Promise<{sessionId:string;url:string}>;
+        open(input:{runId:string;appId:string}):Promise<{sessionId:string;url:string;surface?:unknown[]}>;
         close(input:{sessionId:string}):Promise<void>;
         rpc(input:{sessionId:string;message:unknown}):Promise<any>;
         onClosed(listener:(value:{sessionId:string})=>void):()=>void;
@@ -119,10 +119,11 @@ declare global {
       newWindow?():Promise<boolean>;
       onOpenConversation?(listener:(ref:{kind:string;recordId:string;projectId:string})=>void):()=>void;
       extensionPage?:{
+        projectContext?(input:ContextRequest):Promise<ContextResult>;
         open(input:{extensionId:string;slotId:string}):Promise<{pageInstanceId:string}>;
         layout(input:{slotId:string;bounds:{x:number;y:number;width:number;height:number};visible:boolean}):Promise<void>;
         close(input:{slotId:string}):Promise<void>;
-        context(input:{projectId:string|null;locale:string}):Promise<void>;
+        context(input:{projectId:string|null;locale:string;theme?:string}):Promise<void>;
         overlay(input:{key:string;enabled:boolean}):boolean;
         respond(input:{id:string;cancel?:boolean;remember?:boolean;projectId?:string;value?:string}):Promise<void>;
         onClosed(listener:(data:{slotId:string})=>void):()=>void;
@@ -208,9 +209,17 @@ export interface ProjectFilesAPI {
 }
 
 export interface ExtensionManifest {icon?:{light:string;dark:string};id:string;name:string;version:string;apiVersion:'1';description?:string;contributes:{views?:{id:string;title:string;body:string}[];commands?:{id:string;title:string;viewId:string;when?:string;visible?:boolean}[]}}
-export interface ExtensionSnapshot {capabilities:Record<string,number>;diagnostics?:string[];installed:{manifest:ExtensionManifest;generation?:number;enabled:boolean;sourceMode?:string;operations?:{id:string;title:string;description?:string}[];home?:{title:string;when?:string;available?:boolean};hasConfiguration?:boolean;hasBackend?:boolean;runtime?:{state:string;diagnostic?:string|null;activeCalls:number;queuedCalls:number};kind?:"legacy"|"package";trusted?:boolean;active?:string;diagnostic?:string;grants?:{capability:string;resource:string}[];revisions?:{digest:string;version:string}[];permissions?:{capability:string;scope:string}[]}[]}
+export type ContextRequest={extensionId:string;revision:string;action:'status'|'directory'|'link'|'unlink'|'open';projectId?:string;runId?:string;inspect?:boolean;bindingVersion?:string;targetProject?:string};
+export type ProjectResource={id:string;name:string;choice:string};
+export type ContextResult={
+ hidden?:boolean;resources?:ProjectResource[];links?:{projectId:string;resourceId:string|null}[];
+ state?:'ready'|'idle'|'warning'|'error';status?:string;summary?:string;secondary?:string;help?:string;notice?:string;
+ current?:string;currentName?:string;history?:boolean;linked?:boolean;bindingVersion?:string;
+ details?:[string,string][];activity?:{name:string;status:string;time:number}[];activityNote?:string;
+};
+export interface ExtensionSnapshot {capabilities:Record<string,number>;diagnostics?:string[];installed:{manifest:ExtensionManifest;generation?:number;enabled:boolean;sourceMode?:string;operations?:{id:string;title:string;description?:string}[];projectContext?:{title:string;resource:string;activity:string;page:string};home?:{title:string;when?:string;available?:boolean};hasConfiguration?:boolean;hasBackend?:boolean;runtime?:{state:string;diagnostic?:string|null;activeCalls:number;queuedCalls:number};kind?:"legacy"|"package";trusted?:boolean;active?:string;diagnostic?:string;grants?:{capability:string;resource:string}[];revisions?:{digest:string;version:string}[];permissions?:{capability:string;scope:string}[]}[]}
 
-export interface ExtensionInteractionRequest {id:string;extensionName:string;extensionId:string;kind:string;capabilities:string[];description?:string;caller?:string;impact?:string[];input?:unknown;allowRemember?:boolean;title?:string;key?:string;project?:string;projects?:{id:string;name:string;description:string}[]}
+export interface ExtensionInteractionRequest {id:string;fields?:{label:string;unit:string;value:number|string}[];extensionName:string;extensionId:string;kind:string;capabilities:string[];description?:string;caller?:string;impact?:string[];input?:unknown;allowRemember?:boolean;title?:string;key?:string;project?:string;projects?:{id:string;name:string;description:string}[]}
 
 export interface SearchResult {id:string;kind:'task'|'project'|'extension'|'skill';title:string;snippet:string;date?:string;projectId?:string|null;draft?:boolean}
 

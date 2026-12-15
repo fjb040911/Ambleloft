@@ -116,7 +116,7 @@ class HostManager{
  }
  finish(call,error,value){if(call.done)return;call.done=true;clearTimeout(call.timer);call.signal?.removeEventListener('abort',call.abort);error?call.reject(error):call.resolve(value);}
  async invokeHook(id,hook,event,guard){return this.invoke(id,null,event,{caller:'hook',projectId:event.projectId,guard,hook});}
- async invoke(id,operationId,input,{signal,caller='page',projectId,form,message,timeout=this.limits.operation,guard,onDispatch,resources,hook}={}){
+ async invoke(id,operationId,input,{signal,caller='page',projectId,form,message,task,timeout=this.limits.operation,guard,onDispatch,resources,hook}={}){
   if(this.updateGate)throw failure('BUSY','Preparing application update');
   if(signal?.aborted)throw failure('CANCELLED','请求已取消');const e=await this.activate(id),token=e.token;
   if(this.updateGate)throw failure('BUSY','Preparing application update');
@@ -126,7 +126,7 @@ class HostManager{
   if(signal?.aborted)throw failure('CANCELLED','请求已取消');if(e.running.size>=this.limits.concurrency&&e.queue.length>=this.limits.queue)throw failure('BUSY','扩展操作队列已满');
   if(!Number.isFinite(timeout)||timeout<=0||timeout>this.limits.maximumOperation)throw failure('INVALID_ARGUMENT','操作超时无效');
   return new Promise((resolve,reject)=>{
-   const call={id:randomUUID(),locale:this.adapter.locale||'en',operation,input,hook,caller,projectId,form,message,signal,resolve,reject,guard,onDispatch,resources,done:false};
+   const call={id:randomUUID(),locale:this.adapter.locale||'en',operation,input,hook,caller,projectId,form,message,task,signal,resolve,reject,guard,onDispatch,resources,done:false};
    const cancel=code=>{this.finish(call,failure(code,code==='TIMEOUT'?'操作超时':'操作已取消',call.started?'unknown':'notStarted'));e.queue=e.queue.filter(c=>c!==call);if(call.started)this.send(e,{type:'cancel',id:call.id});this.changed(e);};
    call.abort=()=>cancel('CANCELLED');signal?.addEventListener('abort',call.abort,{once:true});call.timer=setTimeout(()=>cancel('TIMEOUT'),timeout);e.queue.push(call);this.drain(e);
   });
@@ -142,7 +142,7 @@ class HostManager{
    if(call.done||e.token!==token||e.blocked||e.state!=='active')return;
    if(!valid){this.finish(call,failure('INVALID_ARGUMENT','操作输入不符合契约'));return;}
    await call.guard?.();if(call.done||e.token!==token||e.blocked)return;
-   await call.onDispatch?.();if(call.done||e.token!==token||e.blocked||e.state!=='active')return;call.started=true;this.send(e,{type:'invoke',id:call.id,handler:call.operation.handler,locale:call.locale,input:call.input,caller:call.caller,form:call.form,message:call.message,projectId:call.projectId});
+   await call.onDispatch?.();if(call.done||e.token!==token||e.blocked||e.state!=='active')return;call.started=true;this.send(e,{type:'invoke',id:call.id,handler:call.operation.handler,locale:call.locale,input:call.input,caller:call.caller,form:call.form,message:call.message,task:call.task,projectId:call.projectId});
   }catch(error){this.finish(call,error.code?error:failure('INVALID_ARGUMENT','操作输入校验失败'));}
   finally{if(!call.started){e.running.delete(call.id);this.drain(e);}}
  }

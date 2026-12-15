@@ -71,6 +71,20 @@ function validateManifest(manifest, { defaultMessages = {} } = {}) {
   if (!structural(manifest)) return { ok: false, errors: structural.errors.map(e => ({ path: e.instancePath, message: e.message })) };
   const id = `${manifest.publisher}.${manifest.name}`;
   const add = (location, message) => errors.push({ path: location, message });
+  const projectContext=manifest.contributes?.projectContext;
+  if(projectContext){
+    const slots=['directory','status','link','unlink'];
+    if(!manifest.contributes.home||new Set(slots.map(k=>projectContext[k])).size!==4)add('/contributes/projectContext','Requires a home and distinct operations');
+    for(const slot of slots){
+      const op=manifest.operations?.find(entry=>entry.id===projectContext[slot]);
+      const write=slot==='link'||slot==='unlink';
+      if(!op||op.exposeTo.length!==1||op.exposeTo[0]!=='page'||op.projectScoped!==(slot!=='directory')||
+        op.effect!==(write?'write':'read')||op.outputSchema.properties?.result?.type!=='string'||
+        (write&&(!op.inputSchema.required?.includes('bindingVersion')||op.risk?.reversible===true))||
+        (slot==='link'&&!op.inputSchema.required?.includes('targetProject')))
+        add('/contributes/projectContext/'+slot,'Invalid project context operation or confirmation policy');
+    }
+  }
   const connector=manifest.contributes?.connectorSettings;
   if(connector){
     const operation=manifest.operations?.find(entry=>entry.id===connector.testOperation);

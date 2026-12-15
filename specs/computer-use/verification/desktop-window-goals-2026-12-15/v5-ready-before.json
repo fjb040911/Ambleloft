@@ -1,0 +1,212 @@
+{
+  "version": "V5",
+  "mode": "ready-to-commit negative tests",
+  "owned": [
+    "first",
+    "second"
+  ],
+  "steps": [
+    {
+      "name": "observe A",
+      "bound": true,
+      "ms": 2322
+    },
+    {
+      "name": "external UIA focus after ready",
+      "before": {
+        "foreground": "A",
+        "selectionA": [
+          true,
+          false
+        ],
+        "selectionB": [
+          true,
+          false
+        ]
+      },
+      "callbackCount": 3,
+      "readyBeforeCommit": true,
+      "external": {
+        "foreground": "B",
+        "selectionA": [
+          true,
+          false
+        ],
+        "selectionB": [
+          true,
+          false
+        ]
+      },
+      "externalFocusMs": 351,
+      "errorCode": "WINDOW_NOT_FOCUSED",
+      "errorMessage": "未确认前台切换，已停止。",
+      "sequence": [
+        "switchWindow",
+        "ready",
+        "commit",
+        "host-rejected"
+      ],
+      "commitCount": 1,
+      "hostRejected": true,
+      "hostFocused": false,
+      "after": {
+        "foreground": "B",
+        "selectionA": [
+          true,
+          false
+        ],
+        "selectionB": [
+          true,
+          false
+        ]
+      },
+      "selectionUnchanged": true,
+      "passed": true,
+      "ms": 1012
+    },
+    {
+      "name": "observe B",
+      "bound": true,
+      "ms": 2378
+    },
+    {
+      "name": "authorization rejected after ready",
+      "before": {
+        "foreground": "B",
+        "selectionA": [
+          true,
+          false
+        ],
+        "selectionB": [
+          true,
+          false
+        ]
+      },
+      "callbackCount": 2,
+      "readyBeforeCommit": true,
+      "errorCode": null,
+      "errorMessage": "Windows-MCP 已停止，请检查运行环境或超时",
+      "sequence": [
+        "switchWindow",
+        "ready"
+      ],
+      "commitCount": 0,
+      "hostRejected": false,
+      "hostFocused": false,
+      "after": {
+        "foreground": "B",
+        "selectionA": [
+          true,
+          false
+        ],
+        "selectionB": [
+          true,
+          false
+        ]
+      },
+      "selectionUnchanged": true,
+      "passed": true,
+      "ms": 644
+    }
+  ],
+  "pipe": [
+    {
+      "op": "observe"
+    },
+    {
+      "reply": true,
+      "ready": false,
+      "failed": false,
+      "focused": null,
+      "interrupted": null,
+      "pixels": true,
+      "radios": 2
+    },
+    {
+      "op": "switchWindow"
+    },
+    {
+      "reply": true,
+      "ready": true,
+      "failed": false,
+      "focused": null,
+      "interrupted": null,
+      "pixels": false,
+      "radios": null
+    },
+    {
+      "op": "commit"
+    },
+    {
+      "reply": true,
+      "ready": false,
+      "failed": true,
+      "focused": null,
+      "interrupted": false,
+      "pixels": false,
+      "radios": null
+    },
+    {
+      "op": "observe"
+    },
+    {
+      "reply": true,
+      "ready": false,
+      "failed": false,
+      "focused": null,
+      "interrupted": null,
+      "pixels": true,
+      "radios": 2
+    },
+    {
+      "op": "switchWindow"
+    },
+    {
+      "reply": true,
+      "ready": true,
+      "failed": false,
+      "focused": null,
+      "interrupted": null,
+      "pixels": false,
+      "radios": null
+    }
+  ],
+  "cleanup": [
+    {
+      "label": "first",
+      "exited": true
+    },
+    {
+      "label": "second",
+      "exited": true
+    }
+  ],
+  "guardBlockedUnexpectedWrites": 0,
+  "wts": {
+    "session": 1,
+    "parentSession": 1,
+    "consoleSession": 1,
+    "callerSessionState": {
+      "flag": "unlocked",
+      "connectionState": 0
+    },
+    "consoleSessionState": {
+      "flag": "unlocked",
+      "connectionState": 0
+    },
+    "threadDesktop": "default",
+    "inputDesktop": "default",
+    "inputDesktopError": null,
+    "foregroundExists": true,
+    "foregroundSession": 1
+  },
+  "integrity": "S-1-16-12288",
+  "distinctPidAndHwnd": true,
+  "sameTitle": true,
+  "hostExit": {
+    "code": null,
+    "signal": "SIGTERM",
+    "exception": [],
+    "frames": []
+  }
+}

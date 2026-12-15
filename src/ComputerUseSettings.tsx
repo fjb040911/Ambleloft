@@ -11,6 +11,7 @@ const screenLabels: Record<string,string> = {
 export default function ComputerUseSettings(){
   const api = window.desktop?.computerUse;
   const [drivers,setDrivers] = useState<Awaited<ReturnType<ComputerUseAPI['capabilities']>>>();
+  const [shareWindow,setShareWindow] = useState(false);
   const [shareCandidateImages,setShareCandidateImages] = useState(false);
   const [pending,setPending] = useState(false);
   const [error,setError] = useState('');
@@ -33,8 +34,8 @@ export default function ComputerUseSettings(){
     if(!key && drivers?.appGrantScope!=='application'){
       throw new Error('请退出并重新打开 Ambleloft，以加载新版应用授权。');
     }
-    const appGrants = key ? await api.revokeApp(key) : await api.allowApp(drivers?.platform==='win32' && shareCandidateImages);
-    if(!key)setShareCandidateImages(false);
+    const appGrants = key ? await api.revokeApp(key) : await api.allowApp(drivers?.platform==='win32' && shareCandidateImages,shareWindow);
+    if(!key){setShareCandidateImages(false);setShareWindow(false);}
     setDrivers(current=>current && {...current,appGrants});
   }
 
@@ -64,12 +65,16 @@ export default function ComputerUseSettings(){
           <input type="checkbox" checked={shareCandidateImages} disabled={pending} onChange={event=>setShareCandidateImages(event.target.checked)}/>
           添加应用时，允许向支持图片的模型发送候选控件的局部截图
         </label>}
+        {drivers.appSettingsAvailable && <label className="mb-3 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={shareWindow} disabled={pending} onChange={e=>setShareWindow(e.target.checked)}/>
+          添加应用时，允许按需向当前视觉模型发送整个目标窗口截图，可能包含敏感信息
+        </label>}
         <ul className="m-0 list-none divide-y border-t p-0">
           {drivers.appGrants?.map(grant=><li key={grant.key} className="flex items-center gap-3 py-4">
             {grant.icon ? <img className="size-9 shrink-0 object-contain" src={grant.icon} alt=""/> : <Monitor className="size-9 shrink-0 text-muted-foreground" aria-hidden="true"/>}
             <div className="min-w-0 flex-1">
               <p className="break-words font-medium">{grant.name}</p>
-              <p className="mt-0.5 text-sm text-muted-foreground">{grant.scope==='本地聊天'?'本地聊天可以直接使用':grant.scope?.startsWith('本地聊天 ·')?'使用旧版授权范围':'在已授权的项目中使用'}{drivers.platform==='win32' && (grant.candidateImages?' · 可发送候选控件截图':' · 仅发送文字')}</p>
+              <p className="mt-0.5 text-sm text-muted-foreground">{grant.scope==='本地聊天'?'本地聊天可以直接使用':grant.scope?.startsWith('本地聊天 ·')?'使用旧版授权范围':'在已授权的项目中使用'}{grant.windowImages?' · 可按需发送窗口截图':drivers.platform==='win32' && (grant.candidateImages?' · 可发送候选控件截图':' · 仅发送文字')}</p>
             </div>
             <Button variant="destructive" size="icon" disabled={pending} title={'撤销 '+grant.name+' 的授权'} aria-label={'撤销 '+grant.name+' 的授权'} onClick={()=>void act(()=>changeGrant(grant.key))}><Trash2/></Button>
           </li>)}

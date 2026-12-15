@@ -265,6 +265,9 @@ app.whenReady().then(async () => {
    publishWorkspace:state=>windows.broadcast(profileId,'workspace:event',state),
    openConversation:async(context,ref)=>{const owner=context.owner;if(!owner||owner.window.isDestroyed())throw Object.assign(Error('INTERACTION_REQUIRED'),{code:'INTERACTION_REQUIRED'});owner.window.webContents.send('extension:open-conversation',ref);owner.window.focus();}
   });
+  runtime.taskAppHistory=run=>require('./active-history.cjs').records(run,'taskApps',{reverse:true});
+  const taskEvents=new (require('../core/extensions/task-events.cjs').TaskEvents)({runtime,router:operationRouter,database});
+  operationRouter.taskEvents=taskEvents;
   services.messages.router=operationRouter;
   ipcMain.handle('messages:execute',(event,input)=>services.messages.execute(input,authorize(event)));
   pageHost.router=operationRouter;runtime.extensionRouter=operationRouter;
@@ -278,7 +281,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('forms:action',async(event,input)=>{const owner=authorize(event);if(input.action==='location'){const target=await forms.ui.location(input);await services.files.open(target,{shell,dialog:{showSaveDialog:(window,options)=>hostDialog('showSaveDialog',window,options),showOpenDialog:(window,options)=>hostDialog('showOpenDialog',window,options)},window:owner.window});return forms.project((await forms.ui.list(input.runId)).find(f=>f.id===input.id));}try{return await forms.projectResponse(await forms.action(input,owner));}catch(error){if(error.fields)return {uiValidationError:{message:error.message,fields:error.fields}};throw error;}});
 
   const {McpApps}=require('../core/extensions/mcp-apps.cjs');
-  taskApps=new McpApps({service:services.extensions,router:operationRouter,runtime,locale:()=>services.extensions.options.locale,theme:()=>nativeTheme.shouldUseDarkColors?'dark':'light'});runtime.mcpApps=taskApps;
+  taskApps=new McpApps({service:services.extensions,router:operationRouter,runtime,openHome:(owner,binding)=>pageHost.prepareHome(owner,binding),locale:()=>services.extensions.options.locale,theme:()=>nativeTheme.shouldUseDarkColors?'dark':'light'});runtime.mcpApps=taskApps;
   protocol.handle('amble-app',request=>taskApps.document(request.url));
   ipcMain.handle('task-app:open',(event,input)=>taskApps.open(authorize(event),input));
   ipcMain.handle('task-app:close',(event,input)=>taskApps.close(authorize(event),input.sessionId));
@@ -309,6 +312,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('window:chrome',(event,input)=>{const owner=authorize(event);if(process.platform!=='win32')return;if(!/^#[0-9a-f]{6}$/i.test(input?.color)||!/^#[0-9a-f]{6}$/i.test(input?.symbolColor))throw new Error('Invalid chrome colors');owner.window.setTitleBarOverlay({color:input.color,symbolColor:input.symbolColor,height:38});});
   ipcMain.handle('window:new',event=>{authorize(event);createWindow();return true;});
   ipcMain.handle('extensions:development',(event,input)=>pageHost.configureDevelopment(event,input,async(owner,origin)=>(await hostDialog('showMessageBox',owner,{type:'warning',message:'允许本地开发页面访问此扩展的页面桥？',detail:origin+'\n只在本次应用会话中启用，请确保该端口由你控制。',buttons:['取消','允许'],defaultId:0,cancelId:0})).response===1));
+  ipcMain.handle('extension-page:projectContext',(event,input)=>require('../core/extensions/project-context.cjs').projectContext({
+    service:services.extensions,router:operationRouter,runtime,workspace:store,taskApps,pageHost,owner:authorize(event)
+  },input));
   ipcMain.handle('extension-page:open',(event,input)=>pageHost.open(event,input));
   ipcMain.handle('extension-page:layout',(event,input)=>pageHost.setLayout(event,input));
   ipcMain.handle('extension-page:close',(event,input)=>{const owner=authorize(event);pageHost.closeOwner(owner.id,input?.slotId);});
@@ -479,7 +485,7 @@ app.whenReady().then(async () => {
   for (const action of ['context','list','search','read','office','apps']) ipcMain.handle('files:'+action,(event,input)=>{authorize(event);return files[action](input);});
   ipcMain.handle('files:open',(event,input)=>{const window=authorize(event).window;return files.open(input,{shell,dialog:{showSaveDialog:(owner,options)=>hostDialog('showSaveDialog',owner,options),showOpenDialog:(owner,options)=>hostDialog('showOpenDialog',owner,options)},window});});
   let runtimeError = '';
-  try { await runtime.init(); await spaceService.initialize(); await inputRequests.refreshSources(); await chatInputs.initialize(); } catch (error) { runtimeError = error.message; }
+  try { await runtime.init(); await spaceService.initialize(); await inputRequests.refreshSources(); await chatInputs.initialize(); await taskEvents.init(); } catch (error) { runtimeError = error.message; }
   const checkRuntime = () => { if (runtimeError) throw new Error(runtimeError); };
   ipcMain.handle('clipboard:write-text', (event, value) => {
     authorize(event);
@@ -738,20 +744,20 @@ app.whenReady().then(async () => {
         }catch{/* Keep an unresolved legacy grant available for revocation. */}
       }
     }
-    return Promise.all(grants.list().map(async({key,name,scope,appPath,candidateImages})=>{
+    return Promise.all(grants.list().map(async({key,name,scope,appPath,candidateImages,windowImages})=>{
       let icon;
       try{
         const file=appPath||(await resolveGrantApp(name)).path;
         icon=(await fileApplications.describe(file)).icon;
       }catch{/* The application may have moved or been removed. */}
-      return {key,name,scope,icon,candidateImages};
+      return {key,name,scope,icon,candidateImages,windowImages};
     }));
   }
-  ipcMain.handle('computer-use:allow-app',async(event,candidateImages)=>{
+  ipcMain.handle('computer-use:allow-app',async(event,candidateImages,windowImages)=>{
     const owner=authorize(event);checkRuntime();
     const win=process.platform==='win32';
     if(!require('../core/computer-use/capabilities.cjs').supportsChatDesktop())throw Error('当前平台暂不支持普通聊天操作应用');
-    const choice=await hostDialog('showOpenDialog',owner.window,{title:'添加始终允许操作的应用',message:'本地聊天可以操作此应用并向当前模型发送窗口文字。区分候选控件时，支持图片的模型也会收到局部截图。',defaultPath:win?process.env.ProgramFiles:'/Applications',properties:['openFile'],filters:[{name:'应用程序',extensions:[win?'exe':'app']}]});
+    const choice=await hostDialog('showOpenDialog',owner.window,{title:'添加始终允许操作的应用',message:(windowImages===true?'允许按需向当前视觉模型发送整个目标窗口截图，可能包含敏感内容。':'')+'本地聊天可以操作此应用并向当前模型发送窗口文字。区分候选控件时，支持图片的模型也会收到局部截图。',defaultPath:win?process.env.ProgramFiles:'/Applications',properties:['openFile'],filters:[{name:'应用程序',extensions:[win?'exe':'app']}]});
     if(choice.canceled||!choice.filePaths.length)return listAppGrants();
     const selected=await require('node:fs/promises').realpath(choice.filePaths[0]);
     const name=path.basename(selected,win?'.exe':'.app');
@@ -759,7 +765,7 @@ app.whenReady().then(async () => {
     if(resolved.path!==selected)throw Error('所选应用与安装位置不匹配');
     resolved.hash=await require('../core/computer-use/app-task.cjs').signatureHash(selected);
     const grants=appGrants();
-    grants.save(grants.settingsKey(resolved),name,'本地聊天',selected,!win || candidateImages===true);
+    grants.save(grants.settingsKey(resolved),name,'本地聊天',selected,!win || candidateImages===true,windowImages===true);
     return listAppGrants();
   });
   ipcMain.handle('computer-use:revoke-app',async(event,key)=>{authorize(event);checkRuntime();appGrants().revoke(key);return listAppGrants();});

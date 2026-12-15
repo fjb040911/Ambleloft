@@ -27,12 +27,12 @@ class AppGrants{
   }
   file(key){if(!/^[a-f0-9]{64}$/.test(key))throw Error('无效授权');return path.join(this.dir,key);}
   read(key){try{return JSON.parse(fs.readFileSync(this.file(key),'utf8'));}catch{return null;}}
-  save(key,name,scope,appPath,candidateImages=false){
+  save(key,name,scope,appPath,candidateImages=false,windowImages=false){
     fs.mkdirSync(this.dir,{mode:0o700,recursive:true});
-    const grant={key,name,...(candidateImages?{candidateImages:true}:{}),...(scope?{scope}:{}),...(appPath?{appPath}:{}),revision:randomUUID()},temp=this.file(key)+'.'+grant.revision;
+    const grant={key,name,...(windowImages?{windowImages:true}:{}),...(candidateImages?{candidateImages:true}:{}),...(scope?{scope}:{}),...(appPath?{appPath}:{}),revision:randomUUID()},temp=this.file(key)+'.'+grant.revision;
     fs.writeFileSync(temp,JSON.stringify(grant),{mode:0o600});fs.renameSync(temp,this.file(key));return grant;
   }
-  list(){if(!fs.existsSync(this.dir))return [];return fs.readdirSync(this.dir).filter(k=>/^[a-f0-9]{64}$/.test(k)).map(k=>this.read(k)).filter(Boolean).map(({key,name,scope,appPath,candidateImages})=>({key,name,...(candidateImages===true?{candidateImages:true}:{}),...(scope?{scope}:{}),...(appPath?{appPath}:{})}));}
+  list(){if(!fs.existsSync(this.dir))return [];return fs.readdirSync(this.dir).filter(k=>/^[a-f0-9]{64}$/.test(k)).map(k=>this.read(k)).filter(Boolean).map(({key,name,scope,appPath,candidateImages,windowImages})=>({key,name,...(windowImages===true?{windowImages:true}:{}),...(candidateImages===true?{candidateImages:true}:{}),...(scope?{scope}:{}),...(appPath?{appPath}:{})}));}
   revoke(key){fs.rmSync(this.file(key),{force:true});}
 }
 module.exports={AppGrants};

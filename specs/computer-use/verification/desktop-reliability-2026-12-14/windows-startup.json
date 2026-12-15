@@ -1,0 +1,38 @@
+{
+  "platform": "win-agent Windows x64",
+  "electron": "41.10.7",
+  "low": {
+    "versionChecks": 3,
+    "sameBinaryHash": true,
+    "exit": "0x80000003",
+    "isolatedMinimalAppMs": 38,
+    "javascriptStarted": false,
+    "stderr": "empty",
+    "applicationLogReadable": false,
+    "rootCause":"unresolved"
+  },
+  "interactive": {
+    "integrity": "High",
+    "launch": "existing signed-in desktop via approved tool",
+    "versionMs": 136,
+    "minimalWindowMs": 1384,
+    "screenPx": [1920, 1080],
+    "scale": 1,
+    "barDip": [760, 8, 400, 54],
+    "shortcutRegistered": true,
+    "offlineCharacterMap": {
+      "durationMs": 15345,
+      "pauseResume": true,
+      "oldRefDispatched": false,
+      "checkBeforeAfterResumeAfterFreshAction": [0,0,1],
+      "freshDispatchCount": 1,
+      "advancedFields": 5,
+      "regionRefs": 2,
+      "hover": true,
+      "scrollAvailable": false,
+      "approvals": 0,
+      "modelRequests": 0
+    }
+  },
+  "regression": {"nodePassed":65,"pythonPassed":7,"safetyFixturesPassed":4}
+}

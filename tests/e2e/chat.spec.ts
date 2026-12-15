@@ -2497,3 +2497,62 @@ for(const scenario of ['direct','worker','reduced motion'] as const)test(`short 
   else expect(maxStep).toBeLessThan((positions[0]-positions.at(-1)!)/2);
  }else expect(Math.max(...positions)-Math.min(...positions)).toBeLessThan(2);
 });
+
+test('native choice, streamed article and completion keep one mounted surface and a stable reading position',async({page})=>{
+ await prepare(page,'Initial answer');
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;
+  r.status='running';r.approvals=[];r.tools=[];r.messages=[{id:'u',role:'user',text:'Prepare a comparison'}];
+  const path=(key:string)=>({'@path':'/view/'+key});
+  const view={options:['Workspace A','Workspace B'],busy:false,choose:true};
+  const update=(value:any)=>({updateDataModel:{path:'/view',value}});
+  w.__opens=0;
+  w.desktop.taskApps={
+   onClosed:()=>()=>{},close:async()=>{},open:async()=>{w.__opens++;return {sessionId:'session',surface:[
+    {createSurface:{surfaceId:'card'}},
+    {updateComponents:{components:[{id:'root'},
+     {id:'choice',component:'Choice',name:'target',label:'Workspace',options:path('options'),placeholder:'Select',visible:path('choose')},
+     {id:'link',component:'Button',label:'Continue',visible:path('choose'),action:{event:{name:'connect',context:{target:{'@path':'/draft/target'}}}}},
+     {id:'watch',component:'Refresh',watch:path('busy')},
+    ]}},
+    {updateDataModel:{path:'/draft',value:{}}},update(view)
+   ]}},
+   rpc:async()=>({result:[update(view)]})
+  };
+  r.taskApps=[{id:'a',title:'Compare',turnKey:'u',extensionId:'test.app',extensionName:'Example',resourceUri:'a2ui:card'}];
+  w.__emit();
+ });
+ const card=page.locator('[data-task-surface="a"]'),select=card.getByLabel('Workspace');
+ await expect(select).toBeEnabled();
+ await expect(card.getByText('Continue')).toBeDisabled();
+ await select.selectOption('Workspace B');
+ await expect(card.getByText('Continue')).toBeEnabled();
+ const pos=()=>card.evaluate(el=>el.getBoundingClientRect().top);
+ const top=await pos();
+ for(const [i,status] of ['running','running','completed'].entries()){
+  await page.evaluate(({i,status})=>{
+   const w=window as any,r=w.__demoRun;
+   r.status=status;
+   r.messages=[r.messages[0],{id:'a1',role:'assistant',text:'Comparing quotes. '.repeat(i?16:1)}];
+   w.__emit();
+  },{i,status});
+  const article=page.locator('[data-answer-id="a1"]');
+  await expect(article).toContainText('Comparing quotes.');
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
+  expect(await article.evaluate(el=>{
+   const w=window as any;
+   w.__article??=el;
+   return el===w.__article;
+  })).toBe(true);
+  expect(Math.abs(await pos()-top)).toBeLessThan(8);
+  await expect(select).toHaveValue('Workspace B');
+ }
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;
+  r.messages.push({id:'automatic',role:'user',text:'Ready',taskEvent:{source:'Example',appId:'a'}});
+  w.__emit();
+ });
+ await expect(page.locator('[data-task-event="automatic"]')).toBeVisible();
+ await expect(select).toHaveValue('Workspace B');
+ expect(await page.evaluate(()=>(window as any).__opens)).toBe(1);
+});

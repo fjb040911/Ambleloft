@@ -7,8 +7,8 @@ type Frame={id:string;width:number;height:number;url:string};
 type WindowInput={observationId:string;action:string;x?:number;y?:number;value?:string};
 type Snapshot={frame?:Frame;available:boolean;records?:{id:string;at:string;kind:string}[];session:Session|null};
 type Input={action:string;runId:string;target?:string|{kind:'playwright';url:string}|{kind:'native';id:string;name:string};images?:boolean;sessionId?:string;value?:string|WindowInput;recipient?:Recipient};
-type Grant={key:string;name:string;scope?:string;icon?:string;candidateImages?:boolean};
-export type ComputerUseAPI={allowApp(candidateImages?:boolean):Promise<Grant[]>;revokeApp(key:string):Promise<{key:string;name:string}[]>;windows():Promise<{id:string;name:string}[]>;probe():Promise<{accessibility:string;capture:string}>;capabilities():Promise<{appGrantScope?:'application';appSettingsAvailable?:boolean;appGrants?:Grant[];platform:string;browser:string;accessibility:string;screen:string}>;office(input:Input):Promise<Snapshot>};
+type Grant={key:string;name:string;scope?:string;icon?:string;candidateImages?:boolean;windowImages?:boolean};
+export type ComputerUseAPI={allowApp(candidateImages?:boolean,windowImages?:boolean):Promise<Grant[]>;revokeApp(key:string):Promise<{key:string;name:string}[]>;windows():Promise<{id:string;name:string}[]>;probe():Promise<{accessibility:string;capture:string}>;capabilities():Promise<{appGrantScope?:'application';appSettingsAvailable?:boolean;appGrants?:Grant[];platform:string;browser:string;accessibility:string;screen:string}>;office(input:Input):Promise<Snapshot>};
 export default function OfficeSession({onClose,runId,active,archived,visible,vision,recipient,onPrompt}:{onClose():void;runId:string;active:boolean;archived:boolean;visible:boolean;vision:boolean;recipient:Recipient;onPrompt(text:string):void}){
  const api=window.desktop?.computerUse;
  const [snapshot,setSnapshot]=useState<Snapshot>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);

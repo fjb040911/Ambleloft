@@ -99,12 +99,12 @@ test('the compact capability view keeps every authorized ID and effect while omi
  const operations=['read','write'].map(effect=>({id:'test.'+effect,title:effect,effect,inputSchema:{type:'object'}}));
  const channel=await createAgentChannel({list:async()=>operations,invoke:()=>assert.fail('catalog lookup must not dispatch')});
  t.after(()=>channel.close());
- for(const args of [{view:'summary'},{}]){
+ for(const args of [{view:'summary'},{view:'full'},{}]){
   const response=await fetch(channel.config.url,{method:'POST',headers:channel.config.http_headers,body:JSON.stringify({
    jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'extension_list_operations',arguments:args}
   })});
   const {result}=await response.json();
-  assert.deepEqual(JSON.parse(result.content[0].text),args.view?operations.map(({id,title,effect})=>({id,title,effect})):operations);
+  assert.deepEqual(JSON.parse(result.content[0].text),args.view==='summary'?operations.map(({id,title,effect})=>({id,title,effect})):operations);
  }
 });
 

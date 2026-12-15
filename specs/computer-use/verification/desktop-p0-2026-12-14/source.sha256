@@ -1,0 +1,9 @@
+9cf3e49a19ab4358403f6b8b83f210c92b77268ae9b42305482d90800b5b935d  core/computer-use/app-task.cjs
+2e50337ad19886a0cd4bf2e82310da7a03850e61278576fec57202864bd11b0f  core/computer-use/app-grants.cjs
+b1a52876b7dea3918474902c1472aa9b42d87196fb7f94bc9c84b94bdc0c8a1d  core/computer-use/desktop-tools.cjs
+953595d4e14eb42163fd1892c7ac679bd1d76c61fcc939047b49471c64f78fef  core/computer-use/desktop-progress.cjs
+6a903af4065888a06cc32113cb8606c8dbdbbe4e17c52c606fab4cde8a544842  core/computer-use/desktop-bar.cjs
+15a066fa335d587f05cd4f2c9a5cd63e6762bffc8b3ed185cbccf2c3c6591275  core/computer-use/desktop-bar-preload.cjs
+43bfc2cc06e6d52d4363f845dba2c85e61b5f1d814adeebe5f9436df142c085d  core/computer-use/chat-task.cjs
+23258fe53e37a88f95f51a49762bfd439ef9d6bc699bfb1d0bf21705f7276dc9  core/computer-use/windows-mcp-driver.cjs
+b4e615b38873a77813f42f3400078ddc40d69f776cc0c880945aa8be8cb4a1ce  core/computer-use/native-driver.cjs

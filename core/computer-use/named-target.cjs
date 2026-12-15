@@ -2,7 +2,7 @@
 
 // Preserve punctuation and case in identifiers. Only normalize Unicode composition.
 const label=value=>String(value??'').trim().normalize('NFC');
-function requestedTarget(text,appNames,hint){
+function requestedTarget(text,appNames,hint,ignoreAppHint=false){
   const apps=new Set(appNames.map(n=>label(n).toLowerCase()));
   // Direct open/select clauses cover bare identifiers. Models can supply a verbatim
   // target for other phrasing, including names containing spaces.
@@ -10,12 +10,23 @@ function requestedTarget(text,appNames,hint){
   const explicit=[...clauses].filter(m=>{
     const start=m.index+m[0].lastIndexOf(m[1]||m[2]);
     const rest=text.slice(start).toLowerCase();
+    if(m[2] && /^(?:请)?打开\s*$/u.test(text.slice(0,start)) &&
+       /^(?:macos|windows|linux)$/iu.test(m[2]) && /^\s*自带的?\s*/u.test(text.slice(start+m[2].length))){
+      const product=rest.slice(m[2].length).replace(/^\s*自带的?\s*/u,'');
+      if([...apps].some(app=>app && product.startsWith(app) && !/^[a-z0-9_.-]/i.test(product.slice(app.length))))return false;
+    }
+    // A localized application suffix can follow a Latin product name.
+    // Restrict this to the initial launch clause, never a quoted item.
+    if(m[2] && /^(?:请)?打开\s*$/u.test(text.slice(0,start)) &&
+       /^\s+(?:实用工具|应用程序|客户端)(?=[，,。]|$)/u.test(text.slice(start+m[2].length)) &&
+       [...apps].some(app=>app.startsWith(m[2].toLowerCase()+' ')))return false;
     return ![...apps].some(app=>rest.startsWith(app) && !/^[a-z0-9_.-]/i.test(rest.slice(app.length)));
   }).map(m=>label(m[1]||m[2])).filter(n=>!apps.has(n.toLowerCase()));
   if(explicit.length)return explicit[0];
   if(hint!=null){
     if(typeof hint!=='string'||!hint.trim()||hint.length>160||!text.includes(hint))throw Error('目标名称必须逐字来自本轮用户请求');
-    return label(hint);
+    const name=label(hint);
+    if(!ignoreAppHint || !apps.has(name.toLowerCase()))return name;
   }
 }
 

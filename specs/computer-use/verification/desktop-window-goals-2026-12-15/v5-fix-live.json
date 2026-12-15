@@ -1,0 +1,402 @@
+{
+  "version": "V5-fix",
+  "owned": [
+    "first",
+    "second"
+  ],
+  "steps": [
+    {
+      "name": "launch first isolated wizard",
+      "ms": 506
+    },
+    {
+      "name": "launch second isolated wizard",
+      "ms": 253
+    },
+    {
+      "name": "observe A1",
+      "bound": true,
+      "foreground": true,
+      "inputStampPresent": true,
+      "rawRadioCount": 2,
+      "radios": [
+        {
+          "label": "Create new Self Extraction Directive file.",
+          "selected": true,
+          "group": {
+            "id": 1,
+            "basis": "win32"
+          },
+          "ref": false,
+          "effect": "choiceOnly"
+        },
+        {
+          "label": "Open existing Self Extraction Directive file:",
+          "selected": false,
+          "group": {
+            "id": 1,
+            "basis": "win32"
+          },
+          "ref": false,
+          "effect": "choiceOnly"
+        }
+      ],
+      "uia": [
+        {
+          "label": "Create new Self Extraction Directive file.",
+          "selected": true,
+          "hitRole": 50013,
+          "centerMatch": true,
+          "startsWin32Group": true,
+          "parentRole": 50033,
+          "ownedNativeRoot": true
+        },
+        {
+          "label": "Open existing Self Extraction Directive file:",
+          "selected": false,
+          "hitRole": 50013,
+          "centerMatch": true,
+          "startsWin32Group": false,
+          "parentRole": 50033,
+          "ownedNativeRoot": true
+        }
+      ],
+      "agreement": true,
+      "onlyRead": true,
+      "oneGroup": true,
+      "refAvailableForGuard": true,
+      "ms": 2655
+    },
+    {
+      "name": "switch A to B",
+      "independentForeground": [
+        false,
+        true
+      ],
+      "ms": 423
+    },
+    {
+      "name": "old A hover blocked after A to B",
+      "code": "MCP_NOT_DISPATCHED",
+      "blocked": true,
+      "callbackCount": 0,
+      "pipeWrites": [],
+      "ms": 1
+    },
+    {
+      "name": "observe B1",
+      "bound": true,
+      "foreground": true,
+      "inputStampPresent": true,
+      "rawRadioCount": 2,
+      "radios": [
+        {
+          "label": "Create new Self Extraction Directive file.",
+          "selected": true,
+          "group": {
+            "id": 1,
+            "basis": "win32"
+          },
+          "ref": false,
+          "effect": "choiceOnly"
+        },
+        {
+          "label": "Open existing Self Extraction Directive file:",
+          "selected": false,
+          "group": {
+            "id": 1,
+            "basis": "win32"
+          },
+          "ref": false,
+          "effect": "choiceOnly"
+        }
+      ],
+      "uia": [
+        {
+          "label": "Create new Self Extraction Directive file.",
+          "selected": true,
+          "hitRole": 50013,
+          "centerMatch": true,
+          "startsWin32Group": true,
+          "parentRole": 50033,
+          "ownedNativeRoot": true
+        },
+        {
+          "label": "Open existing Self Extraction Directive file:",
+          "selected": false,
+          "hitRole": 50013,
+          "centerMatch": true,
+          "startsWin32Group": false,
+          "parentRole": 50033,
+          "ownedNativeRoot": true
+        }
+      ],
+      "agreement": true,
+      "onlyRead": true,
+      "oneGroup": true,
+      "refAvailableForGuard": true,
+      "ms": 608
+    },
+    {
+      "name": "switch B to A",
+      "independentForeground": [
+        true,
+        false
+      ],
+      "ms": 337
+    },
+    {
+      "name": "observe A2",
+      "bound": true,
+      "foreground": true,
+      "inputStampPresent": true,
+      "rawRadioCount": 2,
+      "radios": [
+        {
+          "label": "Create new Self Extraction Directive file.",
+          "selected": true,
+          "group": {
+            "id": 1,
+            "basis": "win32"
+          },
+          "ref": false,
+          "effect": "choiceOnly"
+        },
+        {
+          "label": "Open existing Self Extraction Directive file:",
+          "selected": false,
+          "group": {
+            "id": 1,
+            "basis": "win32"
+          },
+          "ref": false,
+          "effect": "choiceOnly"
+        }
+      ],
+      "uia": [
+        {
+          "label": "Create new Self Extraction Directive file.",
+          "selected": true,
+          "hitRole": 50013,
+          "centerMatch": true,
+          "startsWin32Group": true,
+          "parentRole": 50033,
+          "ownedNativeRoot": true
+        },
+        {
+          "label": "Open existing Self Extraction Directive file:",
+          "selected": false,
+          "hitRole": 50013,
+          "centerMatch": true,
+          "startsWin32Group": false,
+          "parentRole": 50033,
+          "ownedNativeRoot": true
+        }
+      ],
+      "agreement": true,
+      "onlyRead": true,
+      "oneGroup": true,
+      "refAvailableForGuard": true,
+      "ms": 592
+    },
+    {
+      "name": "old B hover blocked after new A observation",
+      "code": "MCP_NOT_DISPATCHED",
+      "blocked": true,
+      "callbackCount": 0,
+      "pipeWrites": [],
+      "ms": 0
+    },
+    {
+      "name": "observe A3",
+      "bound": true,
+      "foreground": true,
+      "inputStampPresent": true,
+      "rawRadioCount": 2,
+      "radios": [
+        {
+          "label": "Create new Self Extraction Directive file.",
+          "selected": true,
+          "group": {
+            "id": 1,
+            "basis": "win32"
+          },
+          "ref": false,
+          "effect": "choiceOnly"
+        },
+        {
+          "label": "Open existing Self Extraction Directive file:",
+          "selected": false,
+          "group": {
+            "id": 1,
+            "basis": "win32"
+          },
+          "ref": false,
+          "effect": "choiceOnly"
+        }
+      ],
+      "uia": [
+        {
+          "label": "Create new Self Extraction Directive file.",
+          "selected": true,
+          "hitRole": 50013,
+          "centerMatch": true,
+          "startsWin32Group": true,
+          "parentRole": 50033,
+          "ownedNativeRoot": true
+        },
+        {
+          "label": "Open existing Self Extraction Directive file:",
+          "selected": false,
+          "hitRole": 50013,
+          "centerMatch": true,
+          "startsWin32Group": false,
+          "parentRole": 50033,
+          "ownedNativeRoot": true
+        }
+      ],
+      "agreement": true,
+      "onlyRead": true,
+      "oneGroup": true,
+      "refAvailableForGuard": true,
+      "ms": 599
+    },
+    {
+      "name": "controlled authorization revocation before hover",
+      "code": "MCP_NOT_DISPATCHED",
+      "blocked": true,
+      "callbackCount": 1,
+      "pipeWrites": [],
+      "ms": 0
+    }
+  ],
+  "pipe": [
+    {
+      "op": "observe"
+    },
+    {
+      "reply": true,
+      "ready": false,
+      "failed": false,
+      "focused": null,
+      "pixels": true,
+      "radios": 2
+    },
+    {
+      "op": "switchWindow"
+    },
+    {
+      "reply": true,
+      "ready": true,
+      "failed": false,
+      "focused": null,
+      "pixels": false,
+      "radios": null
+    },
+    {
+      "op": "commit"
+    },
+    {
+      "reply": true,
+      "ready": false,
+      "failed": false,
+      "focused": true,
+      "pixels": false,
+      "radios": null
+    },
+    {
+      "op": "observe"
+    },
+    {
+      "reply": true,
+      "ready": false,
+      "failed": false,
+      "focused": null,
+      "pixels": true,
+      "radios": 2
+    },
+    {
+      "op": "switchWindow"
+    },
+    {
+      "reply": true,
+      "ready": true,
+      "failed": false,
+      "focused": null,
+      "pixels": false,
+      "radios": null
+    },
+    {
+      "op": "commit"
+    },
+    {
+      "reply": true,
+      "ready": false,
+      "failed": false,
+      "focused": true,
+      "pixels": false,
+      "radios": null
+    },
+    {
+      "op": "observe"
+    },
+    {
+      "reply": true,
+      "ready": false,
+      "failed": false,
+      "focused": null,
+      "pixels": true,
+      "radios": 2
+    },
+    {
+      "op": "observe"
+    },
+    {
+      "reply": true,
+      "ready": false,
+      "failed": false,
+      "focused": null,
+      "pixels": true,
+      "radios": 2
+    }
+  ],
+  "cleanup": [
+    {
+      "label": "first",
+      "exited": true
+    },
+    {
+      "label": "second",
+      "exited": true
+    }
+  ],
+  "guardBlockedUnexpectedWrites": 0,
+  "wts": {
+    "session": 1,
+    "parentSession": 1,
+    "consoleSession": 1,
+    "callerSessionState": {
+      "flag": "unlocked",
+      "connectionState": 0
+    },
+    "consoleSessionState": {
+      "flag": "unlocked",
+      "connectionState": 0
+    },
+    "threadDesktop": "default",
+    "inputDesktop": "default",
+    "inputDesktopError": null,
+    "foregroundExists": true,
+    "foregroundSession": 1
+  },
+  "integrity": "S-1-16-12288",
+  "sameTitleBeforeSwitch": true,
+  "sameTitleVerifiedFromBothObservations": true,
+  "distinctPidAndHwnd": true,
+  "hostExit": {
+    "code": null,
+    "signal": "SIGTERM",
+    "exception": [],
+    "frames": []
+  }
+}

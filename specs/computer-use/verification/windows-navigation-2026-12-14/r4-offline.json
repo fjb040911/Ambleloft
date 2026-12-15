@@ -1,0 +1,191 @@
+{
+  "driverSha256": "d4e1f340962c11f713a14c342959bddab0959d00f623078986b1928356382dbb",
+  "nativeHostSha256": "0e01ccccd4efca0dbbea850389ecfa7a6aeaa853b0313b4a78ee903bd295395e",
+  "type": "offline-driver",
+  "attempts": 1,
+  "checkedBefore": false,
+  "checkedAfter": true,
+  "applyMs": 11493,
+  "events": [
+    {
+      "source": "driver",
+      "segment": "transport.total",
+      "ms": 1962.74,
+      "op": "activate"
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.nativeTree",
+      "ms": 26.8
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.screenshot",
+      "ms": 249.48
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.mcpTool",
+      "ms": 390.08
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.hostThroughProjection",
+      "ms": 451.11
+    },
+    {
+      "source": "driver",
+      "segment": "transport.total",
+      "ms": 458.54,
+      "op": "observe"
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.decode",
+      "ms": 1.67,
+      "semanticOnly": false
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.ocr",
+      "ms": 1791.43,
+      "region": false
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.total",
+      "ms": 2264.03,
+      "semanticOnly": false
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.nativeTree",
+      "ms": 26.34
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.screenshot",
+      "ms": 10.1
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.mcpTool",
+      "ms": 72.79
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.hostThroughProjection",
+      "ms": 125.46
+    },
+    {
+      "source": "driver",
+      "segment": "transport.total",
+      "ms": 132.28,
+      "op": "observe"
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.decode",
+      "ms": 1.34,
+      "semanticOnly": true
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.total",
+      "ms": 136.21,
+      "semanticOnly": true
+    },
+    {
+      "source": "driver",
+      "segment": "apply.selector",
+      "kind": "semantic"
+    },
+    {
+      "source": "host",
+      "segment": "click.hitScreenshot",
+      "ms": 35.36
+    },
+    {
+      "source": "driver",
+      "segment": "transport.toReady",
+      "ms": 10711.26,
+      "op": "click"
+    },
+    {
+      "source": "host",
+      "segment": "click.guardAndCommit",
+      "ms": 65.22
+    },
+    {
+      "source": "host",
+      "segment": "click.native",
+      "ms": 572.95
+    },
+    {
+      "source": "host",
+      "segment": "click.mcpTool",
+      "ms": 11353.64
+    },
+    {
+      "source": "driver",
+      "segment": "transport.total",
+      "ms": 11355.48,
+      "op": "click"
+    },
+    {
+      "source": "driver",
+      "segment": "transport.readyToSent",
+      "ms": 644.27,
+      "op": "click"
+    },
+    {
+      "source": "harness",
+      "segment": "post.settle",
+      "ms": 684.76
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.nativeTree",
+      "ms": 43.6
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.screenshot",
+      "ms": 29.82
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.mcpTool",
+      "ms": 109.09
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.hostThroughProjection",
+      "ms": 216.16
+    },
+    {
+      "source": "driver",
+      "segment": "transport.total",
+      "ms": 223.42,
+      "op": "observe"
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.decode",
+      "ms": 2,
+      "semanticOnly": false
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.ocr",
+      "ms": 681.22,
+      "region": false
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.total",
+      "ms": 908.88,
+      "semanticOnly": false
+    }
+  ]
+}

@@ -16,7 +16,7 @@ test('UIA creation requires the requested document type and an actionable contro
   assert.equal(creationControl(type,'UIA MenuItem','删除'),false);
 });
 
-for(const mode of ['mcp-focus','mcp-focus-denied','mcp-confirm','mcp-chooser','mcp-visual-check','mcp-loop','mcp-vision','mcp-no-grant','mcp-no-model','visible-dialog','direct','semantic','ocr','ocr-visual','ocr-no-grant','visual-recovery','named-row','named-duplicate','named-invoke','named-image','named-image-denied'])test(
+for(const mode of ['mcp-selected','mcp-scroll','mcp-focus','mcp-focus-denied','mcp-confirm','mcp-chooser','mcp-visual-check','mcp-loop','mcp-vision','mcp-no-grant','mcp-no-model','visible-dialog','direct','semantic','ocr','ocr-visual','ocr-no-grant','visual-recovery','named-row','named-duplicate','named-invoke','named-image','named-image-denied'])test(
   'Windows chat verifies '+mode,async t=>{
   const useMcp=mode.startsWith("mcp-");
   const named=mode.startsWith('named-');
@@ -84,6 +84,10 @@ for(const mode of ['mcp-focus','mcp-focus-denied','mcp-confirm','mcp-chooser','m
     };
     driver.observe=async(token,reading,signal,policy)=>{
       assert.equal(policy.share,['mcp-vision','mcp-visual-check'].includes(mode));
+      if(mode==='mcp-selected'||mode==='mcp-scroll')return {mcp:{surface:123,title,items:[
+        {role:'UIA TreeItem',label:'Home',selected:true,source:'semantic',x:20,y:80},
+        {role:'UIA Button',label:'Delete',source:'semantic',x:20,y:200}
+      ],images:[]}};
       if(chooser)return {mcp:{surface:234,title:'Create',items:['文字','表格','演示'].map(label=>({
         label,role:'UIA Button',source:'semantic'
       })),images:[]}};
@@ -95,6 +99,8 @@ for(const mode of ['mcp-focus','mcp-focus-denied','mcp-confirm','mcp-chooser','m
       ],images:policy.share?[{type:'image',mimeType:'image/png',data:'dGVzdA=='}]:[]}};
     };
     driver.apply=async(op,signal,check)=>{
+      assert.equal(op.hostControl,mode==='mcp-chooser'?true:undefined);
+      if(mode==='mcp-scroll'){check();assert.equal(op.gesture,'scroll');actionCount++;return true;}
       check();actionCount++;if(mode==='mcp-chooser'){chooser=true;return true;}if(op.id===3)return true;title=op.id===0?'Untitled':'选项';return true;
     };
   }
@@ -128,17 +134,42 @@ for(const mode of ['mcp-focus','mcp-focus-denied','mcp-confirm','mcp-chooser','m
     if(id==='node:child_process')return {execFile};
     return load(id);
   },{platform:'win32',arch:'x64',env:useMcp?{AMBLELOFT_WINDOWS_MCP_PYTHON:'configured'}:{}});
-  const task=mod.exports.createAppTask({directory},{turnKey:'t',run:{messages:[{id:'t',role:'user',text:mode==='visible-dialog'?'打开显示选项给我看':named?'使用 Editor 打开 Destination':'新建一个空白文字文档，再打开选项给我看'}]},
+  const task=mod.exports.createAppTask({directory},{turnKey:'t',run:{messages:[{id:'t',role:'user',text:mode==='mcp-selected'?'Open Editor, show the Home page':mode==='mcp-scroll'?'Open Editor, read the contents':mode==='visible-dialog'?'打开显示选项给我看':named?'使用 Editor 打开 Destination':'新建一个空白文字文档，再打开选项给我看'}]},
     config:{model:'test',modelImageInputs:{test:['mcp-visual-check','mcp-vision','mcp-no-grant','ocr-visual','ocr-no-grant','visual-recovery','named-image','named-image-denied'].includes(mode)?'supported':'unknown'}}},{},request=>{
       if(mode!=='mcp-confirm')assert.fail('Unexpected approval');
       assert.equal(request.method,'computerUse/click/requestApproval');
       approvals++;
-    },()=>true);
+    },()=>true,()=>{},()=>['mcp-chooser','mcp-confirm'].includes(mode));
   t.after(()=>task.dispose());
   const signal=new AbortController().signal;
   if(useMcp){
     await task.call('computer_use_open_app',{},signal);
     const {observation,code}=await task.call('computer_use_open_app',{app:'Editor'},signal);
+    if(mode==='mcp-selected'){
+      assert.equal(observation.selectedPane,'Home');
+      assert.deepEqual(observation.items,[]);
+      const inspected=await task.call('computer_use_app_window',{action:'observe',inspectControls:true},signal);
+      assert.equal(inspected.items[0].selected,true);
+      assert.ok(inspected.items.every(i=>!i.ref));
+      assert.deepEqual(task.receipt(inspected).availableActions,['observe']);
+      assert.equal(actionCount,0);
+      return;
+    }
+    if(mode==='mcp-scroll'){
+      let view=observation;
+      for(let n=1;n<=3;n++){
+        const result=await task.call('computer_use_app_window',{action:'scroll',ref:view.items[0].ref,direction:'down'},signal);
+        if(n===3){
+          assert.equal(result.code,'SCROLL_NO_PROGRESS');
+          assert.equal(result.dispatched,false);
+        }else{
+          view=result.observation;
+          assert.equal(view.scrollProgress.unchanged,n);
+        }
+      }
+      assert.equal(actionCount,2);
+      return;
+    }
     if(mode==='mcp-focus-denied'){
       assert.equal(code,'WINDOW_NOT_FOCUSED');
       assert.equal(activations,1);
@@ -301,4 +332,14 @@ for(const mode of ['mcp-focus','mcp-focus-denied','mcp-confirm','mcp-chooser','m
   assert.equal(!!read.candidateImages,mode==='ocr-visual'||recovery);
   assert.equal(read.items.find(i=>i.kind==='OCR')?.ref,undefined);
   assert.equal(actionCount,useTemplate?4:3);
+});
+
+test('only the opted-in backend drops an echoed application hint, never an explicit item',()=>{
+  const {requestedTarget}=require('../core/computer-use/named-target.cjs');
+  const apps=['Viewer','查看器'];
+  assert.equal(requestedTarget('给我看查看器的详细界面',apps,'查看器',true),undefined);
+  assert.equal(requestedTarget('给我看查看器的详细界面',apps,'查看器'),'查看器');
+  assert.equal(requestedTarget('使用 Viewer 打开「Entry」',apps,'Viewer',true),'Entry');
+  assert.equal(requestedTarget('给我看查看器的详细界面',apps,'详细界面',true),'详细界面');
+  assert.throws(()=>requestedTarget('给我看查看器的详细界面',apps,'Viewer',true));
 });

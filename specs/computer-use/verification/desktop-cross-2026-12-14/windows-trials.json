@@ -1,0 +1,291 @@
+{
+  "source": "CU_CROSS_V2",
+  "integrity": "S-1-16-12288",
+  "ordinaryChat": [
+    {
+      "scenario": 0,
+      "prompt": "打开字符映射表，给我看高级查看面板。",
+      "status": "completed",
+      "submitted": true,
+      "check": [
+        0,
+        1
+      ],
+      "visibleFields": [
+        0,
+        5
+      ],
+      "values": {
+        "characterSet": "Unicode",
+        "groupBy": "全部"
+      },
+      "modelRequests": 4,
+      "http": [
+        200,
+        200,
+        200,
+        200
+      ],
+      "images": 0,
+      "consent": 0,
+      "approvalClicks": 0,
+      "takeoverEvents": 0,
+      "autoHostConfirmation": false,
+      "dispatched": 1,
+      "driver": [
+        [
+          "click",
+          1007,
+          true,
+          true
+        ]
+      ],
+      "tools": [
+        [
+          "computer_use_open_app",
+          null,
+          3245,
+          null,
+          null
+        ],
+        [
+          "computer_use_app_window",
+          "navigate",
+          2467,
+          true,
+          "checked"
+        ]
+      ],
+      "grantRevoked": true,
+      "ownedInstanceClosed": true,
+      "localImage": {
+        "sha256": "a272dbd49d883e784f97968486d304d0200940deacc18e2e262fea2266182aec"
+      },
+      "answerMatches": true
+    },
+    {
+      "scenario": 1,
+      "prompt": "打开字符映射表，给我看高级查看面板。",
+      "status": "completed",
+      "submitted": true,
+      "check": [
+        1,
+        1
+      ],
+      "visibleFields": [
+        5,
+        5
+      ],
+      "values": {
+        "characterSet": "Unicode",
+        "groupBy": "全部"
+      },
+      "modelRequests": 3,
+      "http": [
+        200,
+        200,
+        200
+      ],
+      "images": 0,
+      "consent": 0,
+      "approvalClicks": 0,
+      "takeoverEvents": 0,
+      "autoHostConfirmation": false,
+      "dispatched": 0,
+      "driver": [],
+      "tools": [
+        [
+          "computer_use_open_app",
+          null,
+          3158,
+          null,
+          null
+        ]
+      ],
+      "grantRevoked": true,
+      "ownedInstanceClosed": true,
+      "localImage": {
+        "sha256": "a272dbd49d883e784f97968486d304d0200940deacc18e2e262fea2266182aec"
+      },
+      "answerMatches": true
+    },
+    {
+      "scenario": 2,
+      "prompt": "打开字符映射表，展开高级查看，告诉我当前字符集和分组依据。",
+      "status": "completed",
+      "submitted": true,
+      "check": [
+        0,
+        1
+      ],
+      "visibleFields": [
+        0,
+        5
+      ],
+      "values": {
+        "characterSet": "Unicode",
+        "groupBy": "全部"
+      },
+      "modelRequests": 4,
+      "http": [
+        200,
+        200,
+        200,
+        200
+      ],
+      "images": 0,
+      "consent": 0,
+      "approvalClicks": 0,
+      "takeoverEvents": 0,
+      "autoHostConfirmation": false,
+      "dispatched": 1,
+      "driver": [
+        [
+          "click",
+          1028,
+          true,
+          true
+        ]
+      ],
+      "tools": [
+        [
+          "computer_use_open_app",
+          null,
+          3229,
+          null,
+          null
+        ],
+        [
+          "computer_use_app_window",
+          "navigate",
+          2433,
+          true,
+          "checked"
+        ]
+      ],
+      "grantRevoked": true,
+      "ownedInstanceClosed": true,
+      "localImage": {
+        "sha256": "a272dbd49d883e784f97968486d304d0200940deacc18e2e262fea2266182aec"
+      },
+      "answerMatches": true
+    }
+  ],
+  "offline": [
+    {
+      "scenario": "unchecked",
+      "checked": [
+        0,
+        1
+      ],
+      "ms": 7341,
+      "tools": [
+        [
+          "computer_use_open_app",
+          null,
+          3279,
+          null,
+          null
+        ],
+        [
+          "computer_use_app_window",
+          "navigate",
+          2253,
+          true,
+          "checked"
+        ],
+        [
+          "computer_use_open_app",
+          null,
+          693,
+          null,
+          null
+        ]
+      ],
+      "advancedFields": 5,
+      "values": {
+        "characterSet": "Unicode",
+        "groupBy": "全部"
+      },
+      "reused": true,
+      "grantRevoked": true,
+      "passed": true
+    },
+    {
+      "scenario": "checked",
+      "checked": [
+        1,
+        1
+      ],
+      "ms": 6943,
+      "tools": [
+        [
+          "computer_use_open_app",
+          null,
+          2892,
+          null,
+          null
+        ],
+        [
+          "computer_use_open_app",
+          null,
+          611,
+          null,
+          null
+        ]
+      ],
+      "advancedFields": 5,
+      "values": {
+        "characterSet": "Unicode",
+        "groupBy": "全部"
+      },
+      "reused": true,
+      "grantRevoked": true,
+      "passed": true
+    },
+    {
+      "scenario": "mixed",
+      "checked": [
+        0,
+        1
+      ],
+      "ms": 6717,
+      "tools": [
+        [
+          "computer_use_open_app",
+          null,
+          2828,
+          null,
+          null
+        ],
+        [
+          "computer_use_app_window",
+          "navigate",
+          2207,
+          true,
+          "checked"
+        ],
+        [
+          "computer_use_open_app",
+          null,
+          648,
+          null,
+          null
+        ]
+      ],
+      "advancedFields": 5,
+      "values": {
+        "characterSet": "Unicode",
+        "groupBy": "全部"
+      },
+      "reused": true,
+      "grantRevoked": true,
+      "passed": true
+    }
+  ],
+  "startup": {
+    "initialAttemptSubmitted": 0,
+    "reason": "isolated frontend support schema absent",
+    "recovery": "copied verified HEAD support files before any submission"
+  }
+}

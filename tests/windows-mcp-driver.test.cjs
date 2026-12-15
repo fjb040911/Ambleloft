@@ -12,7 +12,10 @@ function fixture(ocr){
   const transport={stop(){},async request(msg,signal,commit){
     if(msg.op==='observe'){state.reads++;return frame;}
     assert.deepEqual(msg.point,[10,40]);
-    commit();state.sent++;
+    state.stamp=msg.authorizedStamp;
+    commit();
+    if(state.takeover)return {failed:true,interrupted:true};
+    state.sent++;
     if(state.unknown)throw Error('bad transport');
     return {sent:true};
   }};
@@ -102,7 +105,7 @@ test('both platforms share the tool names without exposing unsupported MCP actio
   const win=desktopTools({platform:'win32',arch:'x64',env});
   const mac=desktopTools({platform:'darwin',arch:'arm64',env});
   assert.deepEqual(win.map(t=>t.name),mac.map(t=>t.name));
-  assert.deepEqual(win[1].inputSchema.properties.action.enum,['observe','navigate','click']);
+  assert.deepEqual(win[1].inputSchema.properties.action.enum,['observe','navigate','click','fill','hover','rightClick','select','drag','type','pressKey','inspectRegion','doubleClick','scroll']);
   assert.ok(!win[1].inputSchema.properties.command);
   assert.ok(mac[1].inputSchema.properties.action.enum.includes('runQuery'));
   assert.ok(!mac[1].inputSchema.properties.visualLabel);
@@ -133,7 +136,7 @@ test('activation targets only the binding and rechecks the grant before focus',a
   assert.equal(attempts,1);
   focused=true;
   await driver.open(signal,()=>{});
-  await assert.rejects(driver.open(signal,()=>{if(revoked)throw Error('revoked');revoked=true;}),/revoked/);
+  await assert.rejects(driver.open(signal,()=>{if(revoked)throw Error('revoked');revoked=true;}),{code:'MCP_PERMISSION_DENIED'});
   await assert.rejects(driver.open(AbortSignal.abort(),()=>{}),{name:'AbortError'});
   assert.equal(attempts,3);
 });
@@ -311,4 +314,233 @@ test('a clipped gallery may expand, partial text requires a second aligned readi
   f.frame.identity[4]='新建表格';
   assert.equal((await read()).gallery,undefined);
   assert.equal(f.sent,0);
+});
+test('requested unchecked-state controls are contextual only, never an action',async()=>{
+  const f=fixture(async()=>[]);
+  f.frame.nodes=[['复选框','详细信息(D)',120,320],['复选框','其他',150,360]];
+  const {mcp}=await f.driver.observe('t','detail',f.signal,{task:'显示详细信息',share:false});
+  assert.deepEqual(mcp.context,[{label:'详细信息',role:'UIA CheckBox',reason:'toggleStateUnverified'}]);
+  assert.deepEqual(mcp.items,[]);
+  assert.equal(f.sent,0);
+});
+test('control recheck refuses a checkbox that changed independently',async()=>{
+  const f=fixture(async()=>[]);
+  const control={kind:'toggle',name:'详细查看(V)',handle:3,checked:false};
+  f.frame.nodes=[['复选框','详细查看(V)',10,40,control]];
+  const {mcp}=await f.observe();
+  assert.equal(mcp.items[0].checked,false);
+  f.frame.nodes[0][4]={...control,checked:true};
+  await assert.rejects(f.click(),{code:'MCP_NOT_DISPATCHED'});
+  assert.equal(f.sent,0);
+});
+test('verified search fields accept fill only, dropdowns expose navigation',async()=>{
+  const f=fixture(async()=>[]);
+  f.frame.nodes=[['编辑','搜索',10,40,{kind:'search',name:'搜索',handle:3}],
+    ['组合框','分类',60,40,{kind:'dropdown',name:'分类',handle:4}],
+    ['编辑','账号',65,150,{kind:'search',name:'账号',handle:5}]];
+  const {mcp}=await f.observe();
+  assert.equal(mcp.items.length,2);
+  assert.ok(mcp.items[0].search && mcp.items[1].navigation);
+  await assert.rejects(f.click(),{code:'MCP_NOT_DISPATCHED'});
+  await f.observe();
+  assert.equal(await f.driver.apply({token:'t',action:'fill',id:0,value:'sample'},f.signal,()=>{}),true);
+  assert.equal(f.sent,1);
+});
+
+test('semantic navigation skips unused OCR but refreshes pixels and checked state',async()=>{
+  let calls=0;
+  const f=fixture(async()=>{calls++;return [];});
+  const control={kind:'toggle',name:'详细信息',handle:7,checked:false};
+  f.frame.nodes=[['CheckBox',control.name,10,40,control]];
+  const observe=async()=> (await f.driver.observe('t','detail',f.signal,
+    {task:'显示详细信息页面',share:true})).mcp;
+  const prior=await observe();
+  assert.equal(prior.items[0].checked,false);
+  assert.equal(prior.images.length,1);
+  f.changed=true;
+  await assert.rejects(f.click(),{code:'MCP_NOT_DISPATCHED'});
+  assert.equal(f.sent,0);
+  await observe();
+  await f.click();
+  f.frame.nodes[0][4]={...control,checked:true};
+  const after=await observe();
+  assert.equal(after.items[0].checked,true);
+  assert.notEqual(after.items[0].digest,prior.items[0].digest);
+  assert.equal(f.reads,5);
+  assert.equal(f.sent,1);
+  assert.equal(calls,0);
+});
+
+test('OCR remains available for requested visual destinations and creation evidence',async()=>{
+  for(const policy of [{task:'查看偏好设置'},{task:'Show OPTIONS'},{task:'新建文档',creation:'text'}]){
+    let calls=0;
+    const f=fixture(async()=>{calls++;return [{label:'Options',x:20,y:120,width:48,height:18}]});
+    const {mcp}=await f.driver.observe('t','detail',f.signal,policy);
+    assert.equal(calls,1);
+    if(policy.task==='Show OPTIONS')assert.ok(mcp.items.some(i=>i.requested&&i.source==='ocr'));
+  }
+});
+
+test('host control binds a single reference to uninterrupted input through native commit',async()=>{
+  for(const stage of ['normal','no-grant','before','after','missing','revoked']){
+    const f=fixture();
+    if(stage!=='missing')f.frame.inputStamp=0;
+    await f.observe();
+    if(stage==='before')f.frame.inputStamp=1;
+    f.takeover=stage==='after';
+    let checks=0;
+    const run=()=>f.driver.apply({token:'t',action:'click',id:0,hostControl:stage!=='no-grant'},f.signal,()=>{
+      if(++checks===2&&stage==='revoked')throw Error('revoked');
+    });
+    if(['normal','no-grant'].includes(stage)){
+      assert.equal(await run(),true);
+      assert.equal(f.stamp,stage==='normal'?0:undefined);
+      assert.equal(f.sent,1);
+    }else{
+      await assert.rejects(run(),{code:stage==='revoked'?'MCP_NOT_DISPATCHED':'MCP_TAKEOVER'});
+      assert.equal(f.sent,0);
+    }
+    await assert.rejects(run(),{code:'MCP_NOT_DISPATCHED'});
+  }
+});
+
+test('semantic selection survives MCP translation without granting actions to tab evidence',async()=>{
+  const {mcpObservation}=require('../core/computer-use/windows-mcp-chat.cjs');
+  const {selectionDestination}=require('../core/computer-use/desktop-progress.cjs');
+  const f=fixture(async()=>[]);
+  f.frame.identity[4]='History – Library';
+  f.frame.nodes=[['TabItem','History',10,40,null,true],['列表项','Other',100,30,null,false],['TreeItem','Unknown',80,90]];
+  const {mcp}=await f.observe(false);
+  const userTask='show the History tab';
+  const view=mcpObservation(mcp,{w:{name:mcp.title,id:42,pid:80},userTask,state:{visitedMenus:new Set()},
+    refs:new Map(),observation:1,remembered:true});
+  const row=name=>view.items.find(item=>item.label===name);
+  assert.equal(row('History').selected,true);
+  assert.equal(row('History').ref,undefined);
+  assert.equal(row('Other').selected,false);
+  assert.equal(row('Unknown').selected,undefined);
+  assert.equal(selectionDestination(userTask,view),'History');
+  assert.equal(f.sent,0);
+});
+
+test('new tab evidence cannot be clicked and changing selection invalidates the old action',async()=>{
+  const f=fixture(async()=>[]);
+  f.frame.nodes=[['TabItem','Details',10,40,null,true]];
+  await f.observe(false);
+  await assert.rejects(f.click(),{code:'MCP_NOT_DISPATCHED'});
+  f.frame.nodes=[['ListItem','Details',10,40,null,false]];
+  await f.observe(false);
+  f.frame.nodes[0][5]=true;
+  await assert.rejects(f.click(),{code:'MCP_NOT_DISPATCHED'});
+  assert.equal(f.sent,0);
+});
+
+test('radio evidence stays read-only even with duplicate requested OCR and menu button hits',async()=>{
+  const f=fixture();
+  f.frame.radios=[
+    {label:'新建',selected:false,bounds:[0,20,80,62],basis:'win32',group:1},
+    {label:'选项',selected:true,bounds:[-92,99,-20,150],basis:'win32',group:1}
+  ];
+  const {mcp}=await f.observe();
+  const choices=mcp.items.filter(t=>t.role==='UIA RadioButton');
+  assert.equal(choices.length,2);
+  assert.ok(choices.every(c=>c.observationOnly && c.group===1 && !c.navigation && !c.create));
+  assert.equal(mcp.items.filter(t=>['选项','新建'].includes(t.label)).length,2);
+  const {mcpObservation}=require('../core/computer-use/windows-mcp-chat.cjs');
+  const refs=new Map();
+  const read=()=>mcpObservation(mcp,{state:{visitedMenus:new Set()},w:{id:42},refs,observation:1,userTask:'选择选项',remembered:true});
+  const rows=read().items.filter(r=>r.kind==='UIA RadioButton');
+  assert.deepEqual(rows.map(r=>r.selected),[false,true]);
+  assert.ok(rows.every(r=>!r.ref && r.group.basis==='win32'));
+  choices[0].selected=true;
+  assert.ok(read().items.filter(r=>r.kind==='UIA RadioButton').every(r=>r.conflictingSelection && r.selected===undefined));
+  await assert.rejects(f.click(),{code:'MCP_NOT_DISPATCHED'});
+  assert.equal(f.sent,0);
+});
+
+test('switch uses one current observation and checks revocation at commit, never a synthetic click',async()=>{
+  for(const mode of ['ok','revoked','popup','denied']){
+    const operations=[];
+    let revoked=false;
+    const driver=createWindowsMcpDriver({id:'window:42:0',exe:'viewer.exe',pid:8},{
+      decode:()=>({getSize:()=>({width:90,height:60})}),
+      transport:{stop(){},async request(msg,signal,commit){
+        operations.push(msg.op);
+        if(msg.op==='observe')return {identity:[42,8,1,1,'A',[0,0,90,60],mode==='popup'?13:42],
+          inputStamp:0,nodes:[],png:'dGVzdA=='};
+        assert.equal(msg.op,'switchWindow');
+        assert.deepEqual(msg.target,{hwnd:53,pid:9,exe:'viewer.exe'});
+        assert.equal(msg.inputStamp,0);
+        revoked=mode==='revoked';
+        commit();
+        return {focused:mode!=='denied'};
+      }}
+    });
+    const signal=new AbortController().signal;
+    const run=()=>driver.switchWindow({id:53,pid:9,name:'B'},signal,()=>{if(revoked)throw Error('revoked')});
+    await driver.observe('t','detail',signal,{task:'read'});
+    if(mode==='ok')await run();
+    else await assert.rejects(run());
+    await assert.rejects(run());
+    assert.deepEqual(operations,mode==='popup'?['observe']:['observe','switchWindow']);
+  }
+});
+
+test('same-label radios retain independent group state, with no tab hit or navigation proof',async()=>{
+  const f=fixture(async()=>[]);
+  f.frame.nodes=[];
+  f.frame.tabs=[[10,40,0,22,100,60]];
+  f.frame.radios=['Top','Bottom'].map((groupLabel,i)=>({
+    label:'History',selected:true,bounds:[0,20+i*100,80,62+i*100],basis:'uia',group:i+1,groupLabel
+  }));
+  const {mcp}=await f.observe();
+  assert.equal(mcp.items.length,2);
+  const {mcpObservation}=require('../core/computer-use/windows-mcp-chat.cjs');
+  const {selectionDestination}=require('../core/computer-use/desktop-progress.cjs');
+  const refs=new Map(),userTask='show the History view';
+  const view=mcpObservation({...mcp,title:'History'},{state:{visitedMenus:new Set()},
+    w:{id:42},refs,observation:1,userTask,remembered:true});
+  assert.deepEqual(view.items.map(i=>[i.group.label,i.selected,i.effect]),
+    [['Top',true,'choiceOnly'],['Bottom',true,'choiceOnly']]);
+  assert.equal(selectionDestination(userTask,view),undefined);
+  assert.equal(refs.size,0);
+  assert.equal(f.sent,0);
+});
+
+test('pipe preserves focus authorization denial at ready and never commits after cancellation',async t=>{
+  const {EventEmitter}=require('node:events');
+  const {PassThrough}=require('node:stream');
+  const {failure}=require('../core/computer-use/desktop-progress.cjs');
+  const key='AMBLELOFT_WINDOWS_MCP_PYTHON',previous=process.env[key];
+  t.after(()=>{if(previous===undefined)delete process.env[key];else process.env[key]=previous;});
+  process.env[key]='C:/fixture/python.exe';
+  let child;
+  t.mock.method(require('node:child_process'),'spawn',()=>child);
+  for(const mode of ['revoked','abort','malformed']){
+    const writes=[],controller=new AbortController();
+    child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),kill:t.mock.fn()});
+    child.stdin.on('data',data=>writes.push(data.toString()));
+    const driver=createWindowsMcpDriver({id:'window:42:0',pid:80,exe:'viewer.exe'});
+    let checks=0;
+    const opening=driver.open(controller.signal,()=>{
+      if(++checks!==2)return;
+      if(mode==='revoked')throw Error('private detail');
+      controller.abort();
+    });
+    child.stdout.write(mode==='malformed'?'invalid\n':'{"ready":true}\n');
+    await assert.rejects(opening,error=>{
+      if(mode==='revoked'){
+        assert.equal(error.code,'MCP_PERMISSION_DENIED');
+        assert.doesNotMatch(error.message,/private detail|超时/);
+        const receipt=failure(error,{currentDispatch:'notDispatched'});
+        assert.equal(receipt.dispatched,false);
+        assert.match(receipt.recovery,/Stop input/);
+      }else assert.notEqual(error.code,'MCP_PERMISSION_DENIED');
+      return true;
+    });
+    assert.equal(checks,mode==='malformed'?1:2);
+    assert.equal(child.kill.mock.callCount(),1);
+    assert.equal(writes.length,2); // bundled source and request, no commit
+    assert.equal(JSON.parse(writes[1]).op,'activate');
+  }
 });

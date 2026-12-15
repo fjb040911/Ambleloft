@@ -81,3 +81,14 @@ test('native text export requires host interaction, rejects traversal, and ignor
  afterDialog=()=>{p.generation++;item.generation++;};assert.equal((await call('writeClipboard',{text:'late'})).error.code,'CANCELLED');assert.equal(clipboard,'approved');
  assert.equal((await call('writeClipboard',{text:'x'.repeat(1024*1024+1)})).error.code,'INVALID_ARGUMENT');assert.equal(restoreCount,5);assert.equal(p.exporting,false);
 });
+test('extension view follows owner color scheme across partial project context updates',async()=>{
+ const owner={id:'a',window:windowFixture()};
+ const host=new PageHost({registry:{authorize:()=>owner},service:{items:[]},locale:'en',
+   workspace:{read:async()=>({projects:[]})},electron:{nativeTheme:{shouldUseDarkColors:true}}});
+ await host.updateContext({},{theme:'light',locale:'en'});
+ await host.updateContext({},{projectId:null,locale:'en'});
+ assert.equal(host.context({owner}).theme,'light');
+ assert.equal(host.context({owner:{id:'b'}}).theme,'dark');
+ await host.updateContext({},{theme:'dark'});
+ assert.equal(host.context({owner}).theme,'dark');
+});

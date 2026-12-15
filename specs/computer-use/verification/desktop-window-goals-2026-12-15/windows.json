@@ -1,0 +1,67 @@
+{
+  "source": "win-agent, isolated High QA, Windows-MCP 0.9.1",
+  "independentUIA": {
+    "surface": "IExpress initial dialog",
+    "role": "RadioButton",
+    "selectionItem": [
+      true,
+      true
+    ],
+    "selected": [
+      true,
+      false
+    ],
+    "selectionContainer": null,
+    "sameNativeParent": true,
+    "startsGroup": [
+      true,
+      false
+    ],
+    "centerHitVerified": false
+  },
+  "locked": [
+    {
+      "build": "V4",
+      "ms": 1790,
+      "code": "INTERACTIVE_DESKTOP_UNAVAILABLE",
+      "images": 0,
+      "ready": 0,
+      "exited": true
+    },
+    {
+      "build": "V4b",
+      "ms": 1771,
+      "code": "INTERACTIVE_DESKTOP_UNAVAILABLE",
+      "images": 0,
+      "ready": 0,
+      "exited": true
+    }
+  ],
+  "remoteSha256": {
+    "v4b-source-verification.json": "2d559072cf74d58235445878954e5632c45f53058508a950b938ef58621889aa",
+    "v4b-node.tap": "593780c41d9bd90a004f99350a308dbb560b198ede6dc143b5dd66eb83d648c9",
+    "v4b-python.log": "642a9030e7d48f01f7d0a1bc73aa6640c04aa0c1cf1ab851c56c48336f243a6e",
+    "v4b-real-desktop.json": "d249e3b928a28f3b5449a74b2c070e5288a3d9efb576b3acc6b10dd1edcf618b",
+    "v5-node.tap": "b54f99b32f827e2bae2c58ae9564bd5c8d9d3a8f3cf8ad0a1001ff561055f7ed",
+    "v5-python.log": "10fe1296f17e4c5cabab36b9c6864cf8a1824a5409d3b98ed12f06027c294f9e",
+    "v5-live-hashes.json": "4758bb29f6d30053fde6fd68c9a0e1d5e8d642c5584024264c2e97e4b847632b",
+    "v5-iexpress-live.json": "a895512d333e01444ded3489b4abaf78f61d7940a1d5604abe42b5078d209120",
+    "v5-ready-before.json": "567d6d7d39185556e36fcfd0403c87a2c06515bc163671ce52ae6ee627624d07",
+    "v5-fix-live.json": "5f24f59ace1152560761240db5cbd63f4e59bd05fbd213724e8ebe3c4dcd356c",
+    "v5-fix-ready.json": "04c53401222da8e1974fd432d848887af2ad8b5839ac6572bee5188b2fe29735"
+  },
+  "interactive": {
+    "receipt": "v5-iexpress-live.json",
+    "scope": "Windows-MCP driver and mcpObservation, explicit process and window identities",
+    "sourceHashesMatched": 6,
+    "modelRequests": 0,
+    "physicalTakeoverTested": false,
+    "fixedReceipt": "v5-fix-live.json",
+    "fixedRace": "v5-fix-ready.json",
+    "fixedTests": {
+      "nodePassed": 157,
+      "nodeSkipped": 1,
+      "pythonPassed": 10
+    }
+  }
+}
