@@ -31,3 +31,15 @@
 .ssh-status[data-collapsible=true][data-expanded=true] .ssh-status-summary{border-bottom:1px solid var(--border-soft)}
 @container(max-width:620px){.ssh-summary-path{display:none}.ssh-summary-address{flex:1}}
 @media(max-width:640px){.ssh-summary-path{display:none}.ssh-summary-address{flex:1}.ssh-status-summary{gap:6px;padding-inline:12px}}
+.ssh-status-summary{height:40px;overflow:hidden}
+.context-summary{display:flex;align-items:center;gap:7px;min-width:0;flex:1;white-space:nowrap;overflow:hidden;font-size:12px}
+.context-summary strong{font-weight:600}
+.context-summary .context-label{color:var(--secondary)}
+.context-details{max-height:40vh;overflow:auto}
+.context-details>.ssh-status-body+.ssh-status-body{border-top:1px solid var(--border-soft)}
+.context-details [data-level] .ssh-status-actions{max-width:400px}
+.context-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--secondary);flex:none}
+[data-level=ready] .context-dot{background:var(--green-text)}
+:is([data-level=warning],[data-level=error]) .context-dot{background:var(--orange-text)}
+.ssh-status-summary:has(.context-summary)>.ssh-summary-path{flex:0 1 auto;max-width:18%}
+@container(max-width:620px){.ssh-status-summary:has(.context-summary)>.ssh-summary-address{display:none}.context-details [data-level] .ssh-status-actions{max-width:none}}

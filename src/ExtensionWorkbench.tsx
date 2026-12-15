@@ -5,6 +5,7 @@ import {Input} from './components/ui/input';
 import {SidebarMenu,SidebarMenuItem,SidebarMenuButton} from './components/ui/sidebar';
 import {WorkforceDirectoryEmpty} from './WorkforceDirectoryEmpty';
 import {createPortal} from 'react-dom';
+import ProjectResources,{type ResourceNavigation} from './ProjectResources';
 import ExtensionSurface from './ExtensionSurface';
 import ExtensionsPage from './ExtensionsPage';
 import ManagementDialog from './ManagementDialog';
@@ -26,7 +27,9 @@ export function ExtensionNavigation({entries,selected,open,loading,error}:{entri
   {error?<p className="extension-nav-empty" role="alert">{t('暂时无法读取扩展。')}{error}</p>:loading?<p className="extension-nav-empty" role="status">{t('正在加载…')}</p>:!filtered.length&&<p className="extension-nav-empty">{t(entries.length?'没有匹配的业务入口。':'有独立页面的扩展会显示在这里。')}</p>}
  </div>;
 }
-export default function ExtensionWorkbench({toolbar,item,selected,loading,error,visible,projects,projectId,setProject,discover,manage}:{toolbar:HTMLDivElement|null;item?:Entry;selected:string|null;loading:boolean;error:string;visible:boolean;projects:Project[];projectId:string;setProject(id:string):void;discover():void;manage():void}){
+export default function ExtensionWorkbench({initialAdvanced,tasks,openTask,openProject,newTask,createProject,toolbar,item,selected,loading,error,visible,projects,projectId,setProject,discover,manage}:ResourceNavigation&{initialAdvanced:boolean;toolbar:HTMLDivElement|null;item?:Entry;selected:string|null;loading:boolean;error:string;visible:boolean;projects:Project[];projectId:string;setProject(id:string):void;discover():void;manage():void}){
+ const [advanced,setAdvanced]=useState(initialAdvanced);
+ const directory=item?.projectContext&&!!window.desktop?.extensionPage?.projectContext;
  const locale=useLanguage();const confirm=useConfirm();const [panel,setPanel]=useState<'settings'|'details'|null>(null);const guard=useRef<(()=>void)|null>(null);
  const settingsChanged=useRef(false);
  const [pageVersion,setPageVersion]=useState(0);
@@ -38,9 +41,11 @@ export default function ExtensionWorkbench({toolbar,item,selected,loading,error,
  const usable=item?.enabled&&item.trusted&&item.home;
  const setContext=async(id:string)=>{if(id===projectId)return;if(usable&&item.home?.available!==false&&!await confirm({title:t('切换入口项目？'),description:t('页面将重新打开。请先保存业务页面中的修改；切换不会新增项目授权。'),action:t('切换项目')}))return;setProject(id);};
  return <section className="extension-workbench" aria-label={t('扩展工作区')}>
-  {toolbar&&item?.home&&createPortal(<>{item.home.when&&<div className="extension-entry-context" title={t('入口项目仅用于页面可用条件；业务操作由扩展选择项目并请求授权。')}><span>{t('入口项目')}</span><ProjectPicker projects={projects} value={projectId} onChange={id=>void setContext(id)} disabled={false}/></div>}<Button variant="ghost" size="icon" aria-label={t('设置与权限')} title={t('设置与权限')} aria-haspopup="dialog" data-extension-host-focus onClick={()=>setPanel('settings')}><SlidersHorizontal/></Button></>,toolbar)}
+  {toolbar&&item?.home&&createPortal(<>{directory&&advanced&&<Button size="sm" variant="outline" onClick={()=>setAdvanced(false)}>{t('返回')+' '+item.projectContext?.resource}</Button>}{item.home.when&&<div className="extension-entry-context" title={t('入口项目仅用于页面可用条件；业务操作由扩展选择项目并请求授权。')}><span>{t('入口项目')}</span><ProjectPicker projects={projects} value={projectId} onChange={id=>void setContext(id)} disabled={false}/></div>}<Button variant="ghost" size="icon" aria-label={t('设置与权限')} title={t('设置与权限')} aria-haspopup="dialog" data-extension-host-focus onClick={()=>setPanel('settings')}><SlidersHorizontal/></Button></>,toolbar)}
   {usable&&item.home?.available!==false
-   ? <ExtensionSurface key={pageVersion} extensionId={item.manifest.id} revision={item.active} projectId={projectId} locale={locale} visible={visible&&!panel} onSettings={()=>setPanel('settings')}/>
+   ? directory&&!advanced?<ProjectResources key={pageVersion} item={item} tasks={tasks} openTask={openTask} projects={projects} openProject={openProject} newTask={newTask}
+       createProject={createProject} advanced={id=>{setProject(id);setAdvanced(true)}} settings={()=>setPanel('settings')}/>:
+     <ExtensionSurface key={pageVersion} extensionId={item.manifest.id} revision={item.active} projectId={projectId} locale={locale} visible={visible&&!panel} onSettings={()=>setPanel('settings')}/>
    : loading||(!selected&&!error)
      ? <p role="status" className="extension-nav-empty">{t('正在加载…')}</p>
      : <WorkforceDirectoryEmpty Icon={Puzzle} title={t(error?'暂时无法读取扩展。':usable?'此入口暂不可用':'此扩展入口已不可用')} description={error||t(usable?'当前项目或扩展状态尚未满足使用条件。可选择入口项目，或查看设置与权限。':'扩展可能已停用、卸载或移除页面。可在技能与扩展中查看；不会自动打开其他业务。')}>

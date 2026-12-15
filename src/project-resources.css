@@ -1,0 +1,81 @@
+[data-project-resources]{container:resources / inline-size;flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;color:var(--text)}
+.resource-shell{max-width:1020px;margin-inline:auto;padding:32px 4.5% 48px;font-size:14px}
+.resource-title,.resource-heading,.resource-tools,.resource-project,.resource-actions,.resource-name,.resource-unavailable>div,.resource-record,.resource-feedback,.resource-message{display:flex;align-items:center;gap:12px;min-width:0}
+.resource-title{margin-bottom:20px}
+.resource-title h1{font-weight:650;font-size:22px;line-height:1.35;margin-right:auto}
+.resource-feedback{color:var(--green-text);font-size:13px;gap:6px;overflow-wrap:anywhere}
+.resource-feedback svg,.resource-unavailable svg,.resource-message svg,.resource-jump svg,.resource-resume svg,.resource-search svg{width:16px;height:16px;flex:none}
+.resource-tools,.resource-heading,.resource-project,.resource-record,.resource-unavailable>div{justify-content:space-between}
+.resource-tools{margin-bottom:22px}
+.resource-tools [role=group]{display:flex;align-items:center;border-radius:var(--radius-list);padding:3px;background:var(--hover);gap:2px}
+.resource-tools [aria-pressed]{color:var(--secondary);border-radius:var(--radius-control);font-size:13px;padding-inline:12px;gap:8px}
+.resource-tools [aria-pressed=true]{background:var(--raised);color:var(--text);box-shadow:0 1px 3px var(--border)}
+.resource-tools [aria-pressed] span{font-variant-numeric:tabular-nums;font-size:12px}
+.resource-search{position:relative;flex:0 1 248px;min-width:0}
+.resource-search svg{position:absolute;inset:50% auto auto 10px;transform:translateY(-50%);color:var(--secondary);pointer-events:none}
+.resource-search input{padding-left:34px;font-size:13px;background:var(--raised)}
+.resource-search input::placeholder{color:var(--secondary)}
+.resource-group{background:var(--raised);border:1px solid var(--border);border-radius:var(--radius-card);margin-bottom:16px;padding:0 20px}
+.resource-heading{padding:18px 0}
+.resource-name>svg{background:var(--blue-bg);color:var(--blue-text);width:38px;height:38px;padding:9px;flex:none;border-radius:var(--radius-list)}
+.resource-name>div,.resource-project-main{min-width:0}
+.resource-name h2,.resource-unavailable h2{font-weight:600;font-size:16px;line-height:1.4}
+.resource-name code{display:block;font-size:12px;margin-top:2px;color:var(--secondary)}
+.resource-help,.resource-meta,.resource-path,.resource-fixed span{color:var(--secondary);font-size:13px;line-height:1.55}
+.resource-help{padding:0 0 18px 50px;margin-top:-6px}
+.resource-project{padding:16px 0 16px 50px;border-top:1px solid var(--border-soft)}
+.resource-jump,.resource-resume{display:flex;align-items:center;gap:7px;max-width:100%;cursor:pointer;border-radius:var(--radius-xs);text-align:left}
+.resource-jump strong{font-size:14px;font-weight:550}
+.resource-jump svg:last-child{width:14px;height:14px;color:var(--secondary)}
+.resource-resume,.resource-path{font-size:12px;line-height:20px;margin-top:5px;color:var(--secondary)}
+.resource-resume span:nth-child(2){flex:none}
+.resource-resume svg{height:14px}
+.resource-name h2,.resource-name code,.resource-jump strong,.resource-resume span:last-child,.resource-path,.resource-unavailable strong{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.resource-path{display:block;padding-left:23px}
+.resource-jump:hover,.resource-resume:hover{color:var(--blue-text);text-decoration:underline;text-underline-offset:3px}
+.resource-jump:focus-visible,.resource-resume:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.resource-actions{gap:8px;flex:none}
+.resource-actions button,.resource-tools button,.resource-title button{white-space:nowrap}
+.resource-empty{display:grid;justify-items:center;gap:12px;padding:48px 10px;color:var(--secondary);text-align:center;font-size:14px}
+.resource-empty>svg{width:32px;height:32px;stroke-width:1.5}
+.resource-empty strong{color:var(--text)}
+.resource-unavailable{padding:18px 0}
+.resource-unavailable h2{display:flex;align-items:center;gap:8px;color:var(--orange-text);margin-bottom:12px}
+.resource-unavailable>div{padding-block:6px}
+.resource-fixed{background:var(--surface);padding:10px 12px;border:1px solid var(--border-soft);border-radius:var(--radius-control);overflow-wrap:anywhere}
+.resource-fixed span,.resource-record time{display:block;margin-top:2px;font-size:12px}
+.resource-dialog [data-slot=field]{min-width:0}
+.resource-dialog select{font-size:14px;text-overflow:ellipsis}
+.resource-dialog button{white-space:nowrap}
+.resource-message{background:var(--blue-bg);color:var(--text);font-size:13px;align-items:flex-start;line-height:1.6;border-radius:var(--radius-control);padding:12px}
+.resource-message svg{margin-top:2px;color:var(--blue-text)}
+.resource-message[role=alert]{background:var(--orange-bg);align-items:center;justify-content:space-between}
+.resource-log{max-height:55dvh;overflow:auto;font-size:14px}
+.resource-record{padding:12px 4px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.resource-record+.resource-record{border-top:1px solid var(--border-soft)}
+@container resources (max-width:680px){
+ .resource-shell{padding:20px 16px}
+ .resource-tools,.resource-project{align-items:stretch;flex-direction:column}
+ .resource-tools [role=group]{align-self:start}
+ .resource-search{flex:auto}
+ .resource-project{padding-left:0}
+ .resource-heading{flex-wrap:wrap}
+ .resource-actions{flex-wrap:wrap;max-width:100%}
+ .resource-help{padding-left:0;margin-top:0}
+ .resource-group{padding-inline:14px}
+ .resource-title{flex-wrap:wrap}
+ .resource-feedback{order:3;width:100%}
+}
+@container resources (max-width:420px){
+ .resource-tools [aria-pressed]{padding-inline:8px;gap:4px}
+ .resource-heading{align-items:start;flex-direction:column}
+ .resource-shell{padding-inline:12px}
+ .resource-title h1{font-size:19px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .resource-shell button:active:not(:disabled),.resource-dialog button:active:not(:disabled){transform:scale(.98)}
+}
+@layer utilities{
+ :is(.resource-shell,.resource-dialog) :is(button,input,select){transition-property:transform,opacity!important}
+ @media(prefers-reduced-motion:reduce){:is(.resource-shell,.resource-dialog) :is(button,input,select){transition:none!important}}
+}

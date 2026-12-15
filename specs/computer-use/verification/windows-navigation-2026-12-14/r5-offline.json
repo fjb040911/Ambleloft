@@ -1,0 +1,196 @@
+{
+  "driverSha256": "0d3fb4ae9a1bc4747ffd97362cd81183801d4024fdf622052ad51b90e5e6cd98",
+  "nativeHostSha256": "0e01ccccd4efca0dbbea850389ecfa7a6aeaa853b0313b4a78ee903bd295395e",
+  "type": "offline-driver",
+  "attempts": 1,
+  "checkedBefore": false,
+  "checkedAfter": true,
+  "applyMs": 11512,
+  "events": [
+    {
+      "source": "driver",
+      "segment": "transport.total",
+      "ms": 2000.58,
+      "op": "activate"
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.nativeTree",
+      "ms": 24.99
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.screenshot",
+      "ms": 254.2
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.mcpTool",
+      "ms": 391.87
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.hostThroughProjection",
+      "ms": 455.8
+    },
+    {
+      "source": "driver",
+      "segment": "transport.total",
+      "ms": 462.78,
+      "op": "observe"
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.decode",
+      "ms": 1.67,
+      "semanticOnly": false
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.ocrPolicy",
+      "ms": 0.02,
+      "usesWords": false
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.total",
+      "ms": 474.32,
+      "semanticOnly": false
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.nativeTree",
+      "ms": 25.4
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.screenshot",
+      "ms": 21.52
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.mcpTool",
+      "ms": 92.36
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.hostThroughProjection",
+      "ms": 146.13
+    },
+    {
+      "source": "driver",
+      "segment": "transport.total",
+      "ms": 152.88,
+      "op": "observe"
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.decode",
+      "ms": 1.32,
+      "semanticOnly": true
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.total",
+      "ms": 156.7,
+      "semanticOnly": true
+    },
+    {
+      "source": "driver",
+      "segment": "apply.selector",
+      "kind": "semantic"
+    },
+    {
+      "source": "host",
+      "segment": "click.vendorConsent",
+      "ms": 10591.93
+    },
+    {
+      "source": "host",
+      "segment": "click.hitScreenshot",
+      "ms": 30
+    },
+    {
+      "source": "driver",
+      "segment": "transport.toReady",
+      "ms": 10713.55,
+      "op": "click"
+    },
+    {
+      "source": "host",
+      "segment": "click.guardAndCommit",
+      "ms": 67.6
+    },
+    {
+      "source": "host",
+      "segment": "click.native",
+      "ms": 570.84
+    },
+    {
+      "source": "driver",
+      "segment": "transport.total",
+      "ms": 11353.79,
+      "op": "click"
+    },
+    {
+      "source": "driver",
+      "segment": "transport.readyToSent",
+      "ms": 641.02,
+      "op": "click"
+    },
+    {
+      "source": "host",
+      "segment": "click.mcpTool",
+      "ms": 11353.11
+    },
+    {
+      "source": "harness",
+      "segment": "post.settle",
+      "ms": 685.24
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.nativeTree",
+      "ms": 41.45
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.screenshot",
+      "ms": 26.37
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.mcpTool",
+      "ms": 105.75
+    },
+    {
+      "source": "host",
+      "segment": "snapshot.hostThroughProjection",
+      "ms": 207.63
+    },
+    {
+      "source": "driver",
+      "segment": "transport.total",
+      "ms": 214.77,
+      "op": "observe"
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.decode",
+      "ms": 1.43,
+      "semanticOnly": false
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.ocrPolicy",
+      "ms": 0.01,
+      "usesWords": false
+    },
+    {
+      "source": "driver",
+      "segment": "snapshot.total",
+      "ms": 216.93,
+      "semanticOnly": false
+    }
+  ]
+}

@@ -30,7 +30,9 @@ function TurnProgressContent({turn,status,duration,onToggle,paused=false,...inpu
  // the empty live activity slot must not reserve a row above it.
  const directReply=turn.final?.agentRole==='conversation'&&turn.messages.length===1&&!turn.tools.length&&!turn.plan&&!turn.user.historyTrace
   &&!inputs.requests?.length&&!inputs.nativePending?.length;
- const live=turn.active&&!directReply;
+ // A published result has its own visible progress and interaction surface.
+ // Keep the trace available without auto-expanding it above a streaming answer.
+ const live=turn.active&&!directReply&&(!turn.hasSurface||hasFailure||paused);
  const defaultExpanded=live||turn.outcome==='failed';
  const [chosenExpanded,setExpanded]=useProcessDisclosure('turn-progress',defaultExpanded);
  const historyToggled=useRef(false);

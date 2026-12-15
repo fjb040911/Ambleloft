@@ -1,0 +1,30 @@
+{
+  "environment": "win-agent / High / Windows-MCP 0.9.1 / isolated test copy",
+  "offline": {
+    "modelRequests": 0,
+    "v2": {
+      "wizard": {"completed":0, "attempted":2, "dispatched":0, "ms":[3231,3283]},
+      "windows": {"stale":"STALE_DESKTOP_REF", "staleMs":345, "freshHoverMs":2191},
+      "dialog": {"surface":"popup", "observationMs":250, "dispatched":0}
+    },
+    "v3": {
+      "remoteSummarySha256":"3dd5b50903e65339681984d0992bb3bc6191c3a837e7593e00a662fc9a4a5dba",
+      "display":[
+        {"wording":"中展开", "checked":[0,1,0], "fields":5, "charset":"Unicode", "group":"全部", "dispatches":1, "ms":7500},
+        {"wording":"里显示", "checked":[0,1,0], "fields":5, "charset":"Unicode", "group":"全部", "dispatches":1, "ms":7346}
+      ],
+      "wizard":{"completed":0, "attempted":2, "dispatched":0, "ms":[3257,3284], "selectionChanged":false},
+      "windows":{"stale":"STALE_DESKTOP_REF", "staleMs":331, "freshHoverMs":2303},
+      "dialog":{"surface":"popup", "observationMs":248, "dispatched":0, "parentRecovered":true}
+    }
+  },
+  "ordinaryChat": {
+    "version":"v3", "protocol":"Responses", "model":"glm-5.4",
+    "remoteSummarySha256":"6bc5ac56093527a93434397d19a2239016e84d231543fb47244f15966c4efbac",
+    "images":0, "approvals":0, "takeovers":0, "http200":9,
+    "trials":[
+      {"wording":"中展开","checked":[0,1,0],"fields":[0,5,0],"answer":["Unicode","全部"],"independent":["Unicode","全部"],"dispatches":1,"ms":22183,"requests":4,"toolsMs":[["open",3197],["navigate",2368]]},
+      {"wording":"里显示","checked":[0,1,0],"fields":[0,5,0],"answer":["Unicode","全部"],"independent":["Unicode","全部"],"dispatches":1,"ms":31028,"requests":5,"toolsMs":[["open",3198],["navigate",2427],["observe",493]]}
+    ]
+  }
+}

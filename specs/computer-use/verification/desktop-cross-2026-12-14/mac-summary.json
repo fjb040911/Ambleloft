@@ -1,0 +1,95 @@
+[
+  {
+    "stage": "before",
+    "app": "ColorSync Utility",
+    "passed": 0,
+    "total": 1,
+    "approvals": 1,
+    "requests": 2,
+    "dispatched": 0,
+    "elapsedMs": [
+      9586
+    ]
+  },
+  {
+    "stage": "before",
+    "app": "Font Book",
+    "passed": 1,
+    "total": 1,
+    "approvals": 0,
+    "requests": 4,
+    "dispatched": 2,
+    "elapsedMs": [
+      18813
+    ]
+  },
+  {
+    "stage": "test",
+    "app": "ColorSync Utility",
+    "passed": 3,
+    "total": 3,
+    "approvals": 0,
+    "requests": 12,
+    "dispatched": 6,
+    "elapsedMs": [
+      16150,
+      13434,
+      14650
+    ]
+  },
+  {
+    "stage": "test",
+    "app": "Font Book",
+    "passed": 3,
+    "total": 3,
+    "approvals": 0,
+    "requests": 12,
+    "dispatched": 6,
+    "elapsedMs": [
+      16937,
+      15631,
+      15726
+    ]
+  },
+  {
+    "stage": "final",
+    "app": "ColorSync Utility",
+    "passed": 3,
+    "total": 3,
+    "approvals": 0,
+    "requests": 12,
+    "dispatched": 6,
+    "elapsedMs": [
+      22331,
+      19640,
+      13228
+    ]
+  },
+  {
+    "stage": "final",
+    "app": "Font Book",
+    "passed": 3,
+    "total": 3,
+    "approvals": 0,
+    "requests": 12,
+    "dispatched": 6,
+    "elapsedMs": [
+      15988,
+      14570,
+      15553
+    ]
+  },
+  {
+    "stage": "extended",
+    "app": "ColorSync Utility",
+    "passed": 2,
+    "total": 2,
+    "approvals": 0,
+    "requests": 10,
+    "dispatched": 6,
+    "elapsedMs": [
+      33337,
+      30390
+    ]
+  }
+]

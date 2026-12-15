@@ -425,6 +425,54 @@ extension NativeWindow {
         return queue.count<1000 ? found:nil
     }
 
+    // Prefer the scroll bar belonging to the hit scroll area. A failed AX
+    // dispatch is never followed by a wheel event for the same operation.
+    func scrollAction(at point:CGPoint,down:Bool)->(AXUIElement,()->Bool)? {
+        var hit:AXUIElement?
+        guard AXUIElementCopyElementAtPosition(appElement,Float(point.x),Float(point.y),&hit) == .success else{return nil}
+        for _ in 0..<16 {
+            guard let element=hit,!CFEqual(element,ax),let window=Self.attribute(element,kAXWindowAttribute),CFEqual(window,ax) else{return nil}
+            if Self.attribute(element,kAXRoleAttribute) as? String == kAXScrollAreaRole {
+                guard let raw=Self.attribute(element,kAXVerticalScrollBarAttribute),CFGetTypeID(raw)==AXUIElementGetTypeID() else{return nil}
+                let bar=raw as! AXUIElement
+                guard Self.attribute(bar,kAXRoleAttribute) as? String==kAXScrollBarRole,
+                      let ownerWindow=Self.attribute(bar,kAXWindowAttribute),CFEqual(ownerWindow,ax) else{return nil}
+                var names:CFArray?
+                guard AXUIElementCopyActionNames(bar,&names) == .success,let actions=names as? [String] else{return nil}
+                for action in down ? ["AXIncrementPage","AXIncrement"] : ["AXDecrementPage","AXDecrement"] {
+                    if actions.contains(action){
+                        return (bar,{AXUIElementPerformAction(bar,action as CFString) == .success})
+                    }
+                }
+                // Some AppKit scrollers expose only a normalized, writable
+                // value. Bound the step by the visible fraction of the document.
+                var writable=DarwinBoolean(false)
+                guard AXUIElementIsAttributeSettable(bar,kAXValueAttribute as CFString,&writable) == .success,writable.boolValue,
+                      let old=(Self.attribute(bar,kAXValueAttribute) as? NSNumber)?.doubleValue,(0...1).contains(old),
+                      let area=box(element),area.contains(point),area.height>0,
+                      let children=Self.attribute(element,kAXContentsAttribute) as? [AXUIElement],
+                      children.count==1,let document=box(children[0]),document.height>area.height else{return nil}
+                let range=document.height-area.height
+                let minValue=Self.attribute(bar,kAXMinValueAttribute) as? NSNumber
+                let maxValue=Self.attribute(bar,kAXMaxValueAttribute) as? NSNumber
+                // AppKit can omit both limits. In that case confirm the
+                // normalized position independently against the document.
+                guard (minValue?.doubleValue==0 && maxValue?.doubleValue==1) ||
+                    (minValue==nil && maxValue==nil && abs(area.minY-document.minY-old*range)<=4) else{return nil}
+                let step=min(0.1,0.55*area.height/range)
+                let value=max(0,min(1,old+(down ? step : -step)))
+                guard value != old else{return nil}
+                return (bar,{
+                    guard (Self.attribute(bar,kAXValueAttribute) as? NSNumber)?.doubleValue==old else{return false}
+                    return AXUIElementSetAttributeValue(bar,kAXValueAttribute as CFString,NSNumber(value:value)) == .success
+                })
+            }
+            guard let parent=Self.attribute(element,kAXParentAttribute),CFGetTypeID(parent)==AXUIElementGetTypeID() else{return nil}
+            hit=(parent as! AXUIElement)
+        }
+        return nil
+    }
+
     func pointChecks(_ point:CGPoint)->[String:String] {
         var hit:AXUIElement?
         let result=AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit)
@@ -449,7 +497,10 @@ extension NativeWindow {
     @available(macOS 14.0, *)
     @MainActor func dispatch(_ op:[String:String], host:pid_t, frame:WindowFrame, focus:AXUIElement?, capturedCanvas:Bool, returnGuard:(() async throws -> Bool)? = nil, listText:AXUIElement? = nil, recordHit:(([String:String])->Void)? = nil) async throws -> Bool {
         let scroll=op["action"]=="scrollDown" || op["action"]=="scrollUp"
-        let mouse=op["action"]=="selectListText" || scroll || op["action"]=="point" || op["action"]=="doublePoint"
+        let mouse=scroll || ["selectListText","point","doublePoint","rightPoint","hoverPoint","dragPoint"].contains(op["action"])
+        let navigation=op["action"]=="pressKey"
+        let codes:[String:CGKeyCode]=["find":3,"tab":48,"pageUp":116,"pageDown":121,"up":126,"down":125,"left":123,"right":124]
+        if navigation && (codes[op["key"] ?? ""] == nil || capturedCanvas || isCanvasTerminal || terminalInputFocus != nil || focus == nil){return false}
         if mouse {
             guard let target=NSRunningApplication(processIdentifier:owner),stillSelected(host) else{throw PointFailure.window}
             func ready()->Bool{
@@ -474,15 +525,28 @@ extension NativeWindow {
               let focused=Self.attribute(appElement,kAXFocusedWindowAttribute),CFEqual(focused,ax) else{return false}
         let text=op["value"] ?? ""
         let canvas = !mouse && capturedCanvas && (isCanvasTerminal || terminalInputFocus != nil)
-        var point=CGPoint.zero
+        var point=CGPoint.zero,route=[CGPoint]()
         if mouse {
             guard let x=Int(op["x"] ?? ""),let y=Int(op["y"] ?? ""),x>=0,y>=0,x<frame.image.width,y<frame.image.height else{return false}
             let fresh=try await WindowFrame.capture(self)
             guard fresh.bounds==frame.bounds,let patch=frame.patch(x,y),patch==fresh.patch(x,y) else{throw PointFailure.pixels}
             point=CGPoint(x:frame.bounds.minX+(CGFloat(x)+0.5)*frame.bounds.width/CGFloat(frame.image.width),
                           y:frame.bounds.minY+(CGFloat(y)+0.5)*frame.bounds.height/CGFloat(frame.image.height))
+            if op["action"]=="dragPoint" {
+                guard let u=Int(op["x2"] ?? ""),let v=Int(op["y2"] ?? ""),u>=0,v>=0,u<frame.image.width,v<frame.image.height,
+                      let patch2=frame.patch(u,v),patch2==fresh.patch(u,v) else{throw PointFailure.pixels}
+                for step in 1...20 {
+                    let dx=CGFloat(x)+CGFloat(u-x)*CGFloat(step)/20+0.5
+                    let dy=CGFloat(y)+CGFloat(v-y)*CGFloat(step)/20+0.5
+                    let p=CGPoint(x:frame.bounds.minX+dx*frame.bounds.width/CGFloat(frame.image.width),
+                                  y:frame.bounds.minY+dy*frame.bounds.height/CGFloat(frame.image.height))
+                    let hit=pointChecks(p)
+                    guard hit["mouseWindow"]=="target",hit["accessibilityWindow"]=="target" else{throw PointFailure.mouseHit}
+                    route.append(p)
+                }
+            }
         } else {
-            guard op["action"]=="enter" || (op["action"]=="typeText" && !text.isEmpty && text.utf16.count<=256 &&
+            guard navigation || op["action"]=="enter" || (op["action"]=="typeText" && !text.isEmpty && text.utf16.count<=256 &&
                 !text.unicodeScalars.contains(where:{CharacterSet.controlCharacters.union(.newlines).contains($0)})),
                 !IsSecureEventInputEnabled(),canvas || focus != nil else{return false}
         }
@@ -537,9 +601,13 @@ extension NativeWindow {
         }
         typealias SetWindowLocation = @convention(c) (CGEvent, CGPoint) -> Void
         if scroll {
+            if let (bar,action)=scrollAction(at:point,down:op["action"]=="scrollDown"){
+                guard valid(),let win=Self.attribute(bar,kAXWindowAttribute),CFEqual(win,ax) else{return false}
+                return action()
+            }
             guard let symbol=dlsym(UnsafeMutableRawPointer(bitPattern:-2),"CGEventSetWindowLocation") else{throw PointFailure.unavailable}
             let delta=Int32(min(400,max(40,frame.bounds.height*0.45)))
-            let event=CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,
+            let event=CGEvent(scrollWheelEvent2Source:CGEventSource(stateID:.hidSystemState),units:.pixel,wheelCount:1,
                               wheel1:op["action"]=="scrollDown" ? -delta : delta,wheel2:0,wheel3:0)
             event?.location=point
             event?.setIntegerValueField(.mouseEventWindowUnderMousePointer,value:Int64(id))
@@ -553,10 +621,23 @@ extension NativeWindow {
             let setLocation=unsafeBitCast(symbol,to:SetWindowLocation.self)
             let count=op["action"]=="doublePoint" ? 2:1
             for index in 1...count {
-                let events:[NSEvent.EventType]=[.leftMouseDown,.leftMouseUp]
+                var events:[NSEvent.EventType]=[.leftMouseDown,.leftMouseUp]
+                if op["action"]=="rightPoint"{events=[.rightMouseDown,.rightMouseUp]}
+                if op["action"]=="hoverPoint"{events=[.mouseMoved]}
+                if !route.isEmpty{events.insert(contentsOf:Array(repeating:.leftMouseDragged,count:route.count),at:1)}
+                var held=false
+                defer {
+                    if held,let event=CGEvent(mouseEventSource:nil,mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left){
+                        event.setIntegerValueField(.mouseEventWindowUnderMousePointer,value:Int64(id))
+                        event.postToPid(owner)
+                    }
+                }
                 for kind in events {
+                    if kind == .leftMouseDragged {point=route.removeFirst()}
                     let location=NSPoint(x:point.x-frame.bounds.minX,y:frame.bounds.maxY-point.y)
-                    let event=NSEvent.mouseEvent(with:kind,location:location,modifierFlags:[],
+                    let event=kind == .mouseMoved ?
+                        CGEvent(mouseEventSource:CGEventSource(stateID:.hidSystemState),mouseType:.mouseMoved,mouseCursorPosition:point,mouseButton:.left) :
+                        NSEvent.mouseEvent(with:kind,location:location,modifierFlags:[],
                         timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:Int(id),context:nil,
                         eventNumber:0,clickCount:index,pressure:kind == .leftMouseDown ? 1:0)?.cgEvent
                     event?.location=point
@@ -564,8 +645,21 @@ extension NativeWindow {
                     event?.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent,value:Int64(id))
                     if let event {setLocation(event,CGPoint(x:point.x-frame.bounds.minX,y:point.y-frame.bounds.minY))}
                     try post(event)
+                    if !route.isEmpty && kind == .leftMouseDown{held=true}
+                    if kind == .leftMouseUp{held=false}
+                    if kind == .leftMouseDragged{try await Task.sleep(nanoseconds:10_000_000)}
                 }
             }
+        } else if navigation,let code=codes[op["key"] ?? ""] {
+            let flags:NSEvent.ModifierFlags=op["key"]=="find" ? .command : []
+            let characters:[CGKeyCode:String]=[3:"f",48:"\t",116:"\u{F72C}",121:"\u{F72D}",126:"\u{F700}",125:"\u{F701}",123:"\u{F702}",124:"\u{F703}"]
+            guard let chars=characters[code] else{return false}
+            func keyEvent(_ kind:NSEvent.EventType)->CGEvent? {
+                NSEvent.keyEvent(with:kind,location:.zero,modifierFlags:flags,timestamp:ProcessInfo.processInfo.systemUptime,
+                    windowNumber:Int(id),context:nil,characters:chars,charactersIgnoringModifiers:chars,isARepeat:false,keyCode:code)?.cgEvent
+            }
+            guard let down=keyEvent(.keyDown),let up=keyEvent(.keyUp),valid() else{return false}
+            down.postToPid(owner);up.postToPid(owner)
         } else if op["action"]=="enter" {
             for down in [true,false]{try post(CGEvent(keyboardEventSource:nil,virtualKey:36,keyDown:down))}
         } else {
@@ -577,6 +671,11 @@ extension NativeWindow {
                     try post(event)
                 }
             }
+        }
+        // The helper exits after replying. Give asynchronous PID-targeted
+        // events a delivery window; only the caller's readback proves a change.
+        if navigation || scroll || op["action"]=="hoverPoint" {
+            try await Task.sleep(nanoseconds:80_000_000)
         }
         return true
     }

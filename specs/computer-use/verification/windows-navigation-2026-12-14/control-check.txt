@@ -1,0 +1,8 @@
+PASS prompt disabled at 0 and present at 10
+PASS begin _pressed True PHYSICAL_INPUT_HELD
+PASS begin _mouse_down True PHYSICAL_INPUT_HELD
+PASS begin _state user USER_CONTROL
+PASS begin _fast_pending True CONTROL_UNAVAILABLE
+PASS begin _fast_takeover True CONTROL_UNAVAILABLE
+PASS checkpoint _fast_takeover True CONTROL_PREEMPTED
+PASS checkpoint _generation 3 CONTROL_PREEMPTED

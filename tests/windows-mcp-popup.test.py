@@ -7,6 +7,184 @@ from unittest.mock import Mock, AsyncMock
 
 
 class PopupTest(unittest.TestCase):
+    def test_only_known_wrapped_desktop_errors_are_classified(self):
+        source = Path(__file__).resolve().parents[1] / "core/computer-use/native/windows_mcp_host.py"
+        node = next(n for n in ast.parse(source.read_text(encoding="utf8")).body
+                    if getattr(n, "name", "") == "unavailable_desktop")
+        env = {}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), "exec"), env)
+        error = RuntimeError("Connection failed")
+        self.assertFalse(env["unavailable_desktop"](error))
+        error.__cause__ = RuntimeError("No active interactive desktop for physical input control")
+        self.assertTrue(env["unavailable_desktop"](error))
+
+    def test_radio_evidence_requires_exact_hit_and_respects_group_boundaries(self):
+        source = Path(__file__).resolve().parents[1] / "core/computer-use/native/windows_mcp_host.py"
+        methods = [n for n in ast.parse(source.read_text(encoding="utf8")).body
+                   if getattr(n, "name", "") in ("radio_group", "radio_evidence")]
+        client, gui = Mock(), Mock()
+        uia = client.instance.return_value.IUIAutomation
+        nodes = uia.ElementFromHandle.return_value.FindAll.return_value
+        elements = [SimpleNamespace(CurrentName="Choice", CurrentNativeWindowHandle=i,
+                    CurrentBoundingRectangle=SimpleNamespace(left=0, top=i*20, right=40, bottom=i*20+10),
+                    CurrentControlType=50013, CurrentIsPassword=False, CurrentProcessId=42,
+                    CurrentIsOffscreen=False, CurrentIsEnabled=True,
+                    GetCurrentPropertyValue={30036:True, 30079:state}.get)
+                    for i,state in enumerate([True,False,None],1)]
+        nodes.Length = len(elements)
+        nodes.GetElement.side_effect = elements.__getitem__
+        uia.CompareElements.return_value = True
+        gui.GetClassName.return_value = "Button"
+        gui.GetAncestor.return_value = 77
+        gui.GetParent.return_value = 9
+        gui.GetWindowLong.side_effect = lambda hwnd, _: 9 if hwnd == 2 else 0x20009
+        gui.GetWindow.side_effect = lambda hwnd, _: hwnd-1
+        env = dict(pid=lambda _:42, gui=gui, owns=lambda *_:True, _AutomationClient=client)
+        exec(compile(ast.Module(body=methods, type_ignores=[]), str(source), "exec"), env)
+        def read(blocked=()):
+            return env["radio_evidence"](77, [0,0,90,100], blocked)
+        rows = read()
+        self.assertEqual([r["group"] for r in rows], [1,1,2])
+        self.assertEqual([r.get("selected") for r in rows], [True,False,None])
+        self.assertEqual(len(read([(0,20,4,26)])),2)
+        elements[1].CurrentIsPassword = True
+        elements[2].CurrentProcessId = 43
+        self.assertEqual(len(read()),1)
+        uia.CompareElements.return_value = False
+        self.assertEqual(read(),[])
+
+    def test_selection_evidence_needs_matching_live_control_and_boolean_pattern(self):
+        source = Path(__file__).resolve().parents[1] / "core/computer-use/native/windows_mcp_host.py"
+        methods = [n for n in ast.parse(source.read_text(encoding="utf8")).body
+                   if getattr(n, "name", "") == "selection_state"]
+        element = SimpleNamespace(CurrentProcessId=12, CurrentName="History", CurrentControlType=50019,
+                                  CurrentIsOffscreen=False, CurrentIsPassword=False)
+        client = Mock()
+        client.instance.return_value.IUIAutomation.ElementFromPoint.return_value = element
+        env = {"require": self.assertTrue, "pid": lambda _: 12, "_AutomationClient": client}
+        exec(compile(ast.Module(body=methods, type_ignores=[]), str(source), "exec"), env)
+        def read():
+            return env["selection_state"](77, (2, 3), "History", 50019)
+        props = {30036: True, 30079: False}
+        element.GetCurrentPropertyValue = props.get
+        self.assertIs(read(), False)
+        props[30079] = True
+        self.assertIs(read(), True)
+        for field, bad in (("CurrentProcessId", 13), ("CurrentName", "Other"), ("CurrentControlType", 50007),
+                           ("CurrentIsOffscreen", True), ("CurrentIsPassword", True)):
+            old = getattr(element, field)
+            setattr(element, field, bad)
+            with self.assertRaises(AssertionError):
+                read()
+            setattr(element, field, old)
+        for key, bad in ((30079, 1), (30036, False)):
+            props[key] = bad
+            with self.assertRaises(AssertionError):
+                read()
+            props[key] = True
+
+    def test_scoped_consent_preserves_control_and_restores_on_failure(self):
+        import asyncio
+        source = Path(__file__).resolve().parents[1] / "core/computer-use/native/windows_mcp_host.py"
+        methods = [n for n in ast.parse(source.read_text(encoding="utf8")).body
+                   if getattr(n, "name", "") in ("control_ready", "call_input")]
+        env = {}
+        exec(compile(ast.Module(body=methods, type_ignores=[]), str(source), "exec"), env)
+        owner = SimpleNamespace(enabled=True, consent_countdown_seconds=10, _last_physical_event=0,
+                                _pressed=set(), _mouse_down=set(), _stop=Mock(), _emergency=False,
+                                _declined=False, _fast_pending=False, _fast_takeover=False,
+                                status=lambda: {"state": "ready"})
+        owner._stop.is_set.return_value = False
+        for stamp in (None, 0):
+            async def call(name, args):
+                self.assertTrue(owner.enabled)
+                self.assertEqual(owner.consent_countdown_seconds, 10 if stamp is None else 0)
+                raise RuntimeError()
+            with self.assertRaises(RuntimeError):
+                asyncio.run(env["call_input"](SimpleNamespace(call_tool=call), owner, stamp, "Click", {}))
+            self.assertEqual(owner.consent_countdown_seconds, 10)
+        self.assertTrue(env["control_ready"](owner, 0))
+        for field in ("_fast_pending", "_fast_takeover", "_emergency", "_declined", "_pressed", "_mouse_down"):
+            setattr(owner, field, True)
+            self.assertFalse(env["control_ready"](owner, 0))
+            setattr(owner, field, False)
+        owner._last_physical_event = 1
+        self.assertFalse(env["control_ready"](owner, 0))
+
+    def test_input_after_ready_blocks_native_click_even_when_idle_again(self):
+        import hashlib
+        source = Path(__file__).resolve().parents[1] / "core/computer-use/native/windows_mcp_host.py"
+        tree = ast.parse(source.read_text(encoding="utf8"))
+        methods = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                   and n.name in ("control_ready", "check_input", "guarded_click", "guarded_pointer", "box")]
+        # Run the production closures with a fake commit pipe and unchanged window.
+        for method in methods:
+            for i, node in enumerate(method.body):
+                if isinstance(node, ast.Nonlocal):
+                    method.body[i] = ast.copy_location(ast.Global(node.names), node)
+        owner = SimpleNamespace(enabled=True, consent_countdown_seconds=10, _last_physical_event=0,
+                                _pressed=set(), _mouse_down=set(), _stop=Mock(), _emergency=False,
+                                _declined=False, _fast_pending=False, _fast_takeover=False,
+                                status=lambda: {"state": "ready"})
+        owner._stop.is_set.return_value = False
+        desktop, pipe, click = Mock(), Mock(), Mock()
+        desktop.get_screenshot.return_value.convert.return_value.tobytes.return_value = b"same"
+        identity = [12, 42, 8, 8, "Test", [0, 0, 500, 500], 12]
+        env = dict(msg={}, owner=owner, stamp=0, interrupted=False, desktop=desktop, sys=pipe,
+                   require=self.assertTrue, click=click, hashlib=hashlib, send=Mock(),
+                   gui=Mock(GetForegroundWindow=lambda: 12), Rect=Mock(), owns=lambda *_: True,
+                   overlaps=lambda *_: False, surface=lambda _: identity,
+                   pending=({}, identity, [45, 50], hashlib.sha256(b"same").hexdigest(), None))
+        exec(compile(ast.Module(body=methods, type_ignores=[]), str(source), "exec"), env)
+
+        def commit():
+            env["send"].assert_called_once_with({"ready": True})
+            owner._last_physical_event = 1
+            return "commit"
+
+        pipe.stdin.readline.side_effect = commit
+        with self.assertRaisesRegex(ValueError, "Control interrupted"):
+            env["guarded_click"]([45, 50], "left", 1)
+        click.assert_not_called()
+        self.assertTrue(env["interrupted"])
+        self.assertIsNone(env["pending"])
+
+        # A takeover between clicks must run the original lease checkpoint
+        # and stop the second input. The controller must not retain this gate.
+        owner._last_physical_event = 0
+        lease = owner.checkpoint_current = Mock()
+        env["pending"] = ({}, identity, [45, 50], hashlib.sha256(b"same").hexdigest(), None)
+        env["msg"] = {"gesture": "doubleClick"}
+        pipe.stdin.readline.side_effect = lambda: "commit"
+        def dispatch(loc, button, clicks):
+            self.assertEqual((button, clicks), ("left", 2))
+            owner.checkpoint_current()
+            env["gui"].GetForegroundWindow = lambda: 90
+            owner.checkpoint_current()
+        click.side_effect = dispatch
+        with self.assertRaises(AssertionError):
+            env["guarded_click"]([45, 50], "left", 1)
+        self.assertEqual(lease.call_count, 2)
+        self.assertIs(owner.checkpoint_current, lease)
+
+    def test_isolated_pipe_roundtrips_non_ascii_control(self):
+        import json
+        import re
+        import subprocess
+        import sys
+        driver = Path(__file__).resolve().parents[1] / "core/computer-use/windows-mcp-driver.cjs"
+        code = driver.read_text(encoding="utf8")
+        flags = re.search(r"spawn\(python,\[(.*?),bootstrap\]", code)
+        args = ast.literal_eval("[" + flags.group(1) + "]")
+        self.assertIn("-I", args)
+        self.assertIn(("-X", "utf8"), list(zip(args, args[1:])))
+        payload = {"control": {"name": "详细视图(V)"}}
+        probe = ("# 验证" + "a"*40000 + "\nimport sys,json;print(json.dumps(json.load(sys.stdin)))").encode()
+        bootstrap = re.search(r"const bootstrap=`([^`]+)`", code).group(1).replace("${source.length}",str(len(probe)))
+        raw = subprocess.check_output([sys.executable, *args, bootstrap],
+                                      input=probe+json.dumps(payload, ensure_ascii=False).encode())
+        self.assertEqual(json.loads(raw), payload)
+
     def test_child_focus_requires_live_same_application_and_uia_agreement(self):
         source = Path(__file__).resolve().parents[1] / "core/computer-use/native/windows_mcp_host.py"
         fn = next(n for n in ast.parse(source.read_text(encoding="utf8")).body

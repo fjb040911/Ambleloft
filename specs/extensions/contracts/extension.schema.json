@@ -110,6 +110,20 @@
     "contributes": {
       "type": "object",
       "properties": {
+        "projectContext": {
+          "type": "object", "additionalProperties": false,
+          "required": ["title","resource","activity","page","directory","status","link","unlink"],
+          "properties": {
+            "title":{"type":"string","minLength":1,"maxLength":32},
+            "resource":{"type":"string","minLength":1,"maxLength":32},
+            "activity":{"type":"string","minLength":1,"maxLength":32},
+            "page":{"type":"string","minLength":1,"maxLength":32},
+            "directory":{"type":"string","minLength":1,"maxLength":160},
+            "status":{"type":"string","minLength":1,"maxLength":160},
+            "link":{"type":"string","minLength":1,"maxLength":160},
+            "unlink":{"type":"string","minLength":1,"maxLength":160}
+          }
+        },
         "connectorSettings": {
           "type": "object",
           "additionalProperties": false,
@@ -547,6 +561,20 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
+        },
+        "discovery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["summary"],
+          "properties": {
+            "summary": {"type": "string", "minLength": 1, "maxLength": 160},
+            "examples": {
+              "type": "array",
+              "maxItems": 4,
+              "uniqueItems": true,
+              "items": {"type": "string", "minLength": 1, "maxLength": 100}
+            }
+          }
         },
         "handler": {
           "type": "string",

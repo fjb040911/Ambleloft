@@ -13,7 +13,7 @@ import {MessageScrollerProvider,MessageScrollerItem} from './components/ui/messa
 import PendingMessage from './PendingMessage';
 import type {CenterRequest} from './SkillExtensionCenter';
 import AboutDialog from './AboutDialog';
-import SshProjectStatus from './SshProjectStatus';
+import ProjectContextBar from './ProjectContextBar';
 import {useSshConnections} from './ssh-state';
 import ProjectEditor from './ProjectEditor';
 import './new-chat.css';
@@ -92,11 +92,12 @@ function WorkspaceApp() {
   const {snapshot:extensions,loaded:extensionsLoaded,error:extensionsError}=useExtensions();
   const business=businessEntries(extensions);
   const [extensionToolbar,setExtensionToolbar]=useState<HTMLDivElement|null>(null);
+  const [advancedEntry,setAdvancedEntry]=useState(false);
   const [extensionViewId,setExtensionViewId]=useState<string|null>(typeof resumeView.extensionViewId==='string'?resumeView.extensionViewId:null);
   const extensionViews=extensions.installed.filter(item=>item.enabled).flatMap(item=>item.manifest.contributes.views||[]);
   const nativeExtension=extensions.installed.find(item=>item.manifest.id===extensionViewId);
   const extensionView=extensionViews.find(view=>view.id===extensionViewId);
-  useEffect(()=>{const open=(event:Event)=>{setExtensionViewId((event as CustomEvent<string>).detail);setSettingsOpen(false);messageTrigger.current=null;setMessagesOpen(false);setActiveGroup('extensions');setPage('extension-view');};window.addEventListener('extensions:open',open);return()=>window.removeEventListener('extensions:open',open);},[]);
+  useEffect(()=>{const open=(event:Event)=>{const target=(event as CustomEvent<string|{taskHome:string}>).detail;setAdvancedEntry(typeof target!=='string');setExtensionViewId(typeof target==='string'?target:target.taskHome);setSettingsOpen(false);messageTrigger.current=null;setMessagesOpen(false);setActiveGroup('extensions');setPage('extension-view');};window.addEventListener('extensions:open',open);return()=>window.removeEventListener('extensions:open',open);},[]);
   const [settingsOpen,setSettingsOpen]=useState(false);
   const [connectorLaunch,setConnectorLaunch]=useState<ConnectorLaunch>();
   const [settingsSection,setSettingsSection]=useState('general');
@@ -210,8 +211,9 @@ function WorkspaceApp() {
   const setSidebar=(value:boolean)=>isMobile?setOpenMobile(value):setOpen(value);
   const closeNarrowSidebar=()=>{if(isMobile)setOpenMobile(false);};
   useEffect(()=>{if(page==='plugins'||page==='extension-view')lastExtensionPage.current=page;},[page]);
-  const openBusiness=(id:string)=>{setExtensionViewId(id);setActiveGroup('extensions');setSettingsOpen(false);setMessagesOpen(false);setPage('extension-view');closeNarrowSidebar();};
+  const openBusiness=(id:string)=>{setAdvancedEntry(false);setExtensionViewId(id);setActiveGroup('extensions');setSettingsOpen(false);setMessagesOpen(false);setPage('extension-view');closeNarrowSidebar();};
   const enterExtensions=()=>{
+    setAdvancedEntry(false);
     setActiveGroup('extensions');
     if(page==='plugins'||page==='extension-view')return;
     if(lastExtensionPage.current==='plugins'){setCenterVisited(true);setPage('plugins');return;}
@@ -268,6 +270,13 @@ function WorkspaceApp() {
       selectedSkillIds:current.selectedSkillIds?.filter(skill=>!receipt?.options.selectedSkillIds?.includes(skill)),
     }));
   },composerTarget);
+  const afterCreate=useRef<{id:string;created(id:string):void}|null>(null);
+  const createForExtension=(name:string,created:(id:string)=>void)=>{
+    const id=crypto.randomUUID();
+    afterCreate.current={id,created};
+    setManagementError('');
+    setProjectEditor({id,name,path:'',description:'',createdAt:new Date().toISOString()});
+  };
   const [projectEditor, setProjectEditor] = useState<Project | null>(null);
   useEffect(()=>setManagementError(''),[projectEditor?.id]);
   const [taskEditor, setTaskEditor] = useState<NavTask | null>(null);
@@ -381,7 +390,10 @@ function WorkspaceApp() {
     const project={...projectEditor,name:projectEditor.name.trim(),path:projectEditor.path.trim()};
     if(project.type==='ssh'){if(!window.desktop?.ssh||!project.connectionId)throw new Error('请先配置 SSH 连接');project.path=(await window.desktop.ssh.validate({id:project.connectionId,path:project.path,environment:project.environment})).path;}
     await persist(state=>{if(state.projects.find(p=>p.id===project.id)?.revision!==project.revision)throw new Error('CONFLICT: 项目已更新，请重新打开编辑');return {...state,projects:state.projects.some(p=>p.id===project.id)?state.projects.map(p=>p.id===project.id?project:p):[project,...state.projects]};});
-    setProjectEditor(null);openProject(project.id);
+    setProjectEditor(null);
+    const pending=afterCreate.current;afterCreate.current=null;
+    if(pending?.id===project.id)pending.created(project.id);
+    else openProject(project.id);
   });
   const removeProject = () => manage(async()=>{
     if(!projectEditor)return;
@@ -420,9 +432,10 @@ function WorkspaceApp() {
     }
     setTaskEditor(null);setDeleteTask(false);
   });
+  const taskProject=activeGroup==='projects'&&(page==='projects'||page==='home')?(currentRun?currentRun.projectId:projectId):'';
   useEffect(() => window.desktop?.onCommand(command => {
     if (command === 'terminal') window.dispatchEvent(new CustomEvent('terminal:open'));
-    if (command === 'new-task') newTask();
+    if (command === 'new-task') newTask(taskProject);
     if (command === 'settings') navigate('settings');
     if (command === 'sidebar') toggleSidebar();
     if (command === 'add-project') void addProject();
@@ -430,7 +443,7 @@ function WorkspaceApp() {
     if (command === 'search' && document.activeElement?.closest('.terminal-panel')) { window.dispatchEvent(new Event('terminal:search')); return; }
     if (command === 'search' && document.querySelector('.app-shell:not([inert]) .file-panel-slot.is-open .file-code')) { window.dispatchEvent(new Event('file-code-find')); return; }
     if (command === 'search') document.querySelector<HTMLInputElement>('.settings-workspace input[type=search], .app-shell:not([inert]) input[type=search]')?.focus();
-  }), [ready]);
+  }), [ready,taskProject]);
 
   useEffect(()=>window.desktop?.onOpenConversation?.(ref=>{void (async()=>{try{if(ref.kind==='draft'){const version=++navigationVersion.current;const state=await window.desktop!.readWorkspace();if(version!==navigationVersion.current)return;const draft=state.tasks.find(d=>d.id===ref.recordId);if(!draft)return;if((state.revision??0)>=(workspaceRef.current.revision??0)){workspaceRef.current=state;setWorkspace(state);}if(draft.archivedAt){setTaskDetail(draft);setModal(null);setError('');return;}setError('');setComposerOptions({permission:'default',attachments:draft.attachments,selectedSkillIds:draft.selectedSkillIds,employeeId:draft.employeeId});setContinuingDraft(draft);setChoice(null);setRunId(null);setPrompt(draft.prompt);setProjectId(draft.projectId||'');navigate('home',draft.projectId||'');}else{await openExecution(ref.recordId);}}catch(error){setError((error as Error).message);}})();}),[]);
   const composerTargetModel={providerId:choice?.providerId||expertChoice?.providerId||provider?.id,model:choice?.model||expertChoice?.model||provider?.model,...composerOptions};
@@ -512,7 +525,16 @@ function WorkspaceApp() {
     if(task.draft)await persist(state=>({...state,tasks:remove?state.tasks.filter(t=>t.id!==task.id):state.tasks.map(t=>t.id===task.id?{...t,archivedAt:null,projectId:state.projects.some(p=>p.id===t.projectId)?t.projectId:null}:t)}));
     else if(window.desktop)await editRunMetadata({id:task.id,...(remove?{remove:true}:{archived:false})});
   };
-  useEffect(()=>{void window.desktop?.extensionPage?.context({projectId:projectId||null,locale:activeLocale}).catch(()=>{});},[projectId,activeLocale,workspace.revision]);
+  useEffect(()=>{
+    const system=window.matchMedia('(prefers-color-scheme: dark)');
+    const publish=()=>{
+      const theme=getComputedStyle(document.documentElement).colorScheme==='dark'?'dark':'light';
+      void window.desktop?.extensionPage?.context({projectId:projectId||null,locale:activeLocale,theme}).catch(()=>{});
+    };
+    publish();
+    system.addEventListener('change',publish);
+    return ()=>system.removeEventListener('change',publish);
+  },[projectId,activeLocale,workspace.revision,workspace.theme]);
   const currentProject=workspace.projects.find(p=>p.id===projectId);
   const fileProject=workspace.projects.find(p=>p.id===(currentRun?currentRun.projectId:projectId));
   // A retained project selection must not leak connection controls into other categories or pages.
@@ -535,8 +557,8 @@ function WorkspaceApp() {
   const openDeliveredFile=(file:import('./types').DeliveredFile)=>{setFileRequest(previous=>({scope:fileScope,path:file.path,artifactId:file.id,id:(previous?.id||0)+1}));setChangeView(null);setFilesOpen(true);};
 
   const windowsDesktop=!!window.desktop&&(window.desktop.platform??device?.platform)==='win32';
-  const windowToolbar=(<header className="toolbar"><div className="toolbar-left">{!windowsDesktop&&<><SidebarTrigger aria-controls="workspace-sidebar" aria-expanded={sidebar} aria-label={sidebar ? t("隐藏侧栏") : t("显示侧栏")}/><span className="toolbar-divider" /></>}{page==='home'&&currentRun&&currentRun.collaboration?.mode!=='discussion'&&<TaskProjectInfo connection={sshState.connections.find(c=>c.id===workspace.projects.find(p=>p.id===currentRun.projectId)?.connectionId)} loading={sshState.loading} unavailable={!!sshState.error} key={currentRun.id} project={workspace.projects.find(p=>p.id===currentRun.projectId)} cwd={currentRun.remote?.path||currentRun.cwd||''} permission={currentRun.permission||'default'} count={navTasks.filter(task=>task.projectId===currentRun.projectId).length} edit={project=>{setProjectEditor({...project});}}/>}<span className="toolbar-title" title={pageLabel}>{page==='home'&&currentRun?currentRun.title:t(pageLabel||'')}</span>{page==='extension-view'&&nativeExtension?.home&&<div ref={setExtensionToolbar} className="extension-workbench-actions"/>}</div><div className="toolbar-right">{!windowsDesktop&&(activityLayout||!sidebar)&&<><button className="icon-button" aria-label={t("新建任务")} onClick={()=>newTask()}><Plus size={18}/></button><GlobalSidebarActions/></>}{canBrowseFiles&&!filesOpen&&!activeChanges&&<button className="icon-button" onClick={() => {setChangeView(null);setFilesOpen(!filesOpen);}} aria-label={t(filesOpen?"隐藏侧边面板":"显示侧边面板")} title={t(filesOpen?"隐藏侧边面板":"显示侧边面板")} aria-pressed={filesOpen}><PanelRight size={20} /></button>}</div></header>);
-  return <GlobalActionsProvider value={{openSearch:()=>{setMessagesOpen(false);setSearchOpen(true);},openMessages,messagesActive:messagesOpen}}>{searchOpen&&<WorkspaceSearch recentTasks={navTasks.map(task=>({id:task.id,kind:'task' as const,title:task.title,projectId:task.projectId,draft:task.draft,snippet:'',date:task.updatedAt||task.createdAt}))} onAction={action=>{setSearchOpen(false);if(action==='new-task')newTask();else if(action==='new-project')void addProject();else if(action==='extensions')openCenter();else{setSettingsSection('general');navigate('settings');}}} close={()=>setSearchOpen(false)} fallback={[...runs.filter(r=>!r.archivedAt).map(r=>({id:r.id,kind:'task' as const,title:r.title,projectId:r.projectId,snippet:searchableRunText(r),date:r.updatedAt||r.createdAt})),...workspace.tasks.filter(r=>!r.archivedAt).map(r=>({id:r.id,kind:'task' as const,draft:true,title:r.title,projectId:r.projectId,snippet:r.prompt,date:r.createdAt})),...workspace.projects.map(p=>({id:p.id,kind:'project' as const,title:p.name,snippet:p.description||'',date:p.createdAt})),...extensions.installed.filter(e=>e.enabled).map(e=>({id:e.manifest.id,kind:'extension' as const,title:e.manifest.name,snippet:e.manifest.description||''}))]} open={item=>{setSearchOpen(false);if(item.kind==='skill'){openCenter({tab:'installed',kind:'skill',entityId:item.id,manage:true});}else if(item.kind==='project')openProject(item.id);else if(item.kind==='extension'){void window.desktop?.touchSearchItem?.({kind:'extension',id:item.id}).catch(()=>{});if(business.some(entry=>entry.manifest.id===item.id))openBusiness(item.id);else openCenter({tab:'installed',kind:'extension',entityId:item.id,manage:true});}else {const task=navTasks.find(t=>t.id===item.id);if(task)openTask(task);else{void openExecution(item.id);}}}}/>}<ExtensionInteraction/>{windowsDesktop&&<WindowsChrome settings={settingsOpen} collapsedActions={!settingsOpen&&!sidebar} onNewTask={()=>newTask()}/>}<div inert={settingsOpen} aria-hidden={settingsOpen} style={{'--sidebar-width':activityLayout?'var(--resizable-sidebar-width, 256px)':'var(--resizable-sidebar-width, 224px)',...(settingsOpen?{visibility:'hidden',pointerEvents:'none'}:{})} as React.CSSProperties} className={`app-shell ${windowsDesktop?'windows-desktop':''} ${activityLayout?'activity-layout':''} ${sidebar ? '' : 'sidebar-hidden'} ${window.desktop ? 'desktop' : 'browser'}`}>
+  const windowToolbar=(<header className="toolbar"><div className="toolbar-left">{!windowsDesktop&&<><SidebarTrigger aria-controls="workspace-sidebar" aria-expanded={sidebar} aria-label={sidebar ? t("隐藏侧栏") : t("显示侧栏")}/><span className="toolbar-divider" /></>}{page==='home'&&currentRun&&currentRun.collaboration?.mode!=='discussion'&&<TaskProjectInfo connection={sshState.connections.find(c=>c.id===workspace.projects.find(p=>p.id===currentRun.projectId)?.connectionId)} loading={sshState.loading} unavailable={!!sshState.error} key={currentRun.id} project={workspace.projects.find(p=>p.id===currentRun.projectId)} cwd={currentRun.remote?.path||currentRun.cwd||''} permission={currentRun.permission||'default'} count={navTasks.filter(task=>task.projectId===currentRun.projectId).length} edit={project=>{setProjectEditor({...project});}}/>}<span className="toolbar-title" title={pageLabel}>{page==='home'&&currentRun?currentRun.title:t(pageLabel||'')}</span>{page==='extension-view'&&nativeExtension?.home&&<div ref={setExtensionToolbar} className="extension-workbench-actions"/>}</div><div className="toolbar-right">{!windowsDesktop&&(activityLayout||!sidebar)&&<><button className="icon-button" aria-label={t("新建任务")} onClick={()=>newTask(taskProject)}><Plus size={18}/></button><GlobalSidebarActions/></>}{canBrowseFiles&&!filesOpen&&!activeChanges&&<button className="icon-button" onClick={() => {setChangeView(null);setFilesOpen(!filesOpen);}} aria-label={t(filesOpen?"隐藏侧边面板":"显示侧边面板")} title={t(filesOpen?"隐藏侧边面板":"显示侧边面板")} aria-pressed={filesOpen}><PanelRight size={20} /></button>}</div></header>);
+  return <GlobalActionsProvider value={{openSearch:()=>{setMessagesOpen(false);setSearchOpen(true);},openMessages,messagesActive:messagesOpen}}>{searchOpen&&<WorkspaceSearch recentTasks={navTasks.map(task=>({id:task.id,kind:'task' as const,title:task.title,projectId:task.projectId,draft:task.draft,snippet:'',date:task.updatedAt||task.createdAt}))} onAction={action=>{setSearchOpen(false);if(action==='new-task')newTask(taskProject);else if(action==='new-project')void addProject();else if(action==='extensions')openCenter();else{setSettingsSection('general');navigate('settings');}}} close={()=>setSearchOpen(false)} fallback={[...runs.filter(r=>!r.archivedAt).map(r=>({id:r.id,kind:'task' as const,title:r.title,projectId:r.projectId,snippet:searchableRunText(r),date:r.updatedAt||r.createdAt})),...workspace.tasks.filter(r=>!r.archivedAt).map(r=>({id:r.id,kind:'task' as const,draft:true,title:r.title,projectId:r.projectId,snippet:r.prompt,date:r.createdAt})),...workspace.projects.map(p=>({id:p.id,kind:'project' as const,title:p.name,snippet:p.description||'',date:p.createdAt})),...extensions.installed.filter(e=>e.enabled).map(e=>({id:e.manifest.id,kind:'extension' as const,title:e.manifest.name,snippet:e.manifest.description||''}))]} open={item=>{setSearchOpen(false);if(item.kind==='skill'){openCenter({tab:'installed',kind:'skill',entityId:item.id,manage:true});}else if(item.kind==='project')openProject(item.id);else if(item.kind==='extension'){void window.desktop?.touchSearchItem?.({kind:'extension',id:item.id}).catch(()=>{});if(business.some(entry=>entry.manifest.id===item.id))openBusiness(item.id);else openCenter({tab:'installed',kind:'extension',entityId:item.id,manage:true});}else {const task=navTasks.find(t=>t.id===item.id);if(task)openTask(task);else{void openExecution(item.id);}}}}/>}<ExtensionInteraction/>{windowsDesktop&&<WindowsChrome settings={settingsOpen} collapsedActions={!settingsOpen&&!sidebar} onNewTask={()=>newTask(taskProject)}/>}<div inert={settingsOpen} aria-hidden={settingsOpen} style={{'--sidebar-width':activityLayout?'var(--resizable-sidebar-width, 256px)':'var(--resizable-sidebar-width, 224px)',...(settingsOpen?{visibility:'hidden',pointerEvents:'none'}:{})} as React.CSSProperties} className={`app-shell ${windowsDesktop?'windows-desktop':''} ${activityLayout?'activity-layout':''} ${sidebar ? '' : 'sidebar-hidden'} ${window.desktop ? 'desktop' : 'browser'}`}>
 
     {activityLayout&&!windowsDesktop&&windowToolbar}
     {activityLayout&&<nav className="activity-rail" aria-label={t('分组导航')}><Button variant="ghost" size="icon" className="activity-brand" aria-label={t('Ambleloft 工作台')} onClick={()=>navigate('home')}><img src="./brand/icon-128.png" alt=""/></Button><SidebarMenu className="activity-groups gap-1">{workspaceGroups.map(({id,label,Icon})=><SidebarMenuItem key={id}><Tooltip><TooltipTrigger render={<SidebarMenuButton isActive={activeGroup===id} className="activity-group rounded-(--radius-activity) mx-auto size-10 justify-center [&>svg]:size-5 data-active:bg-[var(--navigation-selected)] data-active:text-[var(--navigation-foreground)] data-active:hover:bg-[var(--navigation-selected)] data-active:hover:text-[var(--navigation-foreground)]"/>} aria-label={t(label)} aria-pressed={activeGroup===id} aria-expanded={activeGroup===id&&sidebar} aria-controls="workspace-sidebar" onClick={()=>enterGroup(id)}><Icon/></TooltipTrigger><TooltipContent side="right">{t(label)}</TooltipContent></Tooltip></SidebarMenuItem>)}</SidebarMenu><div className="activity-footer"><UpdateButton open={()=>setModal('help')}/><Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon" className="size-10 rounded-(--radius-activity) text-muted-foreground"/>} aria-label={t('设置')} onClick={event=>navigate('settings',undefined,event.currentTarget)}><Settings className="size-5"/></TooltipTrigger><TooltipContent side="right">{t('设置')}</TooltipContent></Tooltip><Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon" className="size-10 rounded-(--radius-activity) text-muted-foreground"/>} aria-label={t('关于 Ambleloft')} onClick={()=>setModal('help')}><Info className="size-5"/></TooltipTrigger><TooltipContent side="right">{t('关于 Ambleloft')}</TooltipContent></Tooltip></div></nav>}
@@ -556,7 +578,7 @@ function WorkspaceApp() {
 
     <div className="main-shell"><div className="workspace-content"><div className="conversation-shell">
       {(!activityLayout||windowsDesktop)&&windowToolbar}
-      {statusProject?.type==='ssh'&&<SshProjectStatus collapsible={page==='home'} key={statusProject.id} project={statusProject} connection={sshState.connections.find(c=>c.id===statusProject.connectionId)} loading={sshState.loading} error={sshState.error} edit={()=>setProjectEditor({...statusProject})} openTerminal={()=>window.dispatchEvent(new Event('terminal:open'))}/>}
+      {statusProject&&<ProjectContextBar entries={business} open={openBusiness} newTask={newTask} run={page==='home'?currentRun:undefined} collapsible={page==='home'} key={statusProject.id} project={statusProject} connection={sshState.connections.find(c=>c.id===statusProject.connectionId)} loading={sshState.loading} error={sshState.error} edit={()=>setProjectEditor({...statusProject})} openTerminal={()=>window.dispatchEvent(new Event('terminal:open'))}/>}
       {error && <ComposerErrorNotice message={error} dismiss={()=>setError('')}/>}
       <ChatTerminalRun.Provider value={terminalRunId}><main id="main-content" className={(page === 'home' && (currentRun||pendingLaunch!==null)||page==='workforce'&&!!workforceConversation) ? 'chat-main' : undefined}>
         {((page==='home'&&currentRun?.employee)||(page==='workforce'&&workforceConversation))&&<div className="wf-conversation-context">{page==='workforce'&&<Button variant="ghost" size="sm" onClick={()=>setWorkforceConversation(null)}><ArrowLeft data-icon="inline-start"/>{t('返回协作工作')}</Button>}{currentRun?.collaboration&&<span>{t('协作工作')} / {currentRun.collaboration.spaceName} / {t(currentRun.collaboration.mode==='work'?'协作任务':'空间讨论')}</span>}{currentRun?.employee&&<span><BriefcaseBusiness size={15}/>{currentRun.employee.name}</span>}{currentRun?.collaboration?.mode==='work'&&<span>{workspace.projects.find(p=>p.id===currentRun.projectId)?.name||t('项目不可用')}</span>}{page==='home'&&currentRun?.collaboration&&<Button variant="ghost" size="sm" onClick={()=>void openExecution(currentRun.id)}>{t('返回协作工作平台')}</Button>}</div>}
@@ -591,7 +613,7 @@ function WorkspaceApp() {
         {centerVisited&&<div style={{display:page==='plugins'?'contents':'none'}}><Suspense fallback={<p role="status">{t('正在加载…')}</p>}><SkillExtensionCenter onConnector={value=>{setConnectorLaunch(value);setSettingsSection('apps');setSettingsOpen(true);setMessagesOpen(false);}} onReturnToMessages={()=>setMessagesOpen(true)} draftContext={!runId?{projectId,prompt}:undefined} projects={workspace.projects} runs={runs} request={centerRequest} onUse={(id,text,skillId)=>{if(!runId&&projectId===id){navigate('home');setComposerOptions(current=>({...current,selectedSkillIds:[...new Set([...(current.selectedSkillIds||[]),...(skillId?[skillId]:[])])].slice(0,20)}));}else{newTask(id);setComposerOptions({permission:'default',selectedSkillIds:skillId?[skillId]:[]});}setPrompt(text);closeNarrowSidebar();requestAnimationFrame(()=>promptRef.current?.focus());}} onOpenTask={id=>{void openExecution(id);}} onAddProject={()=>void addProject()}/></Suspense></div>}
 
         {workforceVisited&&<div style={{display:page==='workforce'&&!workforceConversation?'contents':'none'}}><Suspense fallback={<p role="status">{t('正在加载…')}</p>}><Workforce target={workforceTarget} active={page==='workforce'&&!workforceConversation&&!settingsOpen} ref={workforceRef} view={workforceView} onViewChange={setWorkforceView} onBusyChange={setWorkforceBusy} projects={workspace.projects} catalog={catalog} onAddProject={()=>void addProject()} onManageSkills={()=>openCenter({tab:'installed',kind:'skill'})} onOpenTask={id=>void openExecution(id,true)} onUse={employee=>{newTask();setEmployeeModel({id:employee.id,choice:employee.modelChoice});setChoice(employee.modelChoice?.providerId && catalog.providers.some(p=>p.id===employee.modelChoice?.providerId)?employee.modelChoice:null);setComposerOptions({permission:'default',employeeId:employee.id});setSelectedEmployeeName(employee.name);}}/></Suspense></div>}
-        {page==='extension-view'&&<ExtensionWorkbench toolbar={extensionToolbar} key={extensionViewId||'empty'} item={nativeExtension} selected={extensionViewId} loading={!extensionsLoaded} error={extensionsError} visible={!settingsOpen} projects={workspace.projects} projectId={projectId} setProject={setProjectId} discover={()=>openCenter({tab:'discover'})} manage={()=>openCenter({tab:'installed'})}/>}
+        {page==='extension-view'&&<ExtensionWorkbench toolbar={extensionToolbar} initialAdvanced={advancedEntry} tasks={navTasks} openTask={openTask} openProject={openProject} newTask={newTask} createProject={createForExtension} key={extensionViewId+'-'+advancedEntry+'-'+nativeExtension?.active} item={nativeExtension} selected={extensionViewId} loading={!extensionsLoaded} error={extensionsError} visible={!settingsOpen} projects={workspace.projects} projectId={projectId} setProject={setProjectId} discover={()=>openCenter({tab:'discover'})} manage={()=>openCenter({tab:'installed'})}/>}
 
 
         {page === 'projects' && currentProject && <div className="content-page"><div className="page-heading"><div><div className="eyebrow">PROJECT</div><h1>{currentProject.name}</h1><p className="page-description">{currentProject.description||t('为这个项目添加说明，让相关任务共享背景。')}</p></div><Button variant="outline" onClick={()=>{setProjectEditor({...currentProject});}}>{t("编辑项目")}</Button></div><p className="project-path">{currentProject.path}</p><Button variant="default" onClick={()=>newTask(currentProject.id)}><Plus size={16}/>{t("新建项目任务")}</Button><div className="task-list project-task-list">{navTasks.filter(t=>t.projectId===currentProject.id).map(task=><button className="task-row" key={task.id} onClick={()=>openTask(task)}><FileText size={17}/><span>{task.title}</span><small>{task.draft?t("草稿"):task.queued?t('排队中'):t(runStatus[task.status as AgentRun['status']])}</small><ChevronRight size={15}/></button>)}</div>{!navTasks.some(t=>t.projectId===currentProject.id)&&<Empty title={t("还没有任务")} description={t("从这个项目的第一个问题开始。")}/>}</div>}
@@ -608,7 +630,7 @@ function WorkspaceApp() {
         runId={terminalRunId} viewId={terminalViewId} setSettingsOpen={setSettingsOpen}/>
     </div>
     {notice && <div className="toast" role="status"><Info size={16} />{notice}</div>}
-    {projectEditor && <ProjectEditor key={projectEditor.id} project={projectEditor} change={project=>{setManagementError('');setProjectEditor(project);}} existing={workspace.projects.some(p=>p.id===projectEditor.id)} busy={managing} error={managementError} close={()=>setProjectEditor(null)} createWorktree={window.desktop?.createProjectWorktree?()=>void manage(async()=>{
+    {projectEditor && <ProjectEditor key={projectEditor.id} project={projectEditor} change={project=>{setManagementError('');setProjectEditor(project);}} existing={workspace.projects.some(p=>p.id===projectEditor.id)} busy={managing} error={managementError} close={()=>{afterCreate.current=null;setProjectEditor(null)}} createWorktree={window.desktop?.createProjectWorktree?()=>void manage(async()=>{
       const id=await window.desktop!.createProjectWorktree!(projectEditor.id);
       const fresh=await bridge.load();if((fresh.revision??0)>=(workspaceRef.current.revision??0)){workspaceRef.current=fresh;setWorkspace(fresh);}
       setProjectEditor(null);newTask(id);

@@ -10,6 +10,7 @@ import CatalogDetailsButton from './CatalogDetailsButton';
 import ContentSourceInfo from './ContentSourceInfo';
 import EasyedaSetup from './EasyedaSetup';
 import ExtensionsPage from './ExtensionsPage';
+import StoreInstallErrorDialog, {type StoreInstallFailure} from './StoreInstallErrorDialog';
 import CatalogDetailDialog from './CatalogDetailDialog';
 import {IntegrationEmpty} from './IntegrationPage';
 import {useStoreCatalog} from './useStoreCatalog';
@@ -19,6 +20,7 @@ import {t,useLanguage} from './i18n';
 import type {ConnectorLaunch,StoreListing,StoreText} from './types';
 
 export default function ConnectorMarket({launch,consume}:{launch?:ConnectorLaunch;consume():void}) {
+ const [installFailure,setInstallFailure]=useState<StoreInstallFailure|null>(null);
  const [tab,setTab]=useState('market'),[query,setQuery]=useState(''),[selected,setSelected]=useState<string>(),[installing,setInstalling]=useState<string>();
  const busy=!!installing;
  const detailTrigger=useRef<HTMLButtonElement|null>(null);
@@ -48,7 +50,7 @@ export default function ConnectorMarket({launch,consume}:{launch?:ConnectorLaunc
    const launchTarget=linked?.item.id===item.id?linked:undefined;
    const result=await api.install({listingId:item.id,sourceId:launchTarget?.sourceId||catalog.source.id,upgradeFromDigest:upgradeDigest(item),...(launchTarget?.updateEntityId?{updateEntityId:launchTarget.updateEntityId,targetDigest:item.release.artifactSha256}:{})});
    if(!result.cancelled){extensionsChanged();setLinked(undefined);setSelected(undefined);setQuery('');setTab('installed');if(item.entityName==='amble.easyeda')setManaged(item.entityName);await reload();}
-  }catch(err){setError(String(err instanceof Error?err.message:err));}finally{setInstalling(undefined);}
+  }catch(error){setInstallFailure({item,error});}finally{setInstalling(undefined);}
  }
  function manage(id:string){
   setLinked(undefined);setSelected(undefined);setManaged(id);
@@ -105,5 +107,6 @@ export default function ConnectorMarket({launch,consume}:{launch?:ConnectorLaunc
     {error&&<Alert variant="destructive"><AlertDescription>{storeErrorText(error)}</AlertDescription></Alert>}
     <dl className="wf-role-definition">{([['用途',detail.description],['运行环境与要求',detail.runtime],['使用前准备',detail.setup],['从这句话开始',detail.trialPrompt]] as const).map(([key,value])=><div key={key}><dt>{t(key)}</dt><dd>{detail.entityName==='amble.easyeda'&&key==='使用前准备'?(lang==='en'?'Install this connector, then follow the setup in Connections. Ambleloft starts the local bridge.':'安装后按连接设置引导操作，Ambleloft 会启动本机桥接服务。'):local(value)}</dd></div>)}</dl>
   </CatalogDetailDialog>}
+  {installFailure&&<StoreInstallErrorDialog failure={installFailure} onClose={()=>setInstallFailure(null)}/>}
  </section>;
 }

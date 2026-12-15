@@ -55,3 +55,18 @@ test('read receipts distinguish attested coverage from the operation declaration
  assert.equal(result.receipt.revisionRef,f.item.generation);
  assert.equal((await f.router.invoke(f.op.id,{projectId:'p'},f.context)).query,undefined);
 });
+
+test('agent obtains a host-bound project and cannot override it, pages keep the original schema',async()=>{
+ const inputSchema={type:'object',properties:{projectId:{type:'string'},width:{type:'integer'}},required:['projectId','width']};
+ const f=fixture({inputSchema,effect:'read'}),agent={caller:'agent',projectId:'p'};
+ const [op]=await f.router.list(agent);
+ assert.deepEqual(op.inputSchema.required,['width']);assert.equal(op.inputSchema.properties.projectId,undefined);
+ assert.deepEqual((await f.router.list({...f.context,projectId:'p'}))[0].inputSchema,inputSchema);
+ let received;
+ f.router.service.hosts.invoke=async(_extension,_op,input,options)=>{await options.guard();options.onDispatch();received=input;return {done:true}};
+ const draft={width:12};
+ assert.equal((await f.router.invoke(f.op.id,draft,agent)).ok,true);
+ assert.deepEqual(draft,{width:12});assert.deepEqual(received,{width:12,projectId:'p'});
+ assert.equal((await f.router.invoke(f.op.id,{width:9,projectId:'q'},agent)).error.code,'FORBIDDEN');
+ assert.equal((await f.router.invoke(f.op.id,draft,{caller:'agent'})).ok,false);
+});

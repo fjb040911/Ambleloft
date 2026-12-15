@@ -61,6 +61,9 @@ handler 必须在 activate 的同步部分注册，名称与清单精确一致�
 - `main` 指向编译后的 JS；`contributes.home.webRoot` 限定公开页面资源，entry 相对 webRoot。
 - `permissions` 声明申请资格；操作的 `requiredPermissions` 声明本次 handler 需要的权限。两者都不能代替用户授权。
 - `operations` 声明 ID、handler、输入/输出 Schema、exposeTo、effect 和项目作用域。项目操作的 inputSchema 必须要求 string projectId。
+- 可在操作中声明 `"discovery": {"summary":"比较两份报价","examples":["两家供应商的报价差多少"]}`。摘要最多 160 个字符，示例最多 4 条，每条最多 100 个字符。只描述用途，不放入凭据、项目数据或执行指令。
+- 对话分流和执行工具目录使用当前已授权操作的精简摘要。没有声明摘要的操作使用标题。目录可能截断，完整调用契约通过 `extension_list_operations` 的 `view=full` 获取。宿主会在调用时重新检查当前权限，业务侧仍须验证资源绑定。
+- 返回 `replacePrevious: true` 的只读原生卡片支持同轮相同输入去重。相同项目、对话、操作与扩展版本下，后续调用可从 `invocation.task?.previousDraft` 读取上一张卡片发布的预填数据。该数据不包含用户尚未提交的本地编辑。扩展应校验字段并优先采用已提交的服务端状态。
 - `effect:write` 由宿主确认；risk 中的重要影响不可通过普通免确认设置绕过。页面按钮点击本身不代表审批。
 - `%key%` 显示文案从 `extension.nls.json` 以及语言文件解析；ID、handler、路径和权限不翻译。Skill 词典与完整语言切换的目标流程见 [多语言设计](localization-design.md)，尚未全部实现，不能仅据现有 Extension 本地化推断支持。
 - `when` / `enablement` 使用受限条件语言，不是 JavaScript。只读已声明的 contextKeys 及宿主内置键。
@@ -161,3 +164,16 @@ SDK package 测试在仓库外离线安装 tarball，检查 CJS/ESM 导出与严
 ## 自定义扩展图标
 
 在 extension.json 中声明 `"icon":"assets/icon.png"`，即可替换首页侧栏、扩展卡片和设置页的默认拼图。也可使用 `{ "light":"assets/icon-light.png", "dark":"assets/icon-dark.png" }` 适配两种主题。首版支持随包分发的静态 PNG；完整尺寸、路径及失败回退要求见 [图标规范](icons.md)。
+
+## 项目上下文与资源工作台
+
+带有 home 的扩展可以声明 contributes.projectContext。宿主渲染工作台、状态栏和关联对话框。扩展提供 title、resource、activity、page 四个本地化显示名称，以及 directory、status、link、unlink 四个不同的完整 operation ID。所有操作仅暴露给 page，返回对象的 result 字段为序列化 JSON。不得在返回值中包含口令或密钥。
+
+| 操作 | 输入与约束 | JSON 内容 |
+| --- | --- | --- |
+| directory | 非项目级只读，输入为空对象 | resources 为含 id、name、choice 的数组。links 为含 projectId、resourceId 的数组。已失效资源的 resourceId 为 null |
+| status | 项目级只读，必填 projectId，可选 inspect | 无关项目返回 hidden 为 true。其他情况返回 state、status，可附 summary、secondary、help、details、history、activity、activityNote。关联管理需要 linked、current、currentName、bindingVersion 和 notice |
+| link | 项目级写，必填 projectId、bindingVersion、targetProject | targetProject 使用用户选择的 choice，确认并重新校验授权和关联版本后返回 changed 为 true |
+| unlink | 项目级写，必填 projectId、bindingVersion | 确认并重新校验关联版本后返回 changed 为 true |
+
+state 允许 ready、idle、warning、error。details 为字符串对数组。activity 的每项包含 name、status、time，时间为 Unix 毫秒。status 可被自动刷新，无需用户交互，禁止启动任务或改变任务归属。inspect 用于显式检查未关联的项目。聊天中的任务引用由宿主根据真实对话计算。关联写操作不可记住确认，不授予项目路径访问权。扩展仍须在服务端检查账号和资源权限。

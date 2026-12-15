@@ -1,0 +1,27 @@
+{
+  "type": "offline-driver",
+  "modelRequests": 0,
+  "approvalClicks": 0,
+  "navigationAttempts": 1,
+  "sameWindow": true,
+  "driverChecked": [
+    false,
+    true
+  ],
+  "win32Checked": [
+    0,
+    1
+  ],
+  "height": [
+    437,
+    586
+  ],
+  "advancedFields": [
+    "字符集(T):",
+    "转到 Unicode(U):",
+    "分组依据(G):",
+    "搜索(E):",
+    "搜索(R)"
+  ],
+  "applyMs": 11510
+}

@@ -61,7 +61,7 @@ if(process.isMainFrame)contextBridge.exposeInMainWorld('desktop', {
   messages:{...Object.fromEntries(['list','sources','markRead','dismiss','bulk','setPreferences','execute'].map(method=>[method,input=>ipcRenderer.invoke('messages:'+method,input)])),onChanged:listener=>{const handler=()=>listener();ipcRenderer.on('messages:event',handler);return()=>ipcRenderer.removeListener('messages:event',handler);}},
   newWindow:()=>ipcRenderer.invoke('window:new'),
   extensionPage:{
-   ...Object.fromEntries(['open','layout','close','context'].map(action=>[action,input=>ipcRenderer.invoke('extension-page:'+action,input)])),
+   ...Object.fromEntries(['open','layout','close','context','projectContext'].map(action=>[action,input=>ipcRenderer.invoke('extension-page:'+action,input)])),
    overlay:input=>ipcRenderer.sendSync('extension-page:overlay',input),
    respond:input=>ipcRenderer.invoke('extension:interaction-response',input),
    onClosed:listener=>{const handler=(_event,value)=>listener(value);ipcRenderer.on('extension-page:closed',handler);return()=>ipcRenderer.removeListener('extension-page:closed',handler);},
@@ -114,7 +114,7 @@ if(process.isMainFrame)contextBridge.exposeInMainWorld('desktop', {
   searchWorkspace: input => ipcRenderer.invoke('workspace:search',input),
   listRuns: () => ipcRenderer.invoke('agent:list'),
   startRun: input => ipcRenderer.invoke('agent:start', input),
-  computerUse: {allowApp:candidateImages=>ipcRenderer.invoke('computer-use:allow-app',candidateImages===true),revokeApp:key=>ipcRenderer.invoke('computer-use:revoke-app',key),windows:()=>ipcRenderer.invoke('computer-use:windows'),probe:()=>ipcRenderer.invoke('computer-use:probe'),capabilities:()=>ipcRenderer.invoke('computer-use:capabilities'),office:input=>ipcRenderer.invoke('computer-use:office',input)},
+  computerUse: {allowApp:(candidateImages,windowImages)=>ipcRenderer.invoke('computer-use:allow-app',candidateImages===true,windowImages===true),revokeApp:key=>ipcRenderer.invoke('computer-use:revoke-app',key),windows:()=>ipcRenderer.invoke('computer-use:windows'),probe:()=>ipcRenderer.invoke('computer-use:probe'),capabilities:()=>ipcRenderer.invoke('computer-use:capabilities'),office:input=>ipcRenderer.invoke('computer-use:office',input)},
   composerSendStatus: input => ipcRenderer.invoke('agent:composer-status', input),
   downloadArtifact: input => ipcRenderer.invoke('artifact:download', input),
   accessArtifact: input => ipcRenderer.invoke('artifact:access', input),

@@ -1840,6 +1840,8 @@
   "此内容正在安装，请等待完成。": "This item is being installed. Wait for it to finish.",
   "安装已取消，原有内容未改变。": "Installation cancelled. Existing content is unchanged.",
   "此发行版本已停止提供，请刷新目录。": "This release is unavailable. Refresh the catalog.",
+  "安装失败": "Installation failed",
+  "请将 Ambleloft 更新至 {version} 或更高版本后重试。": "Update Ambleloft to {version} or later, then try again.",
   "当前应用版本不满足此内容的要求，请先更新应用。": "Update the app to meet the requirements for this item.",
   "此内容暂不支持当前系统或处理器。": "This item does not support the current operating system or processor.",
   "目录或安装包校验未通过，请刷新后重试。": "Catalog or package validation failed. Refresh and retry.",

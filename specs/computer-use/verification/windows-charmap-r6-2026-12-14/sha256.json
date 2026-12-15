@@ -1,0 +1,18 @@
+{
+  "initialPatch": {
+    "core/computer-use/app-task.cjs": "3b5c3162715727639ff02f6fb2da08533759701b04e5ce536f72db00182a1d9e",
+    "core/computer-use/chat-task.cjs": "f11f3120991f7bceeba5977af15da977887ed5816432562a8c6fa36932e79594",
+    "core/computer-use/desktop-bar.cjs": "9e7e6e7b8a60c7a59d50b6dbd9a6bc923bf17980608f9976cfe08f96322fe24d",
+    "core/computer-use/windows-mcp-driver.cjs": "d116b502efda5dacd244500d1482a107db1a87a889eea3b8b379e2526da8d13d",
+    "core/computer-use/native/windows_mcp_host.py": "cae4554c9e4bddde9dd45ebc993565bc2e82203a7fa235b99b434fb400d71be8"
+  },
+  "localFinal": {
+    "core/computer-use/app-task.cjs": "3eecb0357ea71ca7906f3ca524923ff136bb0dcbb0d2cbca20a81c319d9064a1",
+    "core/computer-use/chat-task.cjs": "f11f3120991f7bceeba5977af15da977887ed5816432562a8c6fa36932e79594",
+    "core/computer-use/desktop-bar.cjs": "9e7e6e7b8a60c7a59d50b6dbd9a6bc923bf17980608f9976cfe08f96322fe24d",
+    "core/computer-use/windows-mcp-driver.cjs": "d116b502efda5dacd244500d1482a107db1a87a889eea3b8b379e2526da8d13d",
+    "core/computer-use/native/windows_mcp_host.py": "cae4554c9e4bddde9dd45ebc993565bc2e82203a7fa235b99b434fb400d71be8",
+    "core/computer-use/named-target.cjs": "4da766bc29dc3ddd2d32cd306523d4776b4d42448e7a3d753e86987ae983e79a",
+    "core/computer-use/windows-mcp-chat.cjs": "0a1317e18be5a118386b8ae6437bc1cecee49adda00ebb58602f8bca3ab0450b"
+  }
+}

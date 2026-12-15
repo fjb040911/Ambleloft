@@ -1,3 +1,4 @@
+import {Badge as EventBadge} from './components/ui/badge';
 import {blocksImageSend} from './message-attachments';
 import {useConfirm} from './Confirmation';
 import {composerError,modelServiceConfirmation} from './model-service-feedback';
@@ -183,7 +184,18 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     if(!latestTurnId||embedded||run.archivedAt)return [];
     return (formsByTurn.get(latestTurnId)||[]).filter(flow=>flow.status==='editing' && 'steps' in flow.template);
   },[latestTurnId,embedded,run.archivedAt,formsByTurn]);
-  const appsByTurn=useMemo(()=>groupByTurn(merged.taskApps),[merged.taskApps]);
+  const appsByTurn=useMemo(()=>{
+    // Live snapshots can retain an older immutable history page. Derive the
+    // active group from the merged timeline, including any loaded prefix.
+    const apps=merged.taskApps||[],latest=new Map<string,string>();
+    for(const app of apps)if(app.surfaceGroup)latest.set(app.surfaceGroup,app.id);
+    const moved=new Map<string,string>();
+    for(const message of merged.messages)if(message.taskEvent?.appId)moved.set(message.taskEvent.appId,message.id);
+    return groupByTurn(apps.map(app=>{
+      const item=!app.resourceUri.startsWith('a2ui:')&&moved.has(app.id)?{...app,turnKey:moved.get(app.id)!}:app;
+      return app.surfaceGroup&&latest.get(app.surfaceGroup)!==app.id?{...item,superseded:true}:item;
+    }));
+  },[merged.taskApps,merged.messages]);
   const before=older?older.historyBefore:run.historyBefore;
   const loadOlder=async()=>{
    if(!before||!window.desktop?.getRunPage||loadingHistory)return;
@@ -525,8 +537,8 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
    // WindowedTurns already bounds the mounted history. Render each mounted
    // transcript immediately so scrolling into the overscan never reveals a blank row.
    return <ProcessDisclosureScope storageKey={'run:'+run.id +':turn:'+(turn.user.historyItemKey??turn.user.id)}>
-    <TurnTranscript turn={turn} run={{...merged,messages:[],tools:turn.tools,artifacts:turn.artifacts,fileChanges:merged.fileChanges?.filter(batch=>batch.turnKey===turn.user.id)}} requests={requests} allRequests={deliveries.snapshot?.requests||[]} deliveries={deliveries.snapshot?.deliveries||[]} nativePending={(run.questions||[]).map(q=>q.id)} onOpenInput={openInput} onToggle={toggleProcess} paused={turn.active&&(run.status==='waiting'||run.status==='stopping'||!!run.queued||!!run.storageBackpressure||!!run.retrying)} status={turn.active?runStatus[run.status]:''} hidePrompt={!!(embedded&&!before&&turn===turns[0]&&turn.user.text===embeddedPrompt)} language={language} {...stableFiles} openFile={openFile?stableFiles.openFile:undefined} openReference={openReference||window.desktop?.downloadArtifact||window.desktop?.projectFiles?stableFiles.openReference:undefined}/>
-   <TaskForms flows={dockedForms.length && turn.user.id===latestTurnId ? flows.filter(flow=>!dockedForms.includes(flow)) : flows} archived={!!run.archivedAt}/>{apps.map(app=><TaskAppCard key={app.id} app={app} runId={run.id} visible={visible&&!floatingHost} archived={!!run.archivedAt}/>)}</ProcessDisclosureScope>;
+    <TurnTranscript surfaceVisible={visible&&!floatingHost} turn={turn} run={{...merged,taskApps:apps,messages:[],tools:turn.tools,artifacts:turn.artifacts,fileChanges:merged.fileChanges?.filter(batch=>batch.turnKey===turn.user.id)}} requests={requests} allRequests={deliveries.snapshot?.requests||[]} deliveries={deliveries.snapshot?.deliveries||[]} nativePending={(run.questions||[]).map(q=>q.id)} onOpenInput={openInput} onToggle={toggleProcess} paused={turn.active&&(run.status==='waiting'||run.status==='stopping'||!!run.queued||!!run.storageBackpressure||!!run.retrying)} status={turn.active?runStatus[run.status]:''} hidePrompt={!!(embedded&&!before&&turn===turns[0]&&turn.user.text===embeddedPrompt)} language={language} {...stableFiles} openFile={openFile?stableFiles.openFile:undefined} openReference={openReference||window.desktop?.downloadArtifact||window.desktop?.projectFiles?stableFiles.openReference:undefined}/>
+   <TaskForms flows={dockedForms.length && turn.user.id===latestTurnId ? flows.filter(flow=>!dockedForms.includes(flow)) : flows} archived={!!run.archivedAt}/>{apps.filter(app=>!app.resourceUri.startsWith('a2ui:')).map(app=><TaskAppCard key={app.id} app={app} runId={run.id} visible={visible&&!floatingHost} archived={!!run.archivedAt}/>)}</ProcessDisclosureScope>;
   };
   const actionableApprovals=active&&run.status!=='stopping'&&!run.archivedAt?[...new Map(run.approvals.map(a=>[a.id,a])).values()]:[];
   const requestKeys=[...actionableApprovals.map(r=>'approval:'+r.id),...(inputsInPanel?(run.questions||[]).map(r=>'question:'+r.id):[]),...(inputsInPanel?(deliveries.snapshot?.requests||[]).filter(r=>r.state==='pending').map(r=>'input:'+r.id):[])];
@@ -714,7 +726,7 @@ function RetainedConversation(props:Omit<ComponentProps<typeof ConversationBody>
 const FrozenConversationBody=memo(ConversationBody,(previous,next)=>previous.run.id===next.run.id&&previous.visible===false&&next.visible===false);
 
 function sameItems(a:readonly unknown[]|undefined,b:readonly unknown[]|undefined){return a===b||(a?.length||0)===(b?.length||0)&&(a||[]).every((item,index)=>item===b?.[index]);}
-function sameTurn(a:ConversationTurn,b:ConversationTurn){return a.user===b.user&&a.final===b.final&&a.active===b.active&&a.startingSubagents===b.startingSubagents&&a.outcome===b.outcome&&a.plan===b.plan&&a.model===b.model&&sameItems(a.messages,b.messages)&&sameItems(a.tools,b.tools)&&sameItems(a.artifacts,b.artifacts);}
+function sameTurn(a:ConversationTurn,b:ConversationTurn){return a.user===b.user&&a.final===b.final&&a.active===b.active&&a.hasSurface===b.hasSurface&&a.startingSubagents===b.startingSubagents&&a.outcome===b.outcome&&a.plan===b.plan&&a.model===b.model&&sameItems(a.messages,b.messages)&&sameItems(a.tools,b.tools)&&sameItems(a.artifacts,b.artifacts);}
 // React can move a keyed article when its process folds. Chromium clears the
 // selection on a DOM move, even when both text nodes keep their identity.
 function captureAnswerSelection(article:HTMLElement){
@@ -797,22 +809,27 @@ class AnswerLayout extends Component<AnswerLayoutProps>{
  render(){return <div className="turn-response" ref={this.setElement}>{this.props.children}</div>;}
 }
 
-type TurnTranscriptProps={turn:ConversationTurn;run:AgentRun;requests:import('./types').PersistentInputRequest[];allRequests:import('./types').PersistentInputRequest[];deliveries:import('./types').InputDelivery[];nativePending:string[];onOpenInput(id:string):void;onToggle():void;paused:boolean;status:string;hidePrompt:boolean;language:string;openFile?(file:import('./types').DeliveredFile):void;openReference?(path:string):void;openChanges(changes:import('./types').TurnFileChanges):void};
-const TurnTranscript=memo(function TurnTranscript({turn,run,requests,allRequests,deliveries,nativePending,onOpenInput,onToggle,paused,status,hidePrompt,openFile,openReference,openChanges}:TurnTranscriptProps){
+type TurnTranscriptProps={surfaceVisible:boolean;turn:ConversationTurn;run:AgentRun;requests:import('./types').PersistentInputRequest[];allRequests:import('./types').PersistentInputRequest[];deliveries:import('./types').InputDelivery[];nativePending:string[];onOpenInput(id:string):void;onToggle():void;paused:boolean;status:string;hidePrompt:boolean;language:string;openFile?(file:import('./types').DeliveredFile):void;openReference?(path:string):void;openChanges(changes:import('./types').TurnFileChanges):void};
+const TurnTranscript=memo(function TurnTranscript({surfaceVisible,turn,run,requests,allRequests,deliveries,nativePending,onOpenInput,onToggle,paused,status,hidePrompt,openFile,openReference,openChanges}:TurnTranscriptProps){
  const response=(message:ConversationTurn['user'],final:boolean)=><Message key={message.historyItemKey??message.id} data-answer-id={message.id} role="article" aria-label={t('助手消息')}><MessageContent><WeKnoraAnswer tools={final?turn.tools:[]} runId={run.id} answer={message.text}><MessageBody message={message} onFileLink={openReference}/></WeKnoraAnswer></MessageContent></Message>;
  return <>
   {turn.user.modelChange&&<div className="turn-duration">{t('已切换模型：')}{turn.user.modelChange}</div>}
-  {!hidePrompt&&<UserMessage message={turn.user.formSubmissionId?undefined:turn.user} context={<SkillTags snapshots={turn.user.skills}/>} text={allRequests.some(r=>r.deliveryId&&r.deliveryId===turn.user.formSubmissionId)?t('已提交补充信息'):turn.user.text}/>}
+  {!hidePrompt&&turn.user.taskEvent&&<div role="status" data-task-event={turn.user.id} className="my-3 flex flex-wrap items-center gap-2 text-sm">
+    <EventBadge variant="secondary">{turn.user.taskEvent.source}</EventBadge>{turn.user.text}
+  </div>}
+  {!hidePrompt&&!turn.user.taskEvent&&<UserMessage message={turn.user.formSubmissionId?undefined:turn.user} context={<SkillTags snapshots={turn.user.skills}/>} text={allRequests.some(r=>r.deliveryId&&r.deliveryId===turn.user.formSubmissionId)?t('已提交补充信息'):turn.user.text}/>}
   <AnswerLayout turn={turn}>
    {[
     ...turn.messages.filter(message=>isConversationMessage(message)&&!isCompletedPlan(message,turn)&&message.id!==turn.final?.id).map(message=>message.role==='user'?<UserMessage key={message.historyItemKey??message.id} message={message} text={message.text}/>:response(message,false)),
     <TurnProgress key="turn-progress" allRequests={allRequests} requests={requests} deliveries={deliveries} nativePending={nativePending} onOpenInput={onOpenInput} paused={paused} onToggle={onToggle} turn={turn} status={status} duration={turn.user.timing?.outcome&&!turn.active?<Duration timing={turn.user.timing}/>:null}/>,
+    ...(run.taskApps||[]).filter(app=>app.resourceUri.startsWith('a2ui:')).map(app=>
+      <TaskAppCard key={app.id} app={app} runId={run.id} visible={surfaceVisible} archived={!!run.archivedAt}/>),
     turn.final&&response(turn.final,true),
    ]}
    <TurnFiles run={run} turnKey={turn.user.id} openFile={openFile} openReference={openReference} openChanges={openChanges}/>{!turn.active&&<TurnActions turn={turn} runId={run.id}/>}
   </AnswerLayout>
  </>;
-},(a,b)=>a.turn===b.turn&&a.paused===b.paused&&a.status===b.status&&a.hidePrompt===b.hidePrompt&&a.language===b.language&&a.run.id===b.run.id&&a.run.cwd===b.run.cwd&&a.run.archivedAt===b.run.archivedAt&&sameItems(a.run.fileChanges,b.run.fileChanges)&&sameItems(a.requests,b.requests)&&sameItems(a.allRequests,b.allRequests)&&sameItems(a.deliveries,b.deliveries)&&sameItems(a.nativePending,b.nativePending)&&a.onOpenInput===b.onOpenInput&&a.onToggle===b.onToggle&&a.openFile===b.openFile&&a.openReference===b.openReference&&a.openChanges===b.openChanges);
+},(a,b)=>a.turn===b.turn&&a.surfaceVisible===b.surfaceVisible&&sameItems(a.run.taskApps,b.run.taskApps)&&a.paused===b.paused&&a.status===b.status&&a.hidePrompt===b.hidePrompt&&a.language===b.language&&a.run.id===b.run.id&&a.run.cwd===b.run.cwd&&a.run.archivedAt===b.run.archivedAt&&sameItems(a.run.fileChanges,b.run.fileChanges)&&sameItems(a.requests,b.requests)&&sameItems(a.allRequests,b.allRequests)&&sameItems(a.deliveries,b.deliveries)&&sameItems(a.nativePending,b.nativePending)&&a.onOpenInput===b.onOpenInput&&a.onToggle===b.onToggle&&a.openFile===b.openFile&&a.openReference===b.openReference&&a.openChanges===b.openChanges);
 
 const MemoConversation=memo(RetainedConversation);
 export default function Conversation(props:ComponentProps<typeof RetainedConversation>){

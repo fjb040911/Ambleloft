@@ -1,0 +1,56 @@
+[
+  [
+    {
+      "action": "open_app",
+      "ref": null,
+      "items": 18,
+      "images": 0,
+      "dispatched": null,
+      "inputVerified": null,
+      "readback": null,
+      "meaningObserved": false
+    },
+    {
+      "action": "fill",
+      "ref": "1.8",
+      "items": 18,
+      "images": 0,
+      "dispatched": true,
+      "inputVerified": true,
+      "readback": "changed",
+      "meaningObserved": false
+    },
+    {
+      "action": "navigate",
+      "ref": "2.2",
+      "items": 29,
+      "images": 0,
+      "dispatched": true,
+      "inputVerified": null,
+      "readback": "changed",
+      "meaningObserved": true
+    }
+  ],
+  [
+    {
+      "action": "open_app",
+      "ref": null,
+      "items": 25,
+      "images": 0,
+      "dispatched": null,
+      "inputVerified": null,
+      "readback": null,
+      "meaningObserved": false
+    },
+    {
+      "action": "fill",
+      "ref": "1.8",
+      "items": 29,
+      "images": 0,
+      "dispatched": true,
+      "inputVerified": true,
+      "readback": "changed",
+      "meaningObserved": true
+    }
+  ]
+]

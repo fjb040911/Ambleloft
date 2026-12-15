@@ -1,7 +1,9 @@
 // MCP Apps 2026-01-26, backed by extension Operations, not a second permission system.
 const {randomUUID}=require('node:crypto');
+const {isDeepStrictEqual}=require('node:util');
 const fs=require('node:fs/promises');
 const path=require('node:path');
+const native=require('./a2ui/protocol.cjs');
 const VERSION='2026-01-26';
 const MIME='text/html;profile=mcp-app';
 const CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms";
@@ -9,12 +11,88 @@ const fault=code=>Object.assign(Error(code),{code});
 function toolResult(result){return result.ok?{content:[{type:'text',text:JSON.stringify(result.query?{query:result.query,receipt:result.receipt,value:result.value}:result.value)}],structuredContent:result.value}:{content:[{type:'text',text:result.error.message}],isError:true,_meta:{ambleError:result.error}};}
 function toolDescriptor(op){return {name:op.id,title:op.title,description:op.description,inputSchema:op.inputSchema,...(op._meta?{_meta:{...op._meta,ui:{...op._meta.ui,visibility:op.exposeTo?op.exposeTo.map(c=>c==='agent'?'model':'app'):['model','app']}}}:{})};}
 class McpApps {
- constructor({service,router,runtime,locale=()=> 'en',theme=()=> 'light'}){Object.assign(this,{service,router,runtime,locale,theme});this.sessions=new Map();}
- async tools(context){return (await this.router.list(context)).filter(op=>op._meta?.ui).map(toolDescriptor);}
+ presentations=new WeakMap();
+ constructor({service,router,runtime,openHome,locale=()=> 'en',theme=()=> 'light'}){Object.assign(this,{service,router,runtime,openHome,locale,theme});this.sessions=new Map();}
+ async tools(context,operations){return (operations??await this.router.list(context)).filter(op=>op._meta?.ui).map(toolDescriptor);}
+ previousDraft(run,group,revision){
+  // Immutable snapshots may be on an older history page. Return only the
+  // extension's own previous prefill, never the view or unconfirmed UI edits.
+  const records=this.runtime.taskAppHistory?.(run)??[...(run.taskApps||[])].reverse();
+  for(const record of records){
+   if(record.surfaceGroup!==group)continue;
+   if(record.revision!==revision||record.superseded||record.projectId!==run.projectId||
+      record.conversationId!==run.conversationId)return;
+   try{
+    return native.definition(record.definition).messages.findLast(m=>m.updateDataModel?.path==='/draft')?.updateDataModel.value;
+   }catch{return;}
+  }
+ }
  async invokeTask(id,input,context,run,turnKey){
   let item;try{item=this.router.item(id);}catch{return this.router.invoke(id,input,context);}
+  const operation=item.manifest.operations.find(op=>op.id===id);
+  const shape=operation?.outputSchema?.properties;
+  // Coalesce identical requests only for replaceable, read-only native cards.
+  // A later turn or edited input must still reach the extension.
+  if(!turnKey||context.caller!=='agent'||!operation?.projectScoped||operation.effect!=='read'||
+     !shape?.a2ui||!shape.replacePrevious||context.projectId!==run.projectId)
+   return this.dispatchTask(id,input,context,run,turnKey,item);
+  let state=this.presentations.get(run);
+  if(state?.turnKey!==turnKey){
+   state={turnKey,latest:new Map()};
+   this.presentations.set(run,state);
+  }
+  const prior=state.latest.get(id);
+  const ref=native.taskRef(run,item.id);
+  if(prior&&ref&&prior.ref===ref&&prior.revision===item.active&&prior.generation===item.generation&&isDeepStrictEqual(prior.input,input)){
+   const response=await prior.promise;
+   if(response.ok&&prior.card&&state.latest.get(id)===prior&&!prior.card.superseded){
+    await this.router.check({item,operation,input,context,projectId:run.projectId});
+    return response;
+   }
+  }
+  const entry={ref,revision:item.active,generation:item.generation,input:structuredClone(input)};
+  state.latest.set(id,entry);
+  entry.promise=this.dispatchTask(id,input,context,run,turnKey,item,entry);
+  try{return await entry.promise}
+  finally{if(!entry.card&&state.latest.get(id)===entry)state.latest.delete(id)}
+ }
+ // A newer package may need to recognize a conversation that predates
+ // its own storage. Never replay an old action or share old view data.
+ priorSurfaceOperations(run,item){
+  const names=new Set();
+  for(const r of this.runtime.taskAppHistory?.(run)??run.taskApps??[]){
+   if(r.extensionId===item.id&&r.projectId===run.projectId&&r.conversationId===run.conversationId&&
+      r.revision!==item.active&&r.resourceUri?.startsWith('a2ui:')&&item.manifest.operations.some(o=>o.id===r.operationId))
+    names.add(r.operationId);
+  }
+  return [...names];
+ }
+ async dispatchTask(id,input,context,run,turnKey,item,entry){
   const revision=item.active,generation=item.generation;
-  const result=await this.router.invoke(id,input,context);
+  const task={ref:native.taskRef(run,item.id)};
+  if(task.ref&&context.projectId===run.projectId){
+   const prior=this.priorSurfaceOperations(run,item);
+   if(prior.length)task.priorSurfaceOperations=prior;
+  }
+  if(entry&&task.ref)task.previousDraft=this.previousDraft(run,task.ref+'/'+id,revision);
+  const result=await this.router.invoke(id,input,{...context,task});
+  const op=item.manifest.operations.find(o=>o.id===id);
+  if(result.ok&&op?.projectScoped&&op.effect==='read'&&op.outputSchema?.properties?.a2ui&&result.value?.a2ui){
+   if(!task.ref||item.active!==revision||item.generation!==generation||context.signal?.aborted)throw fault('FORBIDDEN');
+   const surface=native.definition(result.value.a2ui);
+   const record={id:randomUUID(),turnKey,conversationId:run.conversationId,projectId:run.projectId,extensionId:item.id,revision,
+     operationId:id,resourceUri:'a2ui:'+surface.id,title:this.service.localized(item,op.title),extensionName:this.service.displayName(item),
+     input:structuredClone(input),definition:result.value.a2ui};
+   const prior=run.taskApps||[];
+   const replace=op.outputSchema.properties.replacePrevious&&result.value.replacePrevious===true;
+   if(replace)record.surfaceGroup=task.ref+'/'+id;
+   const history=replace?prior.map(a=>a.operationId===id&&a.extensionId===item.id&&a.conversationId===run.conversationId&&a.projectId===run.projectId&&a.resourceUri.startsWith('a2ui:')&&!a.superseded?{...a,superseded:true}:a):prior;
+   run.taskApps=[...history,record];this.runtime.changed(run);
+   await this.runtime.persist(undefined,run);
+   if(replace&&entry)entry.card=record;
+   // The model sees only the public acknowledgement. Bound values stay in the task.
+   return {...result,value:{presented:true,summary:result.value.summary||record.title}};
+  }
   const uri=item.manifest.operations.find(op=>op.id===id)?._meta?.ui?.resourceUri;
   if(result.ok&&uri&&item.active===revision&&item.generation===generation&&!context.signal?.aborted){
    const resource=item.manifest.contributes.mcpApps.find(r=>r.uri===uri);
@@ -39,10 +117,19 @@ class McpApps {
   for(const op of await this.router.list(context))if(op._meta?.ui?.resourceUri===uri){const item=this.router.item(op.id),generation=item.generation;const value=await this.readResource(item,uri);context.validate?.();if(item.generation!==generation)throw fault('FORBIDDEN');return value;}
   throw fault('FORBIDDEN');
  }
+ findRecord(run,appId){
+  if(!run)return;
+  const seen=new Set();
+  const records=this.runtime.taskAppHistory?.(run)??[...(run.taskApps||[])].reverse();
+  for(const record of records){
+   if(record.id===appId)return record.superseded||seen.has(record.surfaceGroup)?undefined:record;
+   if(record.surfaceGroup)seen.add(record.surfaceGroup);
+  }
+ }
  validate(s){
   if(this.sessions.get(s.id)!==s||s.owner.window.isDestroyed())throw fault('CANCELLED');
   const run=this.runtime.runs.find(r=>r.id===s.runId);
-  if(!run||run.archivedAt||run.conversationId!==s.record.conversationId||run.projectId!==s.record.projectId||!run.taskApps?.some(a=>a.id===s.record.id))throw fault('FORBIDDEN');
+  if(!run||run.archivedAt||run.conversationId!==s.record.conversationId||run.projectId!==s.record.projectId||!this.findRecord(run,s.record.id))throw fault('FORBIDDEN');
   const item=this.router.item(s.record.operationId);
   if(item.id!==s.record.extensionId||item.active!==s.record.revision||item.generation!==s.generation)throw fault('FORBIDDEN');
   return item;
@@ -52,16 +139,25 @@ class McpApps {
  }
  async open(owner,{runId,appId}){
   if([...this.sessions.values()].filter(s=>s.owner.id===owner.id).length>=12)throw fault('BUSY');
-  const run=this.runtime.runs.find(r=>r.id===runId),record=run?.taskApps?.find(a=>a.id===appId);if(!record)throw fault('NOT_FOUND');
+  const run=this.runtime.runs.find(r=>r.id===runId),record=this.findRecord(run,appId);if(!record)throw fault('NOT_FOUND');
   const item=this.router.item(record.operationId);
   const s={id:randomUUID(),owner,runId,record,generation:item.generation,phase:'new',pending:new Map(),seen:new Set()};this.sessions.set(s.id,s);
-  try{await this.check(s);const resource=await this.readResource(item,record.resourceUri);await this.check(s);s.html=resource.contents[0].text;return {sessionId:s.id,url:'amble-app://'+s.id+'/index.html'};}catch(e){this.close(owner,s.id);throw e;}
+  try{await this.check(s);
+   if(record.resourceUri.startsWith('a2ui:')){
+    s.surface=native.definition(record.definition);
+    s.task={ref:native.taskRef(run,item.id),surfaceId:s.surface.id};
+    const prior=this.priorSurfaceOperations(run,item);
+    if(prior.length)s.task.priorSurfaceOperations=prior;
+    if(!s.task.ref||record.resourceUri!=='a2ui:'+s.surface.id)throw fault('FORBIDDEN');
+    return {sessionId:s.id,url:'',surface:s.surface.messages};
+   }
+   const resource=await this.readResource(item,record.resourceUri);await this.check(s);s.html=resource.contents[0].text;return {sessionId:s.id,url:'amble-app://'+s.id+'/index.html'};}catch(e){this.close(owner,s.id);throw e;}
  }
  close(owner,id){const s=this.sessions.get(id);if(s?.owner.id!==owner.id)return;for(const controller of s.pending.values())controller.abort();this.sessions.delete(id);}
  closeOwner(owner){for(const s of [...this.sessions.values()])if(s.owner.id===owner.id)this.close(owner,s.id);}
  invalidate(extensionId){for(const s of [...this.sessions.values()])if(s.record.extensionId===extensionId){this.close(s.owner,s.id);if(!s.owner.window.isDestroyed())s.owner.window.webContents.send('task-app:closed',{sessionId:s.id});}}
  contextChanged(){for(const s of this.sessions.values())if(s.phase==='ready'&&!s.owner.window.isDestroyed())s.owner.window.webContents.send('task-app:context',{sessionId:s.id,context:{theme:this.theme(),locale:this.locale()}});}
- async document(url){try{const u=new URL(url),s=this.sessions.get(u.host);if(!s||u.pathname!=='/index.html'||u.search||u.hash)throw fault('FORBIDDEN');await this.check(s);if(s.documentServed)throw fault('FORBIDDEN');s.documentServed=true;return new Response(s.html,{headers:{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':CSP,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Permissions-Policy':'camera=(), microphone=(), geolocation=(), clipboard-write=()'}});}catch{return new Response(null,{status:403});}}
+ async document(url){try{const u=new URL(url),s=this.sessions.get(u.host);if(!s||s.surface||u.pathname!=='/index.html'||u.search||u.hash)throw fault('FORBIDDEN');await this.check(s);if(s.documentServed)throw fault('FORBIDDEN');s.documentServed=true;return new Response(s.html,{headers:{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':CSP,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Permissions-Policy':'camera=(), microphone=(), geolocation=(), clipboard-write=()'}});}catch{return new Response(null,{status:403});}}
  async rpc(owner,sessionId,message){
   const s=this.sessions.get(sessionId),id=message?.id;let executionRequested=false;
   const error=(code,text)=>({jsonrpc:'2.0',id:id??null,error:{code,message:text,...(message?.method==='tools/call'?{data:{effectStatus:executionRequested?'unknown':'notStarted'}}:{})}});
@@ -72,6 +168,30 @@ class McpApps {
   let controller;
   try{
    await this.check(s);
+   if(s.surface){
+    if(notification||typeof id!=='string'||s.seen.has(id)||s.pending.size||s.seen.size>=4096)throw fault('BUSY');
+    s.seen.add(id);
+    if(message.method==='a2ui/home'){
+     if(!this.openHome||!s.surface.items.some(i=>i.component==='Home'))throw fault('FORBIDDEN');
+     const {extensionId,projectId,revision,conversationId}=s.record;
+     this.openHome(owner,{extensionId,projectId,revision,task:s.task,valid:()=>{
+       const run=this.runtime.runs.find(r=>r.id===s.runId);
+       return run&&!run.archivedAt&&run.conversationId===conversationId&&run.projectId===projectId;
+     }});
+     return {jsonrpc:'2.0',id,result:{extensionId}};
+    }
+    const intent=native.intent(s.surface,message),{extensionId,projectId}=s.record;
+    const op=this.validate(s).manifest.operations.find(o=>o.id===extensionId+'.'+intent.name);
+    if(!op?.projectScoped||!op.outputSchema?.properties?.a2uiPatch||!op.exposeTo.includes('page')||(intent.read&&op.effect!=='read'))throw fault('FORBIDDEN');
+    controller=new AbortController();s.pending.set(id,controller);
+    const fieldLabels=s.surface.items.flatMap(i=>i.component==='Fields'?i.fields:
+      i.component==='Choice'?[{name:i.name,label:i.label,unit:'',choice:true}]:[]).slice(0,12);
+    const result=await this.router.invoke(op.id,{...intent.context,projectId},{caller:'page',extensionId,owner,task:s.task,fieldLabels,
+      signal:controller.signal,canUseProject:value=>value===projectId,validate:()=>this.validate(s)});
+    await this.check(s);
+    if(!result.ok)return error(-32000,result.error.code);
+    return {jsonrpc:'2.0',id,result:native.updates(result.value.a2uiPatch,s.surface.id)};
+   }
    if(notification){
     if(message.method==='notifications/cancelled'){s.pending.get(message.params?.requestId)?.abort();return null;}
     if(message.method==='ui/notifications/initialized'&&s.phase==='initializing'){s.phase='ready';return {notifications:[{jsonrpc:'2.0',method:'ui/notifications/tool-input',params:{arguments:s.record.input}},{jsonrpc:'2.0',method:'ui/notifications/tool-result',params:s.record.result}]};}

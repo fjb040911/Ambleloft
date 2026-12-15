@@ -1,0 +1,16 @@
+{
+  "platform": "Windows x64",
+  "build": "R4",
+  "modelRequested": "glm-5.4",
+  "protocol": "Responses",
+  "promptPlanned": "给我看字符映射表的高级查看界面",
+  "status": "blocked_before_chat",
+  "reason": "remote_review_requires_direct_user_authorization_in_windows_thread",
+  "modelRequests": 0,
+  "imagesSent": 0,
+  "desktopToolCalls": 0,
+  "toolTrace": [],
+  "finalWindow": null,
+  "readbackVerified": null,
+  "temporaryKeyMaterialRemoved": true
+}

@@ -88,3 +88,41 @@ test('gallery navigation never counts as creation and requires a scoped crop for
   state.creationSent=true;
   assert.equal(read([card],page,scope).directMatches.length,0);
 });
+test('only the unique explicitly requested display checkbox may reveal a panel',()=>{
+  const {read}=setup();
+  const c={role:'UIA CheckBox',source:'semantic',label:'详细查看',checked:false};
+  const args={userTask:'给我看示例应用的详细查看界面',requestedCreation:null};
+  assert.equal(read([c],{},args).items[0].interaction,'navigate');
+  for(const controls of [[c,c],[{...c,checked:true}],[{...c,label:'删除'}]]){
+    assert.ok(read(controls,{},args).items.every(i=>!i.ref));
+  }
+  assert.ok(!read([c],{},{...args,remembered:false}).items[0].ref);
+});
+test('dropdown reports the current selection without exposing edit values',()=>{
+  const {read}=setup();
+  const control={selectedValue:'sample'};
+  const combo={role:'UIA ComboBox',source:'semantic',label:'Category',dropdown:true,navigation:true,control};
+  const edit={role:'UIA Edit',source:'semantic',label:'Search',search:true,control};
+  const result=read([combo,edit],{},{requestedCreation:null});
+  assert.equal(result.items[0].value,'sample');
+  assert.ok(!('value' in result.items[1]));
+});
+test('an explicit app prefix preserves a unique display toggle with a read-only follow-up',()=>{
+  const {read}=setup();
+  const c={role:'UIA CheckBox',source:'semantic',label:'详细查看',checked:false};
+  const desktopIntent={alias:'示例工具',revision:'r'};
+  const options={requestedCreation:null,desktopIntent};
+  const prompt='打开示例工具，给我看详细查看面板。';
+  for(const userTask of [prompt,'打开示例工具，展开详细查看，告诉我当前类别和分组。']){
+    const args={...options,userTask};
+    assert.equal(read([c],{},args).items[0].interaction,'navigate');
+    for(const value of [null,{alias:'别的工具',revision:'r'},{alias:'示例工具'}])
+      assert.ok(!read([c],{},{...args,desktopIntent:value}).items[0].ref);
+    for(const patch of [{checked:true},{source:'ocr'},{role:'UIA Button'}])
+      assert.ok(!read([{...c,...patch}],{},args).items[0].ref);
+    assert.ok(!read([c,c],{},args).items.some(i=>i.ref));
+  }
+  for(const userTask of ['打开示例工具，不要展开详细查看','打开示例工具，展开详细查看，然后删除项目',
+    '打开示例工具，展开详细查看，告诉我当前类别，发送','打开示例工具，展开详细查看设置'])
+    assert.ok(!read([c],{},{...options,userTask}).items[0].ref);
+});

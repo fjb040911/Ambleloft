@@ -406,3 +406,31 @@ test('card filters stay in one row and expose extra categories and legacy tags f
  await expect(cards).toHaveCount(1);
  await expect(cards.first().locator('[data-slot=toggle-group-item]').first()).toHaveAttribute('aria-pressed','true');
 });
+
+test('install failure stays visible after catalog refresh from a card and its details',async({page})=>{
+ await openCenter(page);
+ await page.evaluate(()=>{
+  const store=(window as any).desktop.store;
+  const catalog=store.catalog;
+  store.catalog=async(input:any)=>{
+   const result=await catalog(input);
+   for(const item of result.items)item.release.hostRequirements={minVersion:'0.10.1'};
+   return result;
+  };
+  store.install=async()=>{
+   window.dispatchEvent(new Event('extensions:changed'));
+   throw Error('STORE_HOST_VERSION_UNSUPPORTED');
+  };
+ });
+ await page.getByRole('tab',{name:'发现',exact:true}).click();
+ const add=page.getByRole('button',{name:'添加：研究工具 1',exact:true});
+ const failure=page.getByRole('alertdialog',{name:'安装失败 · 研究工具 1'});
+ for(const detail of [false,true]){
+  if(detail)await page.evaluate(()=>(window as any).__openListing({sourceId:'curated',listingId:'tool-1'}));
+  await (detail?page.getByRole('dialog').getByRole('button',{name:'添加：研究工具 1'}):add).click();
+  await expect(failure).toContainText('请将 Ambleloft 更新至 0.10.1 或更高版本后重试。');
+  await failure.getByRole('button',{name:'关闭'}).click();
+  await expect(failure).toHaveCount(0);
+  if(detail)await expect(page.getByRole('dialog')).toBeVisible();
+ }
+});

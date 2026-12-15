@@ -47,6 +47,7 @@ function diagnosticReport(run, appVersion) {
       const t=m.timing;
       return {turnKey:m.id,...(['workspace','storage'].includes(t.lastQueueReason)?{lastQueueReason:t.lastQueueReason}:{}),...(['new','continuation'].includes(t.entry)?{entry:t.entry}:{}),
         ...(['completed','failed','interrupted'].includes(t.outcome)?{outcome:t.outcome}:{}),
+        ...(t.desktopConfirmation==='host'?{desktopConfirmation:'host'}:{}),
         ...durations(t,['firstResponseMs','workerStartedMs','firstToolMs','durationMs'])};
     }),
     followupTimings:(run.conversation?.updates || []).slice(-100).map(u=>({
@@ -56,6 +57,7 @@ function diagnosticReport(run, appVersion) {
     })),
     requests: (run.modelRequests || []).slice(-100).map(d => ({
       ...pick(d, ['requestId', 'threadId', 'parentThreadId', 'turnKey', 'startedAt', 'durationMs', 'protocol', 'stage', 'httpStatus', 'events', 'done', 'finishReason', 'failed', 'cancelled', 'timedOut', 'requestBytes', 'messageCount', 'toolCorrectionAttempts', 'diagnosticVersion', 'toolChoice']),
+      ...(d.toolChoiceFallback===true?{toolChoiceFallback:true}:{}),
       ...(typeof d.causeCode==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(d.causeCode)?{causeCode:d.causeCode}:{}),
       ...(typeof d.lastEventAt==='string'&&/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(d.lastEventAt)?{lastEventAt:d.lastEventAt}:{}),
       ...(d.loopGuard ? {loopGuard: pick(d.loopGuard, ['action', 'kind', 'count', 'warningAt', 'pauseAt'])} : {}),

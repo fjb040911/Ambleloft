@@ -6,13 +6,13 @@ const genericNew=label=>/^(新建|new)(?:…|\.{3})?$/iu.test(label.trim());
 // Translate a scoped MCP snapshot to the same short-lived refs consumed by
 // the native chat policy. Only the common task owns approval and dispatch.
 function mcpObservation(view,{
-  state,w,key,windows,refs,observation,userTask,requestedCreation,namedTarget,
+  state,w,key,windows,refs,observation,userTask,desktopIntent,requestedCreation,namedTarget,
   windowsTemplateWindow,windowsTypeAttempted,blankAttempted,
   remembered,inspectControls,shown
 }){
   const {surface,title,items:controls,images}=view;
   const popup=view.popup || surface!==w.id;
-  const semantic=controls.flatMap((c,id)=>c.source==='semantic'?
+  const semantic=controls.flatMap((c,id)=>c.source==='semantic' && !c.observationOnly?
     [{id,role:c.role,label:c.label,action:'click'}]:[]);
   // A hint (e.g. a Templates tab) cannot establish a page transition.
   // Bind picker evidence to the dispatched action and compare semantic
@@ -45,6 +45,33 @@ function mcpObservation(view,{
     const opensPicker=c.source==='semantic' && c.create && genericNew(c.label);
     const create=typedChoice || blankTemplate || (c.create && !opensPicker);
     const item={label:c.label,kind:c.role,source:c.source,imageIndex:c.imageIndex};
+    if(c.source==='semantic' && typeof c.selected==='boolean')item.selected=c.selected;
+    if(c.role==='UIA RadioButton'){
+      // Group IDs belong to one observation. A mutually exclusive choice
+      // does not establish that changing it only navigates a view.
+      item.effect='choiceOnly';
+      if(c.group){
+        item.group={id:c.group,basis:c.groupBasis,label:c.groupLabel};
+        if(controls.filter(v=>v.role===c.role && v.group===c.group && v.selected===true).length>1){
+          delete item.selected;
+          item.conflictingSelection=true;
+        }
+      }
+      return item;
+    }
+    if(c.observationOnly)return item;
+    if(c.dropdown && c.control?.selectedValue)item.value=c.control.selectedValue;
+    const toggle=typeof c.checked==='boolean' && !c.navigation;
+    if(toggle){
+      item.checked=c.checked;
+      if(!remembered || c.source!=='semantic' || c.role!=='UIA CheckBox' || c.checked || controls.filter(v=>v.label===c.label).length!==1 ||
+        !require('./desktop-intent.cjs').displayToggle(userTask,c.label,desktopIntent))return item;
+      item.purpose='Reveal requested view once. Verify checked state after navigation.';
+    }
+    const editable=c.control?.kind==='search' && !c.search;
+    if(editable && (!remembered || namedTarget))return item;
+    if(c.search && (!remembered || controls.filter(v=>v.search).length!==1))return item;
+    if((c.search||editable) && state.filled)return item;
     if(c.newDocument && (!remembered || requestedCreation!=='text' || !view.editor ||
         locked || windowsTypeAttempted))return null;
     if(c.source==='tab' && (!remembered || locked || entry || c.imageIndex==null))return null;
@@ -61,21 +88,29 @@ function mcpObservation(view,{
       item.visualCheck='Read the attached crop. Only if it matches the requested destination, pass its exact visible label without shortcut in visualLabel with this action.';
     }
     const ref=observation+'.'+(id+1);
-    const navigation=remembered && (opensPicker || c.navigation || (popup && c.source==='ocr' &&
+    const navigation=remembered && (toggle || opensPicker || c.navigation || (popup && c.source==='ocr' &&
       c.requested && controls.filter(v=>v.label===c.label).length===1 &&
       /(?:打开|显示|查看|open|show|view).{0,24}(?:选项|设置|偏好设置|options|settings|preferences)/iu.test(userTask)));
     const menuKey=navigation && JSON.stringify([surface,title,c.role,c.label,c.x,c.y]);
     if(menuKey && state.visitedMenus.has(menuKey) && !(opensPicker && reopen))return {...item,alreadyDispatched:true};
-    refs.set(ref,{id,action:c.newDocument?'newDocument':'click',kind:c.role,label:c.label,create,typedChoice,blankTemplate,
+    const bounds=view.bounds;
+    const position=bounds && {x:Math.floor(1000*(c.x-bounds.x)/bounds.width),y:Math.floor(1000*(c.y-bounds.y)/bounds.height)};
+    refs.set(ref,{id,toggle,source:c.source,x:c.x,y:c.y,position,editable,search:c.search,action:editable||c.search?'fill':c.newDocument?'newDocument':'click',kind:c.role,label:c.label,create,typedChoice,blankTemplate,
       pickerEntry:opensPicker?{pid:w.pid,surface,signature,key,retry:!!reopen}:undefined,mcpNavigation:navigation,menuKey,verifyLabel:c.verifyLabel});
-    return {...item,ref,interaction:create?'create':navigation?'navigate':c.requested?'click':'confirm'};
+    return {...item,ref,interaction:editable?'type':c.search?'fill':create?'create':navigation?'navigate':c.requested?'click':'confirm'};
   }).filter(Boolean);
   return {windowId:w.id,title:title||w.name,surface:popup?'popup':'window',
     windows,items,backend:'windows-mcp',
+    ...(items.some(i=>i.kind==='UIA RadioButton')?{
+      choiceGuidance:'Radio groups are observation only. Group IDs refer to this snapshot. Report only explicit selected states. Missing state is unknown. A radio choice may change a setting; never use a nearby control to select it.'
+    }:{}),
     ...(view.editor?{editor:view.editor}:{}),
     ...(items.some(i=>i.source==='tab')?{tabGuidance:'These are existing tabs, not New buttons. Compare the icon crops. Prefer a verified New entry when present. Do not edit the existing document.'}:{}),
     ...(view.context?.length?{visibleHints:view.context,
       hintPolicy:'Visible text without a ref is context only. It can identify a current section or status, not a verified action or proof of creation.'}:{}),
+    ...(view.context?.some(c=>c.reason==='toggleStateUnverified')?{
+      blockedGuidance:'A matching checkbox has no verified toggle state and cannot be operated. Do not invent refs from labels, IDs, or pixels. If no verified alternative is available, report the limitation and stop.'
+    }:{}),
     directMatches:items.filter(i=>i.ref && (i.interaction==='create'||i.source==='expand'||userTask.includes(i.label)) &&
       i.interaction!=='confirm').map(({ref,label,interaction})=>({ref,label,interaction})),
     ...(requestedCreation?{

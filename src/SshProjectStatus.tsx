@@ -1,5 +1,5 @@
-import {useEffect,useId,useRef,useState} from 'react';
-import {Server,CheckCircle2,Unplug,LoaderCircle,AlertCircle,Terminal,Settings2,PlugZap,X,ChevronDown} from 'lucide-react';
+import {useEffect,type ReactNode,useRef,useState} from 'react';
+import {Server,CheckCircle2,Unplug,LoaderCircle,AlertCircle,Terminal,Settings2,PlugZap,X} from 'lucide-react';
 import {Button} from './components/ui/button';
 import {sshLabels,sshErrorMessage} from './ssh-state';
 import type {SshConnection} from './SshProjectFields';
@@ -13,9 +13,9 @@ const explanations:Record<string,string>={
  disconnecting:'正在关闭共享连接。',connected:'文件、终端和 Agent 共用此连接。',
  authentication:'请更新凭据，然后重新测试连接。',untrusted:'请核对服务器指纹和连接配置后再连接。',error:'连接未建立，请检查网络或连接设置后重试。'
 };
-export default function SshProjectStatus({project,connection,loading,error:syncError,edit,openTerminal,collapsible=false}:{collapsible?:boolean;project:Project;connection?:SshConnection;loading:boolean;error:string;edit():void;openTerminal():void}){
+export default function SshProjectStatus({project,connection,loading,error:syncError,edit,openTerminal,collapsible=false,render}:{render(part:{summary:ReactNode;body:ReactNode;state:string}):ReactNode;collapsible?:boolean;project:Project;connection?:SshConnection;loading:boolean;error:string;edit():void;openTerminal():void}){
  const api=window.desktop?.ssh;
- const detailsId=useId();
+
  const [environmentState,setEnvironmentState]=useState(''),[environmentError,setEnvironmentError]=useState('');
  const [refresh,setRefresh]=useState(0);
  const environmentKey=JSON.stringify(project.environment);
@@ -24,10 +24,6 @@ export default function SshProjectStatus({project,connection,loading,error:syncE
   let live=true,checking=false;const check=async()=>{if(checking)return;checking=true;setEnvironmentState('checking');try{await api?.validate({id:project.connectionId!,path:project.path,environment:project.environment});if(live){setEnvironmentState('ready');setEnvironmentError('');}}catch(e){if(live){setEnvironmentState('error');setEnvironmentError(sshErrorMessage(e));}}finally{checking=false;}};
   void check();const timer=setInterval(()=>{if(document.visibilityState==='visible')void check();},15000);window.addEventListener('focus',check);return()=>{live=false;clearInterval(timer);window.removeEventListener('focus',check);};
  },[api,project.connectionId,project.path,environmentKey,connection?.state,refresh]);
- const preferenceKey='amble.ssh-details.'+project.id;
- const [showDetails,setShowDetails]=useState(()=>{try{return localStorage.getItem(preferenceKey)==='expanded';}catch{return false;}});
- const expanded=!collapsible||showDetails;
- const toggleDetails=()=>{const next=!showDetails;setShowDetails(next);try{localStorage.setItem(preferenceKey,next?'expanded':'collapsed');}catch{/* Keep the control usable when storage is unavailable. */}};
  const [pending,setPending]=useState(''),[error,setError]=useState('');const generation=useRef(0);
  useEffect(()=>{if(connection?.state==='connected')setError('');},[connection?.state]);
  const state=pending||(loading?'loading':syncError?'unavailable':!connection?'missing':connection.state||'disconnected');
@@ -38,11 +34,8 @@ export default function SshProjectStatus({project,connection,loading,error:syncE
  const pathLabel=project.environment?.kind==='docker'?`${project.environment.containerName} → ${project.path}`:project.path;
  const address=connection?`${connection.username}@${connection.host}:${connection.port}`:project.name;
  const badge=<span className="ssh-status-badge" role="status" aria-live="polite"><Icon size={14} aria-hidden="true"/>SSH · {t(sshLabels[state]||sshLabels.error)}</span>;
- return <section className="ssh-status" data-collapsible={collapsible} data-expanded={expanded} data-state={state} aria-label={t('SSH 连接')}>
-  {collapsible&&<button type="button" className="ssh-status-summary" onClick={toggleDetails} aria-expanded={expanded} aria-controls={detailsId} aria-label={t(expanded?'收起 SSH 连接详情':'展开 SSH 连接详情')}>
-   {badge}<span className="ssh-summary-address" title={address}>{address}</span><code className="ssh-summary-path" title={pathLabel}>{pathLabel}</code><span className="ssh-summary-toggle">{t(expanded?'收起':'详情')}<ChevronDown size={14} aria-hidden="true"/></span>
-  </button>}
-  <div className="ssh-status-body" id={detailsId} hidden={!expanded}>
+ const summary=<>{badge}<span className="ssh-summary-address" title={address}>{address}</span><code className="ssh-summary-path" title={pathLabel}>{pathLabel}</code></>;
+ const body=<div className="ssh-status-body">
   <div className="ssh-status-main"><div className="ssh-status-identity"><Server size={18} aria-hidden="true"/><strong title={connection?.name||project.name}>{connection?.name||project.name}</strong>{!collapsible&&badge}</div>
    <p className="ssh-status-address">{connection&&<span title={`${connection.username}@${connection.host}:${connection.port}`}>{connection.username}@{connection.host}:{connection.port}</span>}<code title={pathLabel}>{pathLabel}</code></p>
    {project.environment?.kind==='docker'&&<p role="status" className="ssh-status-help">Docker · {t(environmentState==='ready'?'工作环境可用':environmentState==='checking'?'正在检查工作环境…':environmentState==='error'?'工作环境不可用，请检查容器和目录。':'连接后检查工作环境')}</p>}
@@ -54,6 +47,6 @@ export default function SshProjectStatus({project,connection,loading,error:syncE
    {connected&&project.environment?.kind==='docker'&&<Button type="button" size="sm" variant="ghost" onClick={()=>setRefresh(value=>value+1)}>{t('刷新环境状态')}</Button>}
    {!repair&&<Button type="button" size="sm" variant="ghost" disabled={progress||state==='disconnecting'} onClick={edit}><Settings2/>{t('连接设置')}</Button>}
   </div>
-  </div>
- </section>;
+  </div>;
+ return <>{render({summary,body,state})}</>;
 }

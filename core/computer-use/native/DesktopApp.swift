@@ -42,9 +42,15 @@ func appWindows(_ path:String, restoreMinimized:Bool) -> [String:Any] {
         guard let pid=row[kCGWindowOwnerPID as String] as? pid_t,pids.contains(pid),
               row[kCGWindowLayer as String] as? Int==0,let id=row[kCGWindowNumber as String] as? Int,
               let title=row[kCGWindowName as String] as? String,!title.isEmpty else{return nil}
-        var result:[String:Any]=["id":id,"pid":pid,"name":title]
+        var result:[String:Any]=["id":id,"pid":pid,"name":title,"foreground":false]
         if let focused=NativeWindow.attribute(AXUIElementCreateApplication(pid),kAXFocusedWindowAttribute),
-           let window=NativeWindow(CGWindowID(id),host:getpid(),expected:title),CFEqual(focused,window.ax){result["focused"]=true}
+           let window=NativeWindow(CGWindowID(id),host:getpid(),expected:title),CFEqual(focused,window.ax){
+            result["focused"]=true
+            result["foreground"]=NSWorkspace.shared.frontmostApplication?.processIdentifier==pid
+            if let children=NativeWindow.attribute(window.ax,kAXChildrenAttribute) as? [AXUIElement] {
+                result["hasSheet"]=children.contains{NativeWindow.attribute($0,kAXRoleAttribute) as? String==kAXSheetRole}
+            }
+        }
         return result
     }
     if !windows.isEmpty {return ["windows":windows]}
