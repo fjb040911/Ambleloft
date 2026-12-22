@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Blocks, BookOpen, ClipboardCheck, ShieldCheck, UserRound } from 'lucide-react'
+import { Blocks, BookOpen, ClipboardCheck, ExternalLink, UserRound } from 'lucide-react'
 import { Info, LogIn, LogOut, CircleUserRound, Settings2 } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover'
 import { t } from './i18n'
 import { Button } from './components/ui/button'
 import { SettingsCard } from './SettingsPrimitives'
-import Modal from './Modal'
+import ManagementDialog from './ManagementDialog'
 
 type AppRow = {
   denied?: string
@@ -165,16 +165,16 @@ function AccountPopover({s, menu, begin}: {s: Snapshot; menu: MenuProps; begin: 
       {user ? <span className="grid size-6 place-items-center rounded-full bg-foreground text-xs font-semibold text-background">{Array.from(user.label)[0]?.toUpperCase()}</span>
         : <CircleUserRound className="size-5" />}
     </PopoverTrigger>
-    <PopoverContent side="right" align="end" sideOffset={8} className="w-64 max-w-[85vw] gap-1 p-1.5 motion-reduce:animate-none" aria-label="账号与帮助">
-      <div className="px-2.5 pt-2 pb-1.5">
-        <div className="truncate text-sm font-medium">{user?.label || 'Ambleloft 账号'}</div>
-        <div className="mt-1 break-all text-xs leading-5 text-muted-foreground">{user ? user.email || user.org : '使用 Agent 无需登录。部分业务扩展需要账号授权。'}</div>
-      </div>
+    <PopoverContent side="right" align="end" sideOffset={8} className={`max-w-[85vw] gap-1 p-1.5 motion-reduce:animate-none ${user ? 'w-64' : 'w-48'}`} aria-label="账号与帮助">
       {user ? <>
+        <div className="px-2.5 pt-2 pb-1.5">
+          <div className="truncate text-sm font-medium">{user.label}</div>
+          <div className="mt-1 break-all text-xs leading-5 text-muted-foreground">{user.email || user.org}</div>
+        </div>
         <Button size="sm" variant="ghost" className={row} onClick={()=>select(menu.manage)}><Settings2/>账号与扩展授权</Button>
         <Button size="sm" variant="ghost" className={row} disabled={s.busy} onClick={()=>select(()=>begin('logout'))}><LogOut/>退出登录</Button>
       </> : <Button size="sm" variant="ghost" className={row} disabled={s.busy} onClick={()=>select(()=>begin('login'))}><LogIn/>登录 Ambleloft</Button>}
-      <div className="mx-2 my-0.5 h-px bg-border"/>
+      {user && <div className="mx-2 my-0.5 h-px bg-border"/>}
       <Button size="sm" variant="ghost" className={row} onClick={()=>select(menu.about)}><Info/>{t('关于 Ambleloft')}</Button>
     </PopoverContent>
   </Popover>
@@ -246,10 +246,20 @@ function AccountActions({ s, revoke, menu }: { s: Snapshot; revoke?: string; men
         </Button>
       )}
       {action && (
-        <Modal
+        <ManagementDialog
+          focusTitle={action.kind === 'login'}
+          className={action.kind === 'login' ? 'sm:max-w-[420px] p-6 gap-5' : ''}
           title={
             action.kind === 'login'
-              ? '登录 Ambleloft'
+              ? <span className="flex items-center gap-3">
+                  <img src="./brand/icon-128.png" alt="" className="size-10 shrink-0"/>
+                  <span className="grid min-w-0 gap-1">
+                    <span className="text-lg leading-6">登录 Ambleloft</span>
+                    <span className="text-xs font-normal leading-4 text-muted-foreground [overflow-wrap:anywhere]">
+                      {s.org}{!s.remote && ' · 本机模拟 SSO'}
+                    </span>
+                  </span>
+                </span>
               : action.kind === 'logout'
                 ? '退出登录'
                 : '撤销扩展授权'
@@ -260,30 +270,33 @@ function AccountActions({ s, revoke, menu }: { s: Snapshot; revoke?: string; men
           <div className="space-y-4 text-sm">
             {action.kind === 'login' ? (
               <>
-                <p className="flex items-center gap-2">
-                  <ShieldCheck size={18} />
-                  {s.org} · {s.remote ? '身份服务' : '本机模拟 SSO'}
-                </p>
-                <p className="text-muted-foreground">
-                  {s.account && '切换时将先结束当前会话。'}
-                  {s.remote
-                    ? '请在浏览器中使用邮箱和密码登录，完成后返回 Ambleloft。首次登录请先打开管理员提供的邀请链接激活账号。'
-                    : '选择演示身份。登录后，各扩展仍需分别获得你的授权。'}
-                </p>
-                <div className="grid gap-2">
+                {s.account && <p>切换账号将结束当前会话。</p>}
+                {s.remote ? (
+                  <div className="space-y-1.5">
+                    <p>在浏览器中用邮箱和密码登录，完成后返回此处。</p>
+                    <p className="text-xs leading-5 text-muted-foreground">首次登录前，请通过管理员发来的邀请链接激活账号。</p>
+                  </div>
+                ) : <p>选择演示身份。登录后，各扩展仍需分别获得你的授权。</p>}
+                <div className="grid gap-3">
                   {enroll && <label className="grid gap-2">设备配对码
                     <input type="password" autoComplete="off" maxLength={64} placeholder="输入试用门户或管理员提供的配对码" disabled={busy} value={pairCode} onChange={e=>pair(e.target.value)} className="rounded-md border bg-transparent px-3 py-2"/>
                   </label>}
                   {s.device?.id && <p className="text-xs text-muted-foreground">设备 {s.device.id.slice(0,13)} · 证书有效至 {new Date(s.device.expires!).toLocaleDateString()}</p>}
                   {s.remote && (
-                    <Button disabled={busy || (!!enroll && !pairCode.trim())} onClick={() => void execute()}>
-                      {busy ? '等待浏览器登录…' : '在浏览器中登录'}
-                    </Button>
-                  )}
-                  {s.remote && busy && (
-                    <Button variant="outline" onClick={() => void window.desktop!.enterprise!.cancelLogin()}>
-                      取消登录
-                    </Button>
+                    <div className="mt-1 flex flex-wrap items-center justify-end gap-3">
+                      {busy ? (
+                        <>
+                          <span role="status" className="text-muted-foreground">等待浏览器登录…</span>
+                          <Button variant="outline" onClick={() => void window.desktop!.enterprise!.cancelLogin()}>
+                            取消登录
+                          </Button>
+                        </>
+                      ) : (
+                        <Button disabled={!!enroll && !pairCode.trim()} onClick={() => void execute()}>
+                          在浏览器中登录<ExternalLink data-icon="inline-end" aria-hidden="true"/>
+                        </Button>
+                      )}
+                    </div>
                   )}
                   {s.users.map((u) => (
                     <Button
@@ -319,7 +332,7 @@ function AccountActions({ s, revoke, menu }: { s: Snapshot; revoke?: string; men
             )}
             {error && <p role="alert">{error}</p>}
           </div>
-        </Modal>
+        </ManagementDialog>
       )}
     </>
   )
