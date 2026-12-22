@@ -1,3 +1,4 @@
+const {metadata:capabilities}=require('../extensions/capability-protocol.cjs');
 const crypto = require('node:crypto');
 const {validateSource} = require('../catalog-store/catalog.cjs');
 const MAX = 1024 * 1024;
@@ -21,10 +22,10 @@ function definition(value) {
     if(source.snapshotId!==undefined){if(!/^[a-f0-9]{64}$/.test(source.snapshotId))throw Error('快照标识无效');normalized.snapshotId=source.snapshotId;}
     const usage=entry.usage?{mode:'when-relevant',when:text(entry.usage.when,'使用场景',2000,true),whenNot:text(entry.usage.whenNot||'','使用边界',2000,true)}:undefined;
     const selectionOrigin=entry.selectionOrigin&&['template-default','user-selected','imported','legacy'].includes(entry.selectionOrigin.kind)?Object.fromEntries(Object.entries(entry.selectionOrigin).filter(([key,val])=>['kind','templateBindingId','recommendationId','roleVersion'].includes(key)&&typeof val==='string'&&val.length<150)):undefined;
-    return {key:crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex').slice(0,24),name,label,purpose,source:normalized,...(usage?{usage}:{}),...(selectionOrigin?{selectionOrigin}:{})};
+    return {...capabilities(entry),key:crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex').slice(0,24),name,label,purpose,source:normalized,...(usage?{usage}:{}),...(selectionOrigin?{selectionOrigin}:{})};
   });
   if (new Set(skills.map(s=>s.name)).size !== skills.length) throw Error('同一角色不能重复声明同名技能');
-  const metadata={};
+  const metadata=capabilities(value);
   if(value.discovery!==undefined)metadata.discovery=require('../catalog-store/role-discovery.cjs').validateDiscovery(value.discovery);
   if(value.modelChoice!=null){
     const choice=value.modelChoice;
@@ -42,7 +43,8 @@ function roleCatalog(value) {
   for (const item of value.items) {
     if (!id(item.id) || seen.has(item.id) || !/^\d+\.\d+\.\d+$/.test(item.version)) throw Error('ROLE_CATALOG_ID');
     seen.add(item.id);text(item.publisher,'发布者',120);
-    for (const locale of ['zh','en']) definition({...item[locale],skills:item.skills});
+    const needs=capabilities(item);
+    for (const locale of ['zh','en']) definition({...item[locale],...needs,skills:item.skills});
     if (item.skills.some(s=>s.source.kind !== 'store' || s.source.sourceId !== value.sourceId)) throw Error('ROLE_CATALOG_SKILL_SOURCE');
   }
   return value;

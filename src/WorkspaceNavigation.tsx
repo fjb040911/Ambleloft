@@ -24,16 +24,16 @@ function NavigationTitle({children,className=''}:{children:string;className?:str
 }
 const PROJECT_TASK_PAGE_SIZE = 5;
 const CHAT_PAGE_SIZE = 30;
-export type NavTask = {revision?:number;unread?:boolean;queued?:boolean;questions?:AgentRun["questions"];collaboration?:AgentRun['collaboration'];archivedAt?:string|null;id:string; title:string; projectId:string|null; createdAt:string; updatedAt?:string; status:string; draft?:boolean};
+export type NavTask = {pending?:boolean;revision?:number;unread?:boolean;queued?:boolean;questions?:AgentRun["questions"];collaboration?:AgentRun['collaboration'];archivedAt?:string|null;id:string; title:string; projectId:string|null; createdAt:string; updatedAt?:string; status:string; draft?:boolean};
 const taskStatusIcons = {
- draft: [FilePenLine, '草稿'], queued: [Clock3, '排队中'], preparing: [Hourglass, '准备中'],
+ pending: [TriangleAlert, '待处理'], draft: [FilePenLine, '草稿'], queued: [Clock3, '排队中'], preparing: [Hourglass, '准备中'],
  running: [LoaderCircle, '运行中'], question: [MessageCircleQuestion, '等待回答'], waiting: [Shield, '等待审批'],
  stopping: [CircleStop, '停止中'], failed: [TriangleAlert, '失败'], interrupted: [CirclePause, '已中断'],
  completed: [CircleCheck, '已完成'],
 } as const;
 
 function TaskStatusIcon({task}:{task:NavTask}) {
- const state = task.draft ? 'draft' : task.queued ? 'queued'
+ const state = task.pending ? 'pending' : task.draft ? 'draft' : task.queued ? 'queued'
   : task.status==='waiting' && task.questions?.some(question=>question.blocking) ? 'question' : task.status;
  if (!(state in taskStatusIcons) || (state==='completed' && !task.unread)) return null;
  const [Icon,label]=taskStatusIcons[state as keyof typeof taskStatusIcons];
@@ -62,7 +62,7 @@ function projectGapAt(event:DragEvent<HTMLDivElement>){
  return start;
 }
 
-export default function WorkspaceNavigation({moveProject,sshConnections=[],sshLoading=false,sshError=false,activeGroup,extensionsContent,workforceContent,projects,tasks,selected,projectId,open,newTask,openProject,editProject,editTask,addProject}:{moveProject(id:string,target:string,side:DropSide):Promise<void>;sshConnections?:SshConnection[];sshLoading?:boolean;sshError?:boolean;activeGroup?:WorkspaceGroup;extensionsContent?:ReactNode;workforceContent?:ReactNode;projects:Project[];tasks:NavTask[];selected:string|null;projectId:string;open(task:NavTask):void;newTask(project?:string):void;openProject(id:string):void;editProject(project:Project):void;editTask(task:NavTask):void;addProject():void}) {
+export default function WorkspaceNavigation({projectGroups,projectHeadings,projectListLabel,moveProject,sshConnections=[],sshLoading=false,sshError=false,activeGroup,extensionsContent,workforceContent,projects,tasks,selected,projectId,open,newTask,openProject,editProject,editTask,addProject}:{projectGroups?:Map<string,string>;projectHeadings?:Map<string,string>;projectListLabel?:string;moveProject(id:string,target:string,side:DropSide):Promise<void>;sshConnections?:SshConnection[];sshLoading?:boolean;sshError?:boolean;activeGroup?:WorkspaceGroup;extensionsContent?:ReactNode;workforceContent?:ReactNode;projects:Project[];tasks:NavTask[];selected:string|null;projectId:string;open(task:NavTask):void;newTask(project?:string):void;openProject(id:string):void;editProject(project:Project):void;editTask(task:NavTask):void;addProject():void}) {
  useLanguage();
  // Keep visited virtualized trees mounted so their measured row heights survive
  // category switches; never-visited categories do not contribute startup work.
@@ -107,7 +107,15 @@ export default function WorkspaceNavigation({moveProject,sshConnections=[],sshLo
  },[settling]);
  const [drop,setDrop]=useState<number|null>(null);
  const sourceIndex=projects.findIndex(project=>project.id===dragged);
- const validGap=(gap:number)=>gap!==sourceIndex&&gap!==sourceIndex+1;
+ const sameGroup=(a:number,b:number)=>!!projects[a]&&!!projects[b]&&projectGroups?.get(projects[a].id)===projectGroups?.get(projects[b].id);
+ const sortable=(i:number)=>sameGroup(i,i-1)||sameGroup(i,i+1);
+ const canDrop=(gap:number,event:DragEvent<HTMLDivElement>)=>{
+  if(sourceIndex<0||gap===sourceIndex||gap===sourceIndex+1)return false;
+  const el=(event.target as Element).closest('[data-project-menu]');
+  if(projectGroups&&el&&projectGroups.get(el.getAttribute('data-project-menu')!)!==projectGroups.get(dragged!))return false;
+  if((event.target as Element).closest('.provider-caption'))return false;
+  return sameGroup(sourceIndex,gap)||sameGroup(sourceIndex,gap-1);
+ };
  const endDrag=()=>{setDragged(null);setDrop(null);};
  const [projectLimit,setProjectLimit]=useState(30);
  const dateGroup=(task:NavTask)=>{const date=new Date(task.updatedAt||task.createdAt);const today=new Date();today.setHours(0,0,0,0);const yesterday=new Date(today);yesterday.setDate(yesterday.getDate()-1);const week=new Date(today);week.setDate(week.getDate()-6);return date>=today?'今天':date>=yesterday?'昨天':date>=week?'近 7 天':'更早';};
@@ -147,8 +155,17 @@ export default function WorkspaceNavigation({moveProject,sshConnections=[],sshLo
  };
  const dismissPreview=()=>{const anchor=preview?.anchor;const target=anchor?.querySelector<HTMLElement>('.project-tree-name');target?.focus();hide();};
  const previewIndex=preview?projects.findIndex(project=>project.id===preview.project.id):-1;
+ // A native extension view otherwise covers the floating project details.
+ const overlay=previewIndex>=0&&preview?.project.type==='extension';
+ useLayoutEffect(()=>{
+   if(!overlay)return;
+   const key='project-preview-'+crypto.randomUUID();
+   window.desktop?.extensionPage?.overlay?.({key,enabled:true});
+   return ()=>{window.desktop?.extensionPage?.overlay?.({key,enabled:false});};
+ },[overlay]);
+ useEffect(()=>{if(preview&&previewIndex<0)hide();},[preview,previewIndex]);
  const movePreview=(target:number,side:DropSide)=>{
-  if(!preview||!projects[target])return;
+  if(!preview||!sameGroup(previewIndex,target))return;
   dismissPreview();
   moveProject(preview.project.id,projects[target].id,side);
  };
@@ -161,37 +178,38 @@ export default function WorkspaceNavigation({moveProject,sshConnections=[],sshLo
  };
  const changeGroup=(key:WorkspaceGroup,open:boolean)=>{if(!activeGroup)setGroups(old=>({...old,[key]:!open}));};
  return <SidebarContent ref={contentRef} className="workspace-navigation" data-scrolled={listScrolled||undefined} onScroll={event=>{setListScrolled(event.currentTarget.scrollTop>0);hide();if(!restoringScroll.current)scrollPositions.current[activeGroup||'all']=event.currentTarget.scrollTop;}} onKeyDown={e=>{if(e.key==='Escape')hide();}}>
-  {mountedGroup('projects')&&<SidebarGroup className={activeGroup&&activeGroup!=='projects'?'p-0 hidden':'p-0'} role="region" aria-label={t("我的项目")}><Collapsible open={!!activeGroup||!groups.projects} onOpenChange={open=>changeGroup('projects',open)}>{heading('projects','添加项目',addProject)}<NavigationContent static={!!activeGroup} id="nav-projects" inert={!activeGroup&&groups.projects} aria-hidden={!activeGroup&&groups.projects}><SidebarGroupContent data-project-dragging={dragged?true:undefined}
+  {mountedGroup('projects')&&<SidebarGroup className={activeGroup&&activeGroup!=='projects'?'p-0 hidden':'p-0'} role="region" aria-label={projectListLabel||t("我的项目")}><Collapsible open={!!activeGroup||!groups.projects} onOpenChange={open=>changeGroup('projects',open)}>{heading('projects','添加项目',addProject)}<NavigationContent static={!!activeGroup} id="nav-projects" inert={!activeGroup&&groups.projects} aria-hidden={!activeGroup&&groups.projects}><SidebarGroupContent data-project-dragging={dragged?true:undefined}
     onDragOver={event=>{
      if(!dragged)return;
-     event.preventDefault();event.dataTransfer.dropEffect='move';
-     const gap=projectGapAt(event);
-     setDrop(validGap(gap)?gap:null);
+     event.preventDefault();
+     const gap=projectGapAt(event),allowed=canDrop(gap,event);
+     event.dataTransfer.dropEffect=allowed?'move':'none';
+     setDrop(allowed?gap:null);
     }}
     onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDrop(null);}}
     onDrop={event=>{
      if(!dragged)return;
      event.preventDefault();
      const gap=projectGapAt(event);
-     if(validGap(gap)){
+     if(canDrop(gap,event)){
       const placement={id:dragged,saved:false,fromBelow:sourceIndex>gap};
-      const target=projects[gap]??projects.at(-1);
+      const before=sameGroup(sourceIndex,gap),target=projects[before?gap:gap-1];
       if(target){
        setSettling(placement);
-       void moveProject(dragged,target.id,gap===projects.length?'after':'before').finally(()=>{
+       void moveProject(dragged,target.id,before?'before':'after').finally(()=>{
         setSettling(current=>current===placement?{...placement,saved:true}:current);
        });
       }
      }
      endDrag();
     }}>
-  {projects.slice(0,dragged?projects.length:projectLimit).map((project,index)=>{const connection=sshConnections.find(c=>c.id===project.connectionId);const state=sshProjectState(project,connection,sshLoading,sshError);const foldedForDrag=dragged===project.id||settling?.id===project.id;const expanded=!foldedForDrag&&!collapsed.has(project.id);const toggleLabel=t(!expanded?"展开项目：":"折叠项目：")+project.name;const StateIcon=state==='connected'?Check:['loading','connecting','reconnecting','disconnecting'].includes(state)?LoaderCircle:state==='disconnected'?Circle:TriangleAlert;return <VirtualBlock estimatedHeight={44} key={project.id} enabled={projects.length>30&&!dragged}><SidebarMenu data-project-menu={project.id}><SidebarMenuItem className="project-tree"
+  {projects.slice(0,dragged?projects.length:projectLimit).map((project,index)=>{const connection=sshConnections.find(c=>c.id===project.connectionId);const state=sshProjectState(project,connection,sshLoading,sshError);const foldedForDrag=dragged===project.id||settling?.id===project.id;const expanded=!foldedForDrag&&!collapsed.has(project.id);const toggleLabel=t(!expanded?"展开项目：":"折叠项目：")+project.name;const StateIcon=state==='connected'?Check:['loading','connecting','reconnecting','disconnecting'].includes(state)?LoaderCircle:state==='disconnected'?Circle:TriangleAlert;return <VirtualBlock estimatedHeight={44} key={project.id} enabled={projects.length>30&&!dragged}>{projectHeadings?.has(project.id)&&<div className="provider-caption">{projectHeadings.get(project.id)}</div>}<SidebarMenu data-project-menu={project.id}><SidebarMenuItem className="project-tree"
     data-drag-source={dragged===project.id||undefined}
-    data-gap-shift={drop===null?undefined:index<drop?'up':'down'}
-    data-drop-side={drop===index?'before':drop===projects.length&&index===drop-1?'after':undefined}>
+    data-gap-shift={drop===null||!sameGroup(index,sourceIndex)?undefined:index<drop?'up':'down'}
+    data-drop-side={drop===null||!sameGroup(index,sourceIndex)?undefined:drop===index?'before':index===drop-1&&!sameGroup(index,drop)?'after':undefined}>
     <div className={`project-tree-row ${projectId===project.id?'selected':''}`} data-preview-open={preview?.project.id===project.id||undefined} onMouseLeave={leave} onContextMenu={e=>{e.preventDefault();hide();editProject(project);}}>
-   <button type="button" className="icon-button tree-toggle" draggable={projects.length>1}
-    aria-label={toggleLabel} title={projects.length>1?`${toggleLabel} · ${t('拖动调整项目顺序')}`:toggleLabel}
+   <button type="button" className="icon-button tree-toggle" draggable={sortable(index)}
+    aria-label={toggleLabel} title={sortable(index)?`${toggleLabel} · ${t('拖动调整项目顺序')}`:toggleLabel}
     aria-expanded={expanded} aria-controls={`project-tasks-${project.id}`}
     onMouseEnter={hide} onFocus={hide} onClick={()=>toggleProject(project.id)}
     onDragStart={event=>{
@@ -202,9 +220,9 @@ export default function WorkspaceNavigation({moveProject,sshConnections=[],sshLo
      setSettling(null);setDragged(project.id);
     }} onDragEnd={endDrag}>
     {project.type==='ssh'?<Server size={18} strokeWidth={1.6}/>:expanded?<FolderOpen size={18} strokeWidth={1.6}/>:<Folder size={18} strokeWidth={1.6}/>}
-    {projects.length>1&&<GripVertical className="project-grip" size={16} aria-hidden="true"/>}
+    {sortable(index)&&<GripVertical className="project-grip" size={16} aria-hidden="true"/>}
    </button>
-   <SidebarMenuButton variant="row" isActive={projectId===project.id} aria-current={projectId===project.id?'page':undefined} className="project-tree-name min-w-0 flex-1 px-0 group-has-data-[sidebar=menu-action]/menu-item:pr-0 data-active:text-inherit" onClick={()=>openProject(project.id)} onMouseEnter={e=>show(e.currentTarget,project)} onFocus={e=>show(e.currentTarget,project)} onBlur={leave} onKeyDown={e=>{if(e.key==='ArrowRight'&&preview){e.preventDefault();previewRef.current?.querySelector('button')?.focus();}}}><NavigationTitle className="project-tree-title">{project.name}</NavigationTitle>{project.type==='ssh'&&<small className="ssh-nav-state" data-state={state} role="img" title={t(sshLabels[state]||sshLabels.error)} aria-label={t(sshLabels[state]||sshLabels.error)}><StateIcon aria-hidden="true"/></small>}</SidebarMenuButton>
+   <SidebarMenuButton variant="row" isActive={projectId===project.id} aria-current={projectId===project.id?'page':undefined} className="project-tree-name min-w-0 flex-1 px-0 group-has-data-[sidebar=menu-action]/menu-item:pr-0 data-active:text-inherit" onClick={()=>{hide();openProject(project.id);}} onMouseEnter={e=>show(e.currentTarget,project)} onFocus={e=>show(e.currentTarget,project)} onBlur={leave} onKeyDown={e=>{if(e.key==='ArrowRight'&&preview){e.preventDefault();previewRef.current?.querySelector('button')?.focus();}}}><NavigationTitle className="project-tree-title">{project.name}</NavigationTitle>{project.type==='ssh'&&<small className="ssh-nav-state" data-state={state} role="img" title={t(sshLabels[state]||sshLabels.error)} aria-label={t(sshLabels[state]||sshLabels.error)}><StateIcon aria-hidden="true"/></small>}</SidebarMenuButton>
    <span className="tree-row-actions"><SidebarMenuAction className="icon-button row-menu shrink-0 static h-8 w-7 after:inset-0" aria-label={`${t("管理项目：")}${project.name}`} onClick={event=>{event.stopPropagation();hide();editProject(project);}}><MoreHorizontal size={15}/></SidebarMenuAction>
    <SidebarMenuAction className="icon-button row-menu shrink-0 static h-8 w-7 after:inset-0" aria-label={`${t("在项目中新建任务：")}${project.name}`} onClick={event=>{event.stopPropagation();hide();newTask(project.id);}}><SquarePen size={15}/></SidebarMenuAction></span>
   </div><div className="project-drag-reveal" data-folded={foldedForDrag||undefined} inert={foldedForDrag} aria-hidden={foldedForDrag||undefined}>
@@ -216,9 +234,9 @@ export default function WorkspaceNavigation({moveProject,sshConnections=[],sshLo
 
   {preview&&previewIndex>=0&&<Popover open onOpenChange={open=>{if(!open)hide();}}><PopoverContent className={projectInfoPopupClassName} anchor={preview.anchor} side="right" align="start" sideOffset={12} initialFocus={false} ref={previewRef} role="region" aria-label={t("项目信息")} onMouseEnter={cancel} onMouseLeave={leave} onFocus={cancel} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))hide();}} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();dismissPreview();}}}><ProjectInfo project={preview.project} connection={sshConnections.find(c=>c.id===preview.project.connectionId)} connectionState={sshProjectState(preview.project,sshConnections.find(c=>c.id===preview.project.connectionId),sshLoading,sshError)} name={preview.project.name} path={preview.project.path} count={tasks.filter(t=>t.projectId===preview.project.id).length} edit={()=>{const project=preview.project;hide();editProject(project);}}>
     <div className="project-info-order" role="group" aria-label={t('项目顺序')}>
-     <Button size="sm" variant="ghost" disabled={previewIndex===0} onClick={()=>movePreview(0,'before')}><ArrowUpToLine/>{t('移到最前')}</Button>
-     <Button size="sm" variant="ghost" disabled={previewIndex===0} onClick={()=>movePreview(previewIndex-1,'before')}><ArrowUp/>{t('上移')}</Button>
-     <Button size="sm" variant="ghost" disabled={previewIndex===projects.length-1} onClick={()=>movePreview(previewIndex+1,'after')}><ArrowDown/>{t('下移')}</Button>
+     <Button size="sm" variant="ghost" disabled={!sameGroup(previewIndex,previewIndex-1)} onClick={()=>movePreview(projects.findIndex((_,i)=>sameGroup(previewIndex,i)),'before')}><ArrowUpToLine/>{t('移到最前')}</Button>
+     <Button size="sm" variant="ghost" disabled={!sameGroup(previewIndex,previewIndex-1)} onClick={()=>movePreview(previewIndex-1,'before')}><ArrowUp/>{t('上移')}</Button>
+     <Button size="sm" variant="ghost" disabled={!sameGroup(previewIndex,previewIndex+1)} onClick={()=>movePreview(previewIndex+1,'after')}><ArrowDown/>{t('下移')}</Button>
     </div>
    </ProjectInfo></PopoverContent></Popover>}
  </SidebarContent>;

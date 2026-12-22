@@ -318,8 +318,9 @@ function createWindowsMcpDriver(target,options={}){
       }
     }
     const page=!editor && await gallery(frame,words,policy,image,ocr,png,signal);
-    return {...project(frame,words,policy,image,editor,page),
-      bounds:{x:l,y:t,width:r-l,height:b-t,physical:true},keyboard:frame.keyboard,inputStamp:frame.inputStamp,...(policy.windowImage?{preview:require('./desktop-progress.cjs').preview(image,policy.region)}:{}),identity:JSON.stringify(frame.identity)};
+    const makePreview=()=>require('./desktop-progress.cjs').preview(image,policy.region);
+    return {...project(frame,words,policy,image,editor,page),document:frame.document,
+      bounds:{x:l,y:t,width:r-l,height:b-t,physical:true},keyboard:frame.keyboard,inputStamp:frame.inputStamp,...(policy.windowImage?{preview:policy.deferPreview?makePreview:makePreview()}:{}),identity:JSON.stringify(frame.identity)};
   }
   return {
     windowsMcp:true,
@@ -378,10 +379,14 @@ function createWindowsMcpDriver(target,options={}){
       try{
         if(!prior||prior.token!==token||closed)throw Error();
         const item=prior.view.items[id];
-        const keyboard=action==='pressKey';
+        const writing=action==='writeDocument';
+        const keyboard=action==='pressKey'||writing;
         const to=gesture==='drag'?prior.view.items[toId]:undefined;
         if(keyboard){
-          if(!prior.view.keyboard||!require('./desktop-actions.cjs').keys.includes(key)||gesture)throw Error();
+          if(writing){
+            if(!hostControl||gesture||id!=='document'||prior.view.document?.id!==id||!prior.view.keyboard)throw Error();
+            require('./document-draft.cjs').prose(value);
+          }else if(!prior.view.keyboard||!require('./desktop-actions.cjs').keys.includes(key)||gesture)throw Error();
         }else if(!item || item.observationOnly || action!==(item.control?.kind==='search'?'fill':item.newDocument?'newDocument':'click'))throw Error();
         if(gesture && (!['scroll','hover','drag','rightClick','doubleClick'].includes(gesture)||
             item.source!=='semantic'||action!=='click'||item.create||
@@ -397,7 +402,7 @@ function createWindowsMcpDriver(target,options={}){
           if(!active.focused)throw Error();
         }
         stage='重新观察窗口';
-        const fresh=await snapshot(signal,{...prior.policy,share:item?.source==='tab',windowImage:false},keyboard||item.source==='semantic');
+        const fresh=await snapshot(signal,{...prior.policy,share:item?.source==='tab',windowImage:false},(keyboard&&!writing)||item?.source==='semantic');
         stage='窗口身份';
         if(prior.binding!==scope || prior.view.identity!==fresh.identity)throw Error();
         stage='控件位置、名称或像素';
@@ -408,7 +413,8 @@ function createWindowsMcpDriver(target,options={}){
         let payload;
         if(keyboard){
           if(JSON.stringify(prior.view.keyboard)!==JSON.stringify(fresh.keyboard))throw Error();
-          payload={op:'pressKey',key,target:scope};
+          if(writing&&fresh.document?.id!==id)throw Error();
+          payload=writing?{op:'writeDocument',value,target:scope}:{op:'pressKey',key,target:scope};
         }else{
           if(!matches(item)||to&&!matches(to))throw Error();
           payload={op:item.source==='expand'?'expand':item.newDocument?'newDocument':action,target:scope};
@@ -433,7 +439,7 @@ function createWindowsMcpDriver(target,options={}){
         });
         if(result.interrupted && !result.sent)
           throw Object.assign(Error('控制已中断，未派发'),{code:'MCP_TAKEOVER'});
-        if(!committed||!result.sent)throw Error();
+        if(!committed||!result.sent||writing&&result.verified!==true)throw Error();
         return true;
       }catch(error){
         if(error?.code==='MCP_TAKEOVER')throw error;

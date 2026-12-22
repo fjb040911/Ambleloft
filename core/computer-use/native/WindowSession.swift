@@ -298,6 +298,87 @@ struct NativeWindow {
         return actual
     }
 }
+// Some editors expose a focused layout container and text ranges but no
+// writable AXValue. Never infer an insertion point from the title alone.
+extension NativeWindow {
+    func editorCanvas(_ focus:AXUIElement, empty:Bool)->Bool {
+        guard !IsSecureEventInputEnabled(),let current=selectedFocus,CFEqual(current,focus),
+              let role=Self.attribute(focus,kAXRoleAttribute) as? String,
+              [kAXGroupRole,kAXSplitGroupRole].contains(role),
+              Self.attribute(ax,kAXSubroleAttribute) as? String==kAXStandardWindowSubrole,
+              Self.attribute(ax,kAXDocumentAttribute)==nil,
+              let rect=box(focus),let win=box(ax),rect.width>=win.width*0.5,rect.height>=win.height*0.4,
+              win.contains(CGPoint(x:rect.midX,y:rect.midY)),
+              let children=Self.attribute(ax,kAXChildrenAttribute) as? [AXUIElement],
+              !children.contains(where:{Self.attribute($0,kAXRoleAttribute) as? String == kAXSheetRole})
+              else{return false}
+        for key in [kAXSelectedTextRangeAttribute,kAXVisibleCharacterRangeAttribute] {
+            var range=CFRange()
+            guard let raw=Self.attribute(focus,key),CFGetTypeID(raw)==AXValueGetTypeID(),
+                  AXValueGetValue(raw as! AXValue,.cfRange,&range),
+                  !empty || (range.location==0 && range.length==0) else{return false}
+        }
+        return true
+    }
+}
+@available(macOS 14.0, *)
+extension WindowFrame {
+    func documentLines(in region:CGRect) throws -> [String] {
+        guard let crop=image.cropping(to:region.integral) else{return []}
+        let request=VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages=["zh-Hans","en-US"]
+        try VNImageRequestHandler(cgImage:crop).perform([request])
+        return (request.results ?? []).compactMap{$0.topCandidates(1).first?.string}
+    }
+    func readDocument(in rect:CGRect) throws -> [[String]] {
+        // A thin editor border can change Vision's segmentation. Keep each
+        // pass intact, with no spelling or punctuation substitutions.
+        let bounds=rect.integral
+        guard bounds.height>4 else{return []}
+        return try [CGFloat(0),2].flatMap { inset in
+            try documentPass(in:CGRect(x:bounds.minX,y:bounds.minY+inset,
+                width:bounds.width,height:bounds.height-inset))
+        }
+    }
+    private func documentPass(in rect:CGRect) throws -> [[String]] {
+        guard let area=image.cropping(to:rect.integral) else{return []}
+        let request=VNRecognizeTextRequest()
+        request.recognitionLanguages=["zh-Hans","en-US"]
+        try VNImageRequestHandler(cgImage:area).perform([request])
+        let observations=request.results ?? []
+        let initial=observations.compactMap{$0.topCandidates(1).first?.string}
+        guard !initial.isEmpty,initial.count<=120 else{return []}
+        // Re-observe the entire detected text block. Derive bounds from
+        // Vision only. Neither the draft nor its spelling biases OCR.
+        let w=CGFloat(area.width),h=CGFloat(area.height)
+        let boxes=observations.map{$0.boundingBox}
+        let block=boxes.reduce(CGRect.null){$0.union($1)}
+        let heights=boxes.map{$0.height*h}.sorted()
+        let line=max(4,heights[heights.count/2])
+        let pixels=CGRect(x:block.minX*w,y:(1-block.maxY)*h,width:block.width*w,height:block.height*h)
+        var readings=[initial]
+        for margin:CGFloat in [1.5,3] {
+            let roi=pixels.insetBy(dx:-line*margin,dy:-line*margin).integral
+            guard let crop=area.cropping(to:roi),
+                  let gray=CGContext(data:nil,width:crop.width,height:crop.height,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceGray(),bitmapInfo:0) else{continue}
+            gray.draw(crop,in:CGRect(x:0,y:0,width:crop.width,height:crop.height))
+            guard let frame=gray.makeImage() else{continue}
+            try VNImageRequestHandler(cgImage:frame).perform([request])
+            readings.append((request.results ?? []).compactMap{$0.topCandidates(1).first?.string})
+        }
+        return readings
+    }
+    func zeroWordCount() throws -> Bool {
+        let w=CGFloat(image.width),h=CGFloat(image.height)
+        let labels=try documentLines(in:CGRect(x:0,y:h*0.94,width:w*0.55,height:h*0.06))
+        let fields=labels.flatMap{$0.components(separatedBy:CharacterSet(charactersIn:"|｜"))}
+        return fields.contains{field in
+            field.replacingOccurrences(of:" ",with:"").range(of:#"^(?:字数[:：]?0|0(?:字|words?))$"#,
+                options:[.regularExpression,.caseInsensitive]) != nil
+        }
+    }
+}
 func reply(_ object: Any) {
     guard let data=try? JSONSerialization.data(withJSONObject:object) else { exit(2) }
     FileHandle.standardOutput.write(data);FileHandle.standardOutput.write(Data([10]))
@@ -327,7 +408,7 @@ func reply(_ object: Any) {
         }
         reply(["raised":false]);return
     }
-    let reading=request=="observe-read" || request=="observe-detail"
+    let reading=request=="observe-read" || request=="observe-detail" || request=="observe-draft"
     guard request=="observe" || reading else {return}
     func physicalInput()->[UInt32] {
         [CGEventType.keyDown,.leftMouseDown,.rightMouseDown,.otherMouseDown,.scrollWheel].map {
@@ -360,10 +441,24 @@ func reply(_ object: Any) {
         if let checked=control.checked { descriptor["checkedState"]=checked }
         return descriptor
     }
-    reply(["elements":elements,"headings":[window.name]] as [String:Any])
+    func documentField(_ control:NativeWindow.Control)->Bool {
+        guard control.role==kAXTextAreaRole,control.original=="",
+              let rect=window.box(control.element),let win=window.box(window.ax),
+              rect.width>=win.width*0.4,rect.height>=win.height*0.35,win.contains(CGPoint(x:rect.midX,y:rect.midY)),
+              NativeWindow.attribute(window.ax,kAXDocumentAttribute)==nil,
+              let focus=NativeWindow.attribute(window.appElement,kAXFocusedUIElementAttribute),
+              CFEqual(focus,control.element),NativeWindow.attribute(control.element,kAXValueAttribute) as? String=="" else{return false}
+        return true
+    }
+    var observed:[String:Any]=["elements":elements,"headings":[window.name]]
+    if reading,let i=controls.firstIndex(where:documentField) {
+        observed["document"]=["id":String(i+1)]
+    }
+    reply(observed)
     var nextReadingText:AXUIElement?,nextListRow:AXUIElement?
     var prefActions=[String:() async throws -> Bool]()
     var screenshot:CGImage?, bounds=CGRect.zero, focus:AXUIElement?
+    var documentCanvas=false
     var capturedCanvas=false
     var command=readLine()
     if command=="capture" {
@@ -410,12 +505,21 @@ func reply(_ object: Any) {
                                           "y":Int((rect.midY-bounds.minY)*CGFloat(image.height)/bounds.height)]
             }
             capture["anchors"]=anchors
+            if request=="observe-draft",let focus,window.editorCanvas(focus,empty:true) {
+                let tabs=Set(controls.filter{$0.role==kAXButtonRole}.map{$0.label.lowercased()})
+                let toolbar:Set<String>=["开始","插入","页面布局","布局","引用","审阅","视图","home","insert","page layout","layout","references","review","view"]
+                if tabs.intersection(toolbar).count>=3,let detail=try? await WindowFrame.capture(window,detail:true),
+                   detail.bounds==bounds,(try? detail.zeroWordCount())==true {
+                    documentCanvas=true
+                    capture["documentCanvas"]=true
+                }
+            }
             if window.queryFocusValid {
                 if let ax=window.terminalAX(){capture["terminalReady"]=isEmptyPrompt(ax.line)}
                 else if let detail=try? await WindowFrame.capture(window,detail:true),
                         let row=try? detail.terminalPrompt(){capture["terminalReady"]=isEmptyPrompt(row.line)}
             }
-            if request=="observe-detail"{capture["pane"]=window.readingPane(frame,rows,next:&nextReadingText)}
+            if request=="observe-detail" || request=="observe-draft"{capture["pane"]=window.readingPane(frame,rows,next:&nextReadingText)}
             reply(capture)
         } catch { let e=error as NSError; reply(["error":"capture","domain":e.domain,"code":e.code]);return }
         command=readLine()
@@ -574,6 +678,41 @@ func reply(_ object: Any) {
             try? await Task.sleep(nanoseconds:20_000_000)
         }
         guard app.isActive,window.stillSelected(host) else{reply(["applied":false,"reason":"focus"]);return}
+    }
+    if op["action"]=="writeDocument",op["id"]=="0" {
+        guard #available(macOS 14.0,*),documentCanvas,let focus,
+              let value=op["value"],!value.isEmpty,value.utf16.count<=2000,
+              value.unicodeScalars.allSatisfy({$0=="\n" || !CharacterSet.controlCharacters.contains($0)}),
+              let fresh=try? await WindowFrame.capture(window,detail:true),fresh.bounds==bounds,
+              (try? fresh.zeroWordCount())==true,window.editorCanvas(focus,empty:true),
+              window.stillSelected(host),initialInput==physicalInput() else{reply(["applied":false,"reason":"focus"]);return}
+        func ready()->Bool {
+            NSRunningApplication(processIdentifier:window.owner)?.isActive==true &&
+                CGEventSource.flagsState(.hidSystemState).intersection([.maskControl,.maskCommand,.maskAlternate]).isEmpty &&
+                initialInput==physicalInput() && window.editorCanvas(focus,empty:false)
+        }
+        var started=false
+        for scalar in value.unicodeScalars {
+            guard ready(),window.stillSelected(host) else{reply(started ? ["error":"unknown"] : ["reason":"focus"]);return}
+            let units=Array(String(scalar).utf16)
+            for down in [true,false] {
+                guard let event=CGEvent(keyboardEventSource:nil,virtualKey:scalar=="\n" ? 36:0,keyDown:down)
+                    else{reply(["error":"unknown"]);return}
+                event.flags=[]
+                if scalar != "\n"{event.keyboardSetUnicodeString(stringLength:units.count,unicodeString:units)}
+                event.postToPid(window.owner)
+                started=true
+            }
+            try? await Task.sleep(nanoseconds:12_000_000)
+        }
+        try? await Task.sleep(nanoseconds:350_000_000)
+        guard ready(),window.stillSelected(host),let area=window.box(focus),
+              let after=try? await WindowFrame.capture(window,detail:true),after.bounds==bounds else{reply(["error":"unknown"]);return}
+        let sx=CGFloat(after.image.width)/bounds.width,sy=CGFloat(after.image.height)/bounds.height
+        let rect=CGRect(x:(area.minX-bounds.minX)*sx,y:(area.minY-bounds.minY)*sy,width:area.width*sx,height:area.height*sy)
+        let readings=(try? after.readDocument(in:rect)) ?? []
+        guard ready(),window.stillSelected(host) else{reply(["error":"unknown"]);return}
+        reply(["applied":true,"readings":readings] as [String:Any]);return
     }
     let listScroll=op["action"]=="listPageDown"
     if listScroll || op["action"]=="readPageDown",let next=listScroll ? nextListRow:nextReadingText {
@@ -778,6 +917,16 @@ func reply(_ object: Any) {
     }
     guard let index=Int(op["id"] ?? ""),index>0,index<=controls.count,window.stillSelected(host) else { reply(["applied":false]);return }
     let control=controls[index-1]
+    if op["action"]=="writeDocument" {
+        guard reading,let value=op["value"],!value.isEmpty,value.utf16.count<=2000,
+              documentField(control),NSRunningApplication(processIdentifier:window.owner)?.isActive==true,
+              let focused=NativeWindow.attribute(window.appElement,kAXFocusedWindowAttribute),CFEqual(focused,window.ax),
+              initialInput==physicalInput() else{reply(["applied":false,"reason":"focus"]);return}
+        guard AXUIElementSetAttributeValue(control.element,kAXValueAttribute as CFString,value as CFString) == .success,
+              let actual=NativeWindow.attribute(control.element,kAXValueAttribute) as? String,
+              actual.utf8.elementsEqual(value.utf8),window.stillSelected(host) else{reply(["error":"unknown"]);return}
+        reply(["applied":true,"verified":true]);return
+    }
     guard op["action"]==control.action,window.controls(reading:reading).contains(where:{ $0.matches(control) }) else { reply(["applied":false]);return }
     guard NSRunningApplication(processIdentifier:window.owner)?.isActive==true,
           let focused=NativeWindow.attribute(window.appElement,kAXFocusedWindowAttribute),CFEqual(focused,window.ax) else { reply(["applied":false,"reason":"focus"]);return }

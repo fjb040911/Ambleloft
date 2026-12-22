@@ -2,6 +2,7 @@ import ComputerUseSettings from './ComputerUseSettings';
 import {composerError} from './model-service-feedback';
 import StorageSettings from './StorageSettings';
 import GrowthSettings from './GrowthSettings';
+import StoreAddressSettings from './StoreAddressSettings';
 import {UpdateCard} from './Updates';
 import SidebarResizeHandle from './SidebarResizeHandle';
 import {Card,CardHeader,CardTitle,CardDescription,CardContent} from './components/ui/card';
@@ -74,7 +75,7 @@ export default function SettingsWorkspace({connectorLaunch,consumeConnector,open
  <p>{t('将删除服务配置和已保存的密钥。聊天记录、附件和任务产物都会保留。')}</p>
  </>}{error&&<Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}<Button variant="outline" disabled={pending} onClick={dismissDelete}>{t("取消")}</Button><Button variant="destructive" disabled={pending||!impact} onClick={()=>void act(async()=>{await window.desktop!.removeProvider(provider.id!,impact!.replacementId);await refresh();setDeleting(null);})}>{t("确认删除服务")}</Button></ManagementDialog>}</SettingsCard>)}</>}</>}
  {section==='storage'&&<StorageSettings projects={workspace.projects}/>}
- {section==='updates'&&<UpdateCard preferences/>}
+ {section==='updates'&&<><UpdateCard preferences/><StoreAddressSettings/></>}
  {section==='computer-use'&&<ComputerUseSettings/>}
  {section==='apps'&&<ConnectorMarket launch={connectorLaunch} consume={consumeConnector}/>}
 

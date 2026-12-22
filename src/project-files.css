@@ -60,7 +60,7 @@
 .file-image img {height:auto;object-fit:contain;}
 .file-notice,.file-warning {padding:8px 12px;font-size: calc(12px * var(--font-scale, 1));background:var(--blue-bg);color:var(--blue-text);}
 .file-warning {background:var(--orange-bg);color:var(--orange-text);}
-.toolbar-right button[aria-pressed=true],.file-action-buttons button[aria-pressed=true] {background:var(--selection);color:var(--accent);}
+.file-action-buttons button[aria-pressed=true] {background:var(--selection);color:var(--accent);}
 .workspace-content:has(.file-panel-slot.is-open) .home-page {padding:32px 24px;}
 .workspace-content:has(.file-panel-slot.is-open) .home-page h1 {font-size: calc(28px * var(--font-scale, 1));}
 @container (max-width:590px) {
@@ -97,7 +97,6 @@
 .file-type-icon {display:inline-flex;align-items:center;justify-content:center;width:17px;height:18px;flex:0 0 17px;}
 .file-type-badge {font-size: calc(9px * var(--font-scale, 1));font-weight:750;line-height:16px;border-radius:4px;background:color-mix(in srgb,currentColor 12%,transparent);padding:0 2px;white-space:nowrap;}
 
-.file-tabs-bar > button[aria-pressed=true] {background:var(--selection);color:var(--accent);}
 
 /* Use the same effective limits for CSS layout and pointer/keyboard resizing. */
 .file-panel-slot.is-open { width:min(var(--file-panel-width),max(0px,calc(100% - 360px))); }

@@ -25,13 +25,16 @@
 .project-tree-row[data-preview-open]::after { content:""; position:absolute; inset-block:0; left:100%; width:12px; }
 .project-tree-row:hover,.tree-task:hover { background:var(--hover); }
 .project-tree-name,.tree-task > button:first-child { min-height:32px; min-width:0; flex:1; background:transparent; color:inherit; }
-/* The viewport tracks space left by badges and actions; the text keeps its intrinsic width. */
+/* A focus or scrollIntoView on the inner text must not move the masked
+   label horizontally. Keep the outer navigation vertically scrollable. */
 .nav-title-viewport { container-type:inline-size; overflow:hidden; white-space:nowrap; }
 .nav-title-text {
  display:block;
  width:max-content;
- /* For text that fits, both gradient stops lie at or beyond the text edge. */
- --title-fade-width:clamp(0px, calc((100% - 100cqi) * 9999), 12px);
+ max-width:100%;
+ overflow:clip;
+ /* Only fade labels that fill the viewport. */
+ --title-fade-width:clamp(0px, calc((100% - 100cqi + 1px) * 12), 12px);
  mask-image:linear-gradient(to right, black calc(100cqi - var(--title-fade-width)), transparent 100cqi);
 }
 .sidebar .tree-toggle { display:flex; align-items:center; justify-content:center; flex:none; width:28px; min-width:28px; height:32px; padding:4px; }
@@ -47,7 +50,7 @@
 .task-status-label { display:inline-flex; flex:none; align-items:center; color:var(--secondary); }
 .tree-task .task-status-label > svg { width:14px; height:14px; stroke-width:1.75; }
 .task-status-label[data-state=running] { color:var(--accent); }
-.task-status-label:is([data-state=waiting],[data-state=question]) { color:var(--orange-text); }
+.task-status-label:is([data-state=waiting],[data-state=question],[data-state=pending]) { color:var(--orange-text); }
 .task-status-label[data-state=failed] { color:light-dark(#a45355,#da9697); }
 @media (prefers-reduced-motion:no-preference) {
  .task-status-label[data-state=running] > svg { animation:sidebar-status-spin 1.4s linear infinite; }

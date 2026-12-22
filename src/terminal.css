@@ -1,6 +1,6 @@
 .terminal-panel{position:relative;flex:none;min-height:160px;max-height:75%;min-width:0;flex-direction:column;background:var(--surface);color:var(--text);border-top:1px solid var(--border);overflow:hidden}
 .terminal-panel.terminal-maximized{max-height:none;flex:1}
-.main-shell:has(>.terminal-maximized:not([style*="display: none"]))>.workspace-content{display:none}
+.main-shell:has(>.terminal-maximized:not([style*="display: none"]))>:is(.workspace-content,.toolbar){display:none}
 .terminal-resize{position:absolute;top:0;left:0;right:0;height:5px;cursor:ns-resize;z-index:2;touch-action:none}
 .terminal-resize:hover,.terminal-resize:focus-visible{background:var(--accent)}
 .terminal-toolbar{display:flex;align-items:center;gap:4px;min-height:40px;padding:5px 10px 2px;border-bottom:1px solid var(--border);overflow-x:auto;flex:none}

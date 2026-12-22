@@ -53,6 +53,7 @@ function validateValueSchema(node, location, errors, depth = 1, configuration = 
 }
 function displayFields(manifest) {
   const fields = [[manifest, 'displayName'], [manifest, 'description']];
+  for (const expert of manifest.contributes?.workspace?.experts || []) fields.push([expert, 'title'], [expert, 'description']);
   const collectSchema = node => { if (!node) return; fields.push([node, 'description']); for (const child of Object.values(node.properties || {})) collectSchema(child); collectSchema(node.items); };
   if (manifest.contributes?.home) fields.push([manifest.contributes.home, 'title']);
   for (const resource of manifest.authentication?.resources || []) fields.push([resource, 'title']);
@@ -71,6 +72,76 @@ function validateManifest(manifest, { defaultMessages = {} } = {}) {
   if (!structural(manifest)) return { ok: false, errors: structural.errors.map(e => ({ path: e.instancePath, message: e.message })) };
   const id = `${manifest.publisher}.${manifest.name}`;
   const add = (location, message) => errors.push({ path: location, message });
+  const workspace=manifest.contributes?.workspace;
+  if(workspace){
+    try { require('./capability-protocol.cjs').checkManifest(manifest); }
+    catch { add('/contributes/workspace/capabilityProtocol','Expected unique capability IDs bound to approved read-only project operations and expert subsets'); }
+    const expertIds = new Set();
+    for (const [index, expert] of (workspace.experts || []).entries()) {
+      const location = '/contributes/workspace/experts/' + index;
+      if (expertIds.has(expert.id)) add(location + '/id', 'Duplicate workspace expert');
+      expertIds.add(expert.id);
+      for (const id of expert.operations) {
+        if (!workspace.agentOperations.includes(id) ||
+            !manifest.operations?.some(op => op.id === id && op.effect === 'read'))
+          add(location + '/operations', 'Expected a read-only workspace agent operation');
+      }
+      for (const name of expert.skills) {
+        if (manifest.skills?.includes('workspace-skills/' + name))
+          add(location + '/skills', 'Workspace skills cannot also be global skills');
+      }
+    }
+    if(workspace.sidebar){
+      const views=new Map(),singletons=new Set(),links=new Set();
+      for(const view of workspace.views){
+        if(views.has(view.id)||view.type!=='page'&&singletons.has(view.type))
+          add('/contributes/workspace/views','Duplicate workspace view id or built-in view');
+        if((view.type==='page'||view.type==='projectPage')&&!manifest.contributes.home)
+          add('/contributes/workspace/views','Extension pages require a home entry');
+        views.set(view.id,view);singletons.add(view.type);
+      }
+      const path='/contributes/workspace/sidebar/sections';
+      let trees=0;
+      for(const [index,section] of workspace.sidebar.sections.entries()){
+        if(section.type==='projectTree'){
+          if(++trees>1)add(path,'Only one project tree may be mounted');
+          continue;
+        }
+        for(const [n,item] of section.items.entries()){
+          const at=path+'/'+index+'/items/'+n;
+          if(item.view){
+            const view=views.get(item.view);
+            if(!view||view.type==='projectPage'||links.has(item.view))
+              add(at,'Expected a unique workspace view, not a project page');
+            links.add(item.view);
+          }else if(item.action==='create'?!workspace.create:!workspace.resources){
+            add(at,'Missing workspace operation for sidebar action');
+          }
+        }
+      }
+      if(!singletons.has('overview')||!workspace.views.some(v=>v.type==='overview'&&links.has(v.id)))
+        add(path,'Provide an overview entry for the default workspace view');
+    }
+    for(const slot of ['directory','create']){
+      if(slot==='create'&&!workspace.create)continue;
+      const op=manifest.operations?.find(o=>o.id===workspace[slot]);
+      if(!op||op.projectScoped!==false||op.exposeTo.length!==1||op.exposeTo[0]!=='page'||
+         op.effect!==(slot==='create'?'write':'read')||op.outputSchema?.properties?.result?.type!=='string'||
+         (slot==='create'&&(!workspace.createTitle||!workspace.nameLabel||!['name','scope','requestId'].every(k=>op.inputSchema?.required?.includes(k)))))
+        add('/contributes/workspace/'+slot,'Invalid workspace provider operation');
+    }
+    if(workspace.resources){
+      for(const [slot,effect] of [['browse','read'],['connect','write']]){
+        const op=manifest.operations?.find(o=>o.id===workspace.resources[slot]);
+        if(!op||op.projectScoped!==false||op.exposeTo.length!==1||op.exposeTo[0]!=='page'||
+           op.effect!==effect||op.outputSchema?.properties?.result?.type!=='string'||
+           !op.inputSchema?.required?.includes('scope')||effect==='write'&&!op.inputSchema.required.includes('name'))
+          add('/contributes/workspace/resources/'+slot,'Invalid resource operation');
+      }
+    }
+    for(const id of workspace.agentOperations)if(!manifest.operations?.some(o=>o.id===id&&o.projectScoped&&o.exposeTo.includes('agent')))
+      add('/contributes/workspace/agentOperations','Expected a project-scoped agent operation');
+  }
   const projectContext=manifest.contributes?.projectContext;
   if(projectContext){
     const slots=['directory','status','link','unlink'];
@@ -90,6 +161,20 @@ function validateManifest(manifest, { defaultMessages = {} } = {}) {
     const operation=manifest.operations?.find(entry=>entry.id===connector.testOperation);
     if(manifest.configuration?.properties?.[connector.originField]?.type!=='string'||!['configuration','secrets'].every(cap=>manifest.permissions?.some(entry=>entry.capability===cap&&entry.scope==='self')))add('/contributes/connectorSettings','Requires a service origin field and self configuration/secrets permissions');
     if(!operation||operation.effect!=='read'||operation.projectScoped||!operation.exposeTo.includes('page')||operation.inputSchema?.properties?.query?.type!=='string'||operation.outputSchema?.properties?.hits?.type!=='array')add('/contributes/connectorSettings','Test must be an owned, page-exposed, unscoped read operation accepting query and returning hits');
+  }
+  const managed=manifest.authentication?.managedResources;
+  if(managed || manifest.requiredCapabilities?.enterpriseDelegation || manifest.operations?.some(o=>o.enterprise)){
+    if(!managed || ![1,2].includes(manifest.requiredCapabilities?.enterpriseDelegation)||managed.some(r=>r.contractMajor!==manifest.requiredCapabilities.enterpriseDelegation) ||
+       new Set(managed.map(r=>r.id)).size!==managed.length || !manifest.operations?.length ||
+       manifest.permissions?.some(p=>p.capability==='secrets'))
+      add('/authentication','Managed resources require distinct aliases, enterpriseDelegation with matching version and no secrets');
+    for(const op of manifest.operations||[]){
+      const e=op.enterprise;
+      if(!e || !managed?.some(r=>r.id===e.resourceId && Object.hasOwn(r.features,e.requires[0])) ||
+          (e.interaction==='confirm' ? manifest.requiredCapabilities?.enterpriseDelegation!==2||op.effect!=='write'||op.projectScoped : op.effect!=='read') ||
+          op.exposeTo.some(c=>c!=='page') || (e.action==='delegation.request')!==(e.interaction==='consent'))
+        add('/operations','Expected a managed page query or consent operation');
+    }
   }
   const resourceIds=new Set();
   for(const resource of manifest.authentication?.resources||[]){
@@ -172,6 +257,19 @@ function safePath(root, relative, kind) {
   return resolved;
 }
 function readJson(file) { if (fs.statSync(file).size > MAX_JSON_BYTES) throw new Error('JSON size limit exceeded'); return JSON.parse(fs.readFileSync(file, 'utf8')); }
+// Workspace-only instructions are never registered with the global skill catalog.
+function readWorkspaceSkill(root, name) {
+  if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(name) || name.length > 63)
+    throw Error('Invalid workspace skill name');
+  const file = safePath(root, 'workspace-skills/' + name + '/SKILL.md', 'file');
+  if (fs.statSync(file).size > 8192) throw Error('Workspace skill exceeds 8 KiB');
+  const text = new TextDecoder('utf-8', {fatal: true}).decode(fs.readFileSync(file));
+  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
+  if (!match || !match[2].trim() || text.includes('\0') ||
+      match[1].match(/^name:[ \t]*([^\r\n]+)$/m)?.[1].trim() !== name ||
+      !/^description:[ \t]*\S/m.test(match[1])) throw Error('Invalid workspace skill: ' + name);
+  return match[2].trim();
+}
 function validatePackage(directory) {
   try {
     if (fs.lstatSync(directory).isSymbolicLink()) throw new Error('Package root symlink is forbidden');
@@ -208,6 +306,8 @@ function validatePackage(directory) {
       const file = safePath(root, app.entry, 'file');
       if (fs.statSync(file).size > 1024 * 1024) throw new Error('MCP App HTML exceeds 1 MiB');
     }
+    const names = new Set(manifest.contributes?.workspace?.experts?.flatMap(e => e.skills));
+    for (const name of names) readWorkspaceSkill(root, name);
     for (const skill of manifest.skills || []) safePath(safePath(root, skill, 'directory'), 'SKILL.md', 'file');
     return { ...result, manifest, dictionaries, icons, skillsOwner: result.extensionId };
   } catch (error) { return { ok: false, errors: [{ path: '/package', message: error.code ? `Package file error: ${error.code}` : error.message }] }; }
@@ -261,4 +361,4 @@ function compileValueValidator(valueSchema) {
     return valid;
   };
 }
-module.exports = { validateSkillLocalization:require('../localization/skill.cjs').validateSkillLocalization, CONTRACT_REVISION, validateManifest, validatePackage, localizeManifest, validateHandlerBindings, compileValueValidator };
+module.exports = { readWorkspaceSkill, validateSkillLocalization:require('../localization/skill.cjs').validateSkillLocalization, CONTRACT_REVISION, validateManifest, validatePackage, localizeManifest, validateHandlerBindings, compileValueValidator };

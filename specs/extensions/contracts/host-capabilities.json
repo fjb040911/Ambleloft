@@ -6,6 +6,22 @@
   "formVersion": 1,
   "runtimeNegotiation": false,
   "features": [
+    {"id":"workspaceCapabilityProtocol","status":"preview","source":"core/extensions/capability-protocol.cjs"},
+    {
+      "id": "extensionWorkspaces",
+      "status": "preview",
+      "source": "core/extensions/workspace.cjs"
+    },
+    {
+      "id": "workspaceSidebar",
+      "status": "preview",
+      "source": "src/WorkspaceSidebar.tsx"
+    },
+    {
+      "id": "workspaceViews",
+      "status": "preview",
+      "source": "electron/extensions/page-host.cjs"
+    },
     {
       "id": "operations",
       "status": "preview",
@@ -30,6 +46,11 @@
       "id": "mcpApps",
       "status": "preview",
       "source": "core/extensions/mcp-apps.cjs"
+    },
+    {
+      "id": "enterpriseDelegation",
+      "status": "preview",
+      "source": "core/auth/enterprise/index.cjs"
     },
     {
       "id": "extensionAuthentication",
@@ -120,6 +141,7 @@
     "localMessages": "Local messages and persistent Operation actions; account-scoped message delivery remains unavailable.",
     "declarativeForms": "Linear steps with opt-in single-click chat, prior-field dependencies, conditional visibility, mixed group toggles and frozen submission reads; no scripts, remote dynamic choices or automatic recommendation recalculation. Probe forms_capabilities.",
     "mcpApps": "Packaged task UI only; not arbitrary remote MCP or full ChatGPT Apps compatibility.",
+    "enterpriseDelegation": "v1 managed page consent and queries. v2 adds host-confirmed commands for reviewed packages on an enabled site.",
     "extensionAuthentication": "OIDC resource grants and host HTTPS requests. Interactive reconnect on expiry; no refresh tokens, raw tokens or WebSocket credentials.",
     "backgroundJobs": "Opt-in, project-scoped, no-tool jobs; count budget, one request, no automatic retry after unknown outcomes. Source preview only.",
     "declarativeUi": "Editor/collection snapshots and user-click chat delivery. Opt-in managedRepair v1 is local-project only, verifies enumerated report/rules/source files and serializes managed repairs within one host profile. No new-file detection, external-editor lock, remote execution guarantee or automatic repair verdict. Runtime ui_capabilities is authoritative.",

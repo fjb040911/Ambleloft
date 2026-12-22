@@ -2556,3 +2556,290 @@ test('native choice, streamed article and completion keep one mounted surface an
  await expect(select).toHaveValue('Workspace B');
  expect(await page.evaluate(()=>(window as any).__opens)).toBe(1);
 });
+
+async function nativeSurface(page:import('@playwright/test').Page){
+ await prepare(page,'Configuration ready');
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;
+  r.status='completed';r.approvals=[];r.tools=[];
+  const path=(key:string)=>({'@path':'/view/'+key});
+  const button=(id:string,label:string,context:any={})=>({id,component:'Button',variant:'outline',label,action:{event:{name:id,context}}});
+  const long='unbrokenIdentifier'.repeat(9);
+  const draft={choice:'Alpha',n:3,other:''};
+  const metrics=[['顶层网表','netlists/mirror.sp'],['测试平台','dc.cir'],['工艺角','TT / SS / FF'],['仿真器','ngspice 39'],['工艺模型','Demo · MODEL-001'],['扫描','vout · 0 → 1.8 V · 181 点'],['文件摘要','012345abcdef']];
+  const view=w.__view={draftRevision:'1',metrics,details:'预检通过 · 10 分钟内有效。运行时会再次校验版本。',busy:false,options:['Alpha','Beta'],edit:false,ready:true,long,
+   rows:[[long,1,2],[3]],series:[{name:long,points:[[0,1.23456e-10],[1,1.23456e-10]]}]};
+  const patch=(path:string,value:any)=>({updateDataModel:{path,value}});
+  const components=[{id:'root'},{id:'info',component:'Text',text:path('details')},
+   {id:'metrics',component:'Metrics',items:path('metrics'),visible:path('ready')},
+   {...button('proceed','确认运行'),visible:path('ready')},
+   {id:'fields',component:'Fields',visible:path('edit'),fields:[{name:'n',min:1,max:10,label:'Number',unit:'ms'},{name:'rate',min:1,max:4,options:[1,3],label:'Rate',unit:'Hz'}]},
+   ...['choice','other'].map(name=>({id:name,component:'Choice',name,label:name,options:path('options'),placeholder:'Select',visible:path('edit')})),
+   {...button('apply','Use selection',{choice:{'@path':'/draft/choice'}}),visible:path('edit')},
+   {id:'table',component:'Table',visible:path('stress'),columns:['Result','Measured','Delta'],rows:path('rows')},
+   {id:'chart',component:'LineChart',visible:path('stress'),series:path('series'),title:'Plot',xLabel:'x',yLabel:'y'},
+   {...button('long',long),visible:path('stress')},
+   {id:'watch',component:'Refresh',watch:path('busy')}];
+  w.__actions=[];
+  w.desktop.taskApps={onClosed:()=>()=>{},close:async()=>{},open:async()=>({sessionId:'session',surface:[
+    {createSurface:{surfaceId:'card'}},{updateComponents:{components}},patch('/draft',draft),patch('/view',view)
+  ]}),rpc:async({message}:any)=>{
+    if(message.params)w.__actions.push(message.params.action);
+    if(w.__pause)await new Promise(resolve=>w.__resume=resolve);
+    return structuredClone({result:[patch('/draft',draft),patch('/view',view)]});
+  }};
+  r.taskApps=[{id:'sample',title:'打开仿真配置',turnKey:'u',extensionId:'test.app',extensionName:'Example',resourceUri:'a2ui:card'}];w.__emit();
+ });
+ const card=page.locator('[data-task-surface=sample]');
+ await expect(card.getByText('确认运行')).toBeEnabled();
+ return card;
+}
+
+test('A2UI metric bounds, long content, controls and chart at chat widths',async({page},info)=>{
+ const card=await nativeSurface(page);
+ const overflow=()=>card.evaluate(el=>[el,...el.querySelectorAll<HTMLElement>('form,[data-slot=item],[data-slot=item-content],[data-slot=item-title],[data-slot=badge],[data-slot=field],button,[role=status]')]
+  .filter(n=>n.scrollWidth>n.clientWidth+1||n.scrollHeight>n.clientHeight+1)
+  .map(n=>[n.getAttribute('data-slot')||n.tagName,n.textContent?.slice(0,32),n.scrollWidth,n.clientWidth]));
+ await expect(card.locator('[data-slot=item]')).toHaveCount(7);
+ await card.screenshot({path:info.outputPath('preflight.png'),animations:'disabled'});
+ expect(await overflow()).toEqual([]);
+ await page.evaluate(()=>{const v=(window as any).__view;v.stress=true;v.metrics.push([v.long,v.long,'warn']);v.details=v.long});
+ await card.getByText('刷新状态').click();
+ await card.getByRole('button',{name:'Plot'}).click();
+ await expect(card.getByRole('img',{name:'Plot'})).toBeVisible();
+ for(const [width,scale] of [[1240,1],[820,1.25],[390,1],[320,1.25]]){
+   await page.setViewportSize({width,height:840});
+   await page.evaluate(zoom=>document.documentElement.style.zoom=String(zoom),scale);
+   await expect.poll(overflow).toEqual([]);
+   await expect(card.locator('tbody tr').last().locator('td')).toHaveCount(3);
+   await expect.poll(()=>card.locator('svg[role=img]').evaluate(svg=>{
+    const box=svg.getBoundingClientRect();
+    return [...svg.querySelectorAll('text')].filter(t=>{const b=t.getBoundingClientRect();return b.left<box.left-1||b.right>box.right+1}).map(t=>t.textContent);
+   })).toEqual([]);
+ }
+});
+
+test('A2UI validates just the submitted fields and keeps local edits during a read',async({page})=>{
+ const card=await nativeSurface(page);
+ const choice=card.getByLabel('choice',{exact:true});
+ const sync=()=>page.evaluate(()=>window.dispatchEvent(new CustomEvent('task-surface:changed',{detail:{runId:'demo',extensionId:'test.app'}})));
+ await page.evaluate(()=>Object.assign((window as any).__view,{edit:true,ready:false,draftRevision:'2'}));
+ await sync();
+ await expect(choice).toHaveValue('Alpha');
+ await expect(card.getByLabel('Rate',{exact:true})).toHaveValue('');
+ await page.evaluate(()=>{const w=window as any;w.__pause=true;w.__view.draftRevision='3'});
+ await sync();
+ await page.waitForFunction(()=>!!(window as any).__resume);
+ await choice.selectOption('Beta');
+ await card.getByLabel('Number',{exact:true}).fill('7');
+ await page.evaluate(()=>{const w=window as any;w.__pause=false;w.__resume()});
+ await expect(card.getByText('参数已修改，尚未提交')).toBeVisible();
+ await expect(choice).toHaveValue('Beta');
+ await expect(card.getByLabel('Number',{exact:true})).toHaveValue('7');
+ await card.getByText('Use selection').click();
+ await expect.poll(()=>page.evaluate(()=>(window as any).__actions.map((a:any)=>a.context))).toEqual([{choice:'Beta'}]);
+ await expect(card.getByText('参数已修改，尚未提交')).toHaveCount(0);
+ await choice.selectOption('Beta');
+ await page.evaluate(()=>{(window as any).__view.options=['Alpha']});
+ await sync();
+ await expect(choice).toHaveValue('');
+ await expect(card.getByText('Use selection')).toBeDisabled();
+ await page.evaluate(()=>{(window as any).__view.edit=false});
+ await sync();
+ await expect(choice).toHaveCount(0);
+});
+
+for(const detail of ['inline','preview','delayed'] as const)test(`extension follow-up keeps the streamed answer in place through completion (${detail})`,async({page})=>{
+ await prepare(page,'Earlier reply.\n\n'.repeat(60));
+ await page.evaluate(detail=>{
+  const w=window as any,r=w.__demoRun;
+  const record=JSON.stringify({arguments:{operationId:'sample.read'},result:{value:'x'.repeat(3000)}});
+  let release:()=>void;
+  const ready=new Promise<void>(resolve=>{release=resolve;});
+  w.releaseDetail=()=>release();
+  w.desktop.getToolText=async()=>{
+   if(detail==='delayed')await ready;
+   return {text:record,total:record.length};
+  };
+  r.approvals=[];r.status='running';
+  r.messages.push({id:'question',role:'user',text:'读取两个结果，比较收益和代价。'});
+  r.tools=[{id:'read',turnKey:'question',type:'mcpToolCall',label:'extension_invoke_operation',
+    detailPreview:detail!=='inline',detail:detail==='inline'?record:record.slice(-2048),status:'completed'}];
+  w.__emit();
+ },detail);
+ const turn=page.locator('[data-turn-id="question"]');
+ await expect(turn).toBeInViewport();
+ const answer=turn.locator('[data-answer-id="comparison"]');
+ for(let lines=1;lines<=24;lines+=3){
+  await page.evaluate(lines=>{
+   const w=window as any,r=w.__demoRun;
+   if(lines===1)r.messages.push({id:'comparison',role:'assistant',status:'inProgress'});
+   r.messages.at(-1).text='- 核对输入和运行条件，比较测量结果。\n'.repeat(lines);
+   w.__emit();
+  },lines);
+  await expect(answer.locator('li')).toHaveCount(lines);
+ }
+ await expect(answer).toBeInViewport();
+ const offsets=await answer.evaluate(async el=>{
+  const w=window as any,r=w.__demoRun,view=el.closest('.conversation-scroll')!;
+  const sample=()=>view.querySelector('[data-answer-id="comparison"]')!.getBoundingClientRect().top-view.getBoundingClientRect().top;
+  const frame=()=>new Promise(requestAnimationFrame);
+  await frame();await frame();
+  const positions=[sample()];
+  Object.assign(r.messages.at(-1),{phase:'final_answer',status:'completed'});r.status='completed';w.__emit();
+  for(let i=0;i<24;i++){
+   if(i===8)w.releaseDetail();
+   await frame();positions.push(sample());
+  }
+  return positions;
+ });
+ await expect(answer.locator('li')).toHaveCount(22);
+ expect(Math.max(...offsets)-Math.min(...offsets)).toBeLessThan(3);
+});
+
+test('an unseen final answer waits for paged knowledge evidence before showing verified quotes',async({page})=>{
+ await prepare(page,'');
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;
+  const hit={knowledgeBaseId:'kb',chunkId:'a',title:'使用说明',text:'在这里核对原始内容。'};
+  const record=JSON.stringify({arguments:{operationId:'local.weknora.search',input:{}},
+   result:{structuredContent:{ok:true,value:{hits:[hit]}}}});
+  const ready=new Promise<void>(resolve=>{w.releaseDetail=resolve;});
+  w.desktop.getToolText=async()=>{await ready;return {text:record,total:record.length};};
+  r.status='completed';r.approvals=[];
+  r.tools=[{id:'kb',turnKey:'u',type:'mcpToolCall',label:'extension_invoke_operation',
+    detailPreview:true,detail:record.slice(-30),status:'completed'}];
+  r.messages=[r.messages[0],{id:'verified',role:'assistant',phase:'final_answer',
+   text:JSON.stringify({citations:[{call:1,...hit,quote:'核对原始内容'}]})}];
+  w.__emit();
+ });
+ const answer=page.locator('[data-answer-id="verified"]');
+ await expect(answer).toContainText('正在核对工具记录');
+ await expect(answer).not.toContainText('核对原始内容');
+ await page.evaluate(()=>(window as any).releaseDetail());
+ await expect(answer).toContainText('原文');
+ await expect(answer).toContainText('核对原始内容');
+ await expect(answer).not.toContainText('citations');
+});
+
+test('failed WeKnora lookup cannot hide a saved GitHub answer',async({page})=>{
+ await prepare(page,'');
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;
+  r.status='completed';r.approvals=[];
+  r.messages=[r.messages[0],{id:'final-github',role:'assistant',status:'completed',text:'## GitHub 核对结果\n\n已从仓库 README 确认两者的关系。'}];
+  r.tools=[{id:'failed-kb',type:'mcpToolCall',label:'extension_invoke_operation',turnKey:'u',status:'failed',
+   detail:JSON.stringify({arguments:{operationId:'local.weknora.search'},result:{isError:true}})},
+   {id:'github',type:'commandExecution',label:'读取 GitHub README',turnKey:'u',status:'completed',detail:'读取成功'}];
+  w.__emit();
+ });
+ const answer=page.locator('[data-answer-id="final-github"]');
+ await expect(answer.getByRole('heading',{name:'GitHub 核对结果'})).toBeVisible();
+ await expect(answer).toContainText('已从仓库 README 确认两者的关系');
+ await expect(answer.getByText(/WeKnora 工具记录无法核对/)).toBeVisible();
+});
+
+test('ordinary prose renders while paged evidence is pending and survives partial evidence failure',async({page})=>{
+ await prepare(page,'');
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;
+  const hit={knowledgeBaseId:'kb',chunkId:'payload',title:'已核实资料',text:'可核对的片段。'};
+  const record=JSON.stringify({arguments:{operationId:'local.weknora.search'},result:{structuredContent:{ok:true,value:{hits:[hit]}}}});
+  const ready=new Promise<void>(resolve=>{w.releaseDetail=resolve});
+  w.desktop.getToolText=async({toolId}:any)=>{await ready;if(toolId==='unrelated')throw Error('Unavailable');return {text:record,total:record.length}};
+  r.status='completed';r.approvals=[];
+  r.messages=[r.messages[0],{id:'prose',role:'assistant',phase:'final_answer',text:'## 正文先显示\n\n这是原本保存的答案。'}];
+  const base={turnKey:'u',type:'mcpToolCall',label:'extension_invoke_operation'};
+  r.tools=[{...base,id:'failed',status:'failed',detail:JSON.stringify({arguments:{operationId:'local.weknora.search'},result:{isError:true}})},
+   {...base,id:'unrelated',status:'completed',detailPreview:true,detail:'partial'},
+   {...base,id:'success',status:'completed',detailPreview:true,detail:record.slice(-30)}];
+  w.__emit();
+ });
+ const answer=page.locator('[data-answer-id="prose"]');
+ const heading=answer.getByRole('heading',{name:'正文先显示'});
+ await expect(heading).toBeVisible();
+ await expect(answer.getByText('正在核对工具记录…',{exact:true})).toBeVisible();
+ await expect(answer).not.toContainText('可核对的片段');
+ const before=await heading.elementHandle();
+ await page.evaluate(()=>(window as any).releaseDetail());
+ await expect(answer).toContainText('可核对的片段');
+ await expect(answer).toContainText('部分 WeKnora 工具记录无法核对');
+ await expect(heading).toBeVisible();expect(await before?.evaluate(node=>node.isConnected)).toBe(true);
+});
+
+test('unavailable evidence never promotes a citation-only proposal into a verified quote',async({page})=>{
+ await prepare(page,'');
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;
+  r.status='completed';r.approvals=[];
+  r.messages=[r.messages[0],{id:'unverified',role:'assistant',phase:'final_answer',
+   text:JSON.stringify({citations:[{call:1,knowledgeBaseId:'kb',chunkId:'x',title:'未取得的资料',quote:'这段文字没有证据'}]})}];
+  r.tools=[{id:'failed',type:'mcpToolCall',label:'extension_invoke_operation',turnKey:'u',status:'failed',
+   detail:JSON.stringify({arguments:{operationId:'local.weknora.search'},result:{isError:true}})}];
+  w.__emit();
+ });
+ const answer=page.locator('[data-answer-id="unverified"]');
+ await expect(answer).toContainText('未展示对应原文引用');
+ await expect(answer).not.toContainText('这段文字没有证据');
+ await expect(answer.getByText('原文',{exact:true})).toHaveCount(0);
+});
+
+test('the first paragraph stays put when final phase precedes turn completion',async({page})=>{
+ await prepare(page,'Earlier reply.\n\n'.repeat(48));
+ await page.evaluate(()=>{
+  const w=window as any,r=w.__demoRun;
+  r.approvals=[];r.status='running';
+  r.messages.push({id:'follow',role:'user',text:'比较两次测量结果。'});
+  r.tools=[{id:'read',turnKey:'follow',type:'mcpToolCall',label:'extension_invoke_operation',
+    detail:JSON.stringify({arguments:{operationId:'sample.read'}}),status:'completed'}];
+  w.__emit();
+ });
+ const turn=page.locator('[data-turn-id="follow"]');
+ await expect(turn).toBeInViewport();
+ await page.evaluate(()=>{
+  const w=window as any;
+  w.__demoRun.messages.push({id:'answer',role:'assistant',status:'inProgress',text:'核对输入。\n\n分项说明。\n\n结论。'});
+  w.__emit();
+ });
+ const prose=turn.locator('[data-answer-id="answer"]');
+ await expect(prose.locator('p')).toHaveCount(3);
+ const offsets=await turn.evaluate(async row=>{
+  const w=window as any,r=w.__demoRun,view=row.closest('.conversation-scroll')!;
+  const sample=()=>row.querySelector('[data-answer-id="answer"] p')!.getBoundingClientRect().top-view.getBoundingClientRect().top;
+  const frame=()=>new Promise(requestAnimationFrame);
+  await frame();await frame();
+  const positions=[sample()];
+  Object.assign(r.messages.at(-1),{phase:'final_answer',status:'completed'});w.__emit();
+  for(let i=0;i<18;i++){
+   if(i===5){r.status='completed';w.__emit();}
+   await frame();positions.push(sample());
+  }
+  return positions;
+ });
+ expect(Math.max(...offsets)-Math.min(...offsets),JSON.stringify(offsets)).toBeLessThan(3);
+});
+
+for(const outcome of ['unchanged','removed','revised'])test('A2UI surface click during a background read · '+outcome,async({page})=>{
+ const card=await nativeSurface(page);
+ const choice=card.getByLabel('choice',{exact:true}),go=card.getByText('Use selection');
+ const sync=()=>page.evaluate(()=>window.dispatchEvent(new CustomEvent('task-surface:changed',{detail:{runId:'demo',extensionId:'test.app'}})));
+ await page.evaluate(()=>Object.assign((window as any).__view,{edit:true,ready:false,draftRevision:'2'}));
+ await sync();
+ await expect(choice).toHaveValue('Alpha');
+ await page.evaluate(()=>{(window as any).__pause=true});
+ await sync();
+ await page.waitForFunction(()=>!!(window as any).__resume);
+ await choice.selectOption('Beta');
+ await go.click();
+ await expect(go).toBeDisabled();
+ expect(await page.evaluate(()=>(window as any).__actions)).toEqual([]);
+ await page.evaluate(outcome=>{
+   const w=window as any;
+   if(outcome==='removed')w.__view.options=['Alpha'];
+   if(outcome==='revised')w.__view.draftRevision='3';
+   w.__pause=false;w.__resume();
+ },outcome);
+ if(outcome==='unchanged')await expect(go).toBeEnabled();
+ else await expect(card).toContainText('操作对象已变化');
+ expect(await page.evaluate(()=>(window as any).__actions.map((a:any)=>a.context))).toEqual(outcome==='unchanged'?[{choice:'Beta'}]:[]);
+});

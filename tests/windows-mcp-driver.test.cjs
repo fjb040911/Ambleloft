@@ -11,6 +11,12 @@ function fixture(ocr){
   const state={frame,signal,sent:0,reads:0};
   const transport={stop(){},async request(msg,signal,commit){
     if(msg.op==='observe'){state.reads++;return frame;}
+    if(msg.op==='writeDocument'){
+      assert.equal(msg.authorizedStamp,123);
+      assert.equal(msg.value,'one\ntwo');
+      commit();state.sent++;
+      return {sent:true,verified:!state.mismatch};
+    }
     assert.deepEqual(msg.point,[10,40]);
     state.stamp=msg.authorizedStamp;
     commit();
@@ -105,7 +111,7 @@ test('both platforms share the tool names without exposing unsupported MCP actio
   const win=desktopTools({platform:'win32',arch:'x64',env});
   const mac=desktopTools({platform:'darwin',arch:'arm64',env});
   assert.deepEqual(win.map(t=>t.name),mac.map(t=>t.name));
-  assert.deepEqual(win[1].inputSchema.properties.action.enum,['observe','navigate','click','fill','hover','rightClick','select','drag','type','pressKey','inspectRegion','doubleClick','scroll']);
+  assert.deepEqual(win[1].inputSchema.properties.action.enum,['observe','navigate','click','writeDocument','fill','hover','rightClick','select','drag','type','pressKey','inspectRegion','doubleClick','scroll']);
   assert.ok(!win[1].inputSchema.properties.command);
   assert.ok(mac[1].inputSchema.properties.action.enum.includes('runQuery'));
   assert.ok(!mac[1].inputSchema.properties.visualLabel);
@@ -542,5 +548,22 @@ test('pipe preserves focus authorization denial at ready and never commits after
     assert.equal(child.kill.mock.callCount(),1);
     assert.equal(writes.length,2); // bundled source and request, no commit
     assert.equal(JSON.parse(writes[1]).op,'activate');
+  }
+});
+
+test('document input revalidates the editor, focus, physical input and the value receipt',async()=>{
+  for(const mode of ['good','focus','filled','takeover','mismatch']){
+    const f=fixture();
+    Object.assign(f.frame,{document:{id:'document'},inputStamp:123});
+    await f.observe(false);
+    const submit=()=>f.driver.apply({token:'t',action:'writeDocument',id:'document',value:'one\ntwo',hostControl:true},f.signal,()=>{});
+    if(mode==='focus')f.frame.keyboard=[42,80,11];
+    if(mode==='filled')delete f.frame.document;
+    if(mode==='takeover')f.frame.inputStamp++;
+    if(mode==='mismatch')f.mismatch=true;
+    if(mode==='good')assert.equal(await submit(),true);
+    else await assert.rejects(submit(),mode==='mismatch'?/未知/:/未派发|人工操作/);
+    await assert.rejects(submit());
+    assert.equal(f.sent,['good','mismatch'].includes(mode)?1:0);
   }
 });

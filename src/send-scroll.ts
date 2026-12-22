@@ -56,6 +56,50 @@ type OutgoingMotion = {origin: number; firstFrame?: number; distance?: number};
 const outgoing = new Map<string, OutgoingMotion>();
 const travelMs = 360;
 
+// A virtual page can lose thousands of pixels above the outgoing turn when
+// the host acknowledges it. Animate the turn's distance from its destination,
+// never an absolute scrollTop that belongs to the previous page.
+export function beginWindowedSendScroll(viewport:HTMLElement, pending:HTMLElement, inset:number, maxTravel:number, followEnd:()=>void) {
+  const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+  let row=pending;
+  const offset=()=>row.getBoundingClientRect().top-viewport.getBoundingClientRect().top;
+  const initial=offset();
+  const reserved=viewport.scrollHeight-viewport.scrollTop-initial;
+  const destination=()=>Math.max(inset,viewport.clientHeight-reserved);
+  // A single answer can be many screens tall. Stay inside the overscan so
+  // a fast receipt cannot unmount the target halfway through the animation.
+  const distance=Math.min(maxTravel,viewport.clientHeight,Math.max(0,initial-destination()));
+  const start=performance.now();
+  let frame=0,stopped=false;
+  const cancel=()=>{
+    stopped=true;
+    cancelAnimationFrame(frame);
+    observer.disconnect();
+  };
+  const align=()=>{
+    if(stopped)return;
+    if(!row.isConnected||!viewport.clientHeight){cancel();return;}
+    const progress=distance>1&&!reduced.matches?Math.min(1,(performance.now()-start)/travelMs):1;
+    const delta=offset()-destination()-distance*(1-progress)**3;
+    if(Math.abs(delta)>.5)viewport.scrollTop+=delta;
+    if(progress<1){
+      if(!frame)frame=requestAnimationFrame(()=>{frame=0;align();});
+    }else if(row!==pending){
+      cancel();
+      if(viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<2)followEnd();
+    }
+  };
+  const observer=new ResizeObserver(align);
+  observer.observe(viewport);
+  observer.observe(viewport.querySelector('[data-slot=message-scroller-content]')!);
+  align();
+  return {
+    active:()=>!stopped,cancel,
+    accept(turn:HTMLElement){row=turn;align();},
+    waiting:()=>row===pending,
+  };
+}
+
 export function rememberSendOrigin(id: string, input: HTMLTextAreaElement | null) {
   if (!input || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const motion: OutgoingMotion = {origin: input.getBoundingClientRect().top};

@@ -16,7 +16,7 @@ function nativeDriver(target){
   const binary=executablePath(require('electron').app);
   const mac=process.platform==='darwin';
   let geometry,terminalReady=false,queryOutput,readingPane,current,identity,lastHitChecks,rowRegions=[],visibleDialogTitles=[],preferences=[],closed=false,canFill=mac;
-  let visual;
+  let visual,documentCanvas;
   function discardVisual(){
     if(visual){visual.child.kill();visual=undefined;}
   }
@@ -57,7 +57,7 @@ function nativeDriver(target){
       identity=ready.identity;canFill=mac||ready.canFill===true;return session;
     }catch(error){if(current===session)discard();throw error;}
   }
-  return {get geometry(){return geometry;},get visibleDialogTitles(){return visibleDialogTitles;},get terminalReady(){return terminalReady;},get queryOutput(){return queryOutput;},get readingPane(){return readingPane;},get preferences(){return preferences;},get rowRegions(){return rowRegions;},get hitChecks(){return lastHitChecks;},get canFill(){return canFill;},canCapture:mac && Number.parseInt(process.getSystemVersion(),10)>=14,
+  return {get documentCanvas(){return documentCanvas;},get geometry(){return geometry;},get visibleDialogTitles(){return visibleDialogTitles;},get terminalReady(){return terminalReady;},get queryOutput(){return queryOutput;},get readingPane(){return readingPane;},get preferences(){return preferences;},get rowRegions(){return rowRegions;},get hitChecks(){return lastHitChecks;},get canFill(){return canFill;},canCapture:mac && Number.parseInt(process.getSystemVersion(),10)>=14,
     open:async()=>{
       const session=await start();
       try{
@@ -67,9 +67,9 @@ function nativeDriver(target){
         }
       }finally{if(current===session)discard();}
     },allowed:()=>!closed,dispose:()=>{closed=true;discard();discardVisual();},invalidate:()=>{discard();discardVisual();},
-    async observe(token,reading=false){
+    async observe(token,reading=false,signal,options){
       discardVisual();
-      const session=await start();session.token=token;session.process.stdin.write(mac&&reading==='detail'?'observe-detail\n':mac&&reading?'observe-read\n':'observe\n');
+      const session=await start();session.token=token;session.process.stdin.write(mac&&options?.draft?'observe-draft\n':mac&&reading==='detail'?'observe-detail\n':mac&&reading?'observe-read\n':'observe\n');
       try{return await session.read();}catch(error){if(current===session)discard();throw error;}
     },
     async observeWindowsPixels(token, {matches,visualLabel,shareImages,discoverLabel,windowImage}, han, signal){
@@ -147,7 +147,8 @@ function nativeDriver(target){
       if(!mac || !observed || observed.token!==token || observed.captured)throw Error('截图授权已失效');
       observed.captured=true;
       observed.process.stdin.write('capture\n');
-      const {png,rows,pane,bounds,anchors,navigationKeys,visibleDialogTitles:titles,terminalReady:ready,preferences:targets}=await observed.read();
+      const {png,rows,pane,bounds,anchors,documentCanvas:canvas,navigationKeys,visibleDialogTitles:titles,terminalReady:ready,preferences:targets}=await observed.read();
+      documentCanvas=canvas===true;
       geometry={bounds,anchors,navigationKeys};
       visibleDialogTitles=titles||[];terminalReady=ready===true;readingPane=pane;preferences=targets||[];
       rowRegions=rows||[];
@@ -243,10 +244,12 @@ function nativeDriver(target){
           return receipt.applied===true;
         }
         const visual=mac&&observed.captured&&['openCollectionItem','performNavigation','selectListText','point','doublePoint','hoverPoint','rightPoint','dragPoint','pressKey','scrollDown','scrollUp','readPageDown','listPageDown','typeText','typeQuery','verifyExisting'].includes(action);
-        if(!visual&&((action!=='click' && !(mac&&['select','expand','showMenu','openItem','preference'].includes(action)) && !(!mac && ['select','expand','openItem'].includes(action)) && !(canFill && action==='fill' && typeof value==='string' && value.length<=2000))||!/^\d+$/.test(id)))return false;
+        if(!visual&&((action!=='click' && !(mac&&['select','expand','showMenu','openItem','preference'].includes(action)) && !(!mac && ['select','expand','openItem'].includes(action)) && !(canFill && ['fill','writeDocument'].includes(action) && typeof value==='string' && value.length<=2000))||!/^\d+$/.test(id)))return false;
         const line=canFill?JSON.stringify({id,action,value,key,...(returnFromApproval?{returnFromApproval:"true"}:{}),...(watchInput?{watchInput:"true"}:{}),...(x2===undefined?{}:{x2:String(x2),y2:String(y2)}),...(namedRow?{namedRow:"true"}:{}),...(followDialog?{followDialog:"true"}:{}),...(x===undefined?{}:{x:String(x),y:String(y)})}):id;
         observed.process.stdin.write(line+'\n');
         const result=await observed.read();
+        if(action==='writeDocument' && result.applied && Array.isArray(result.readings))return {readings:result.readings};
+        if(action==='writeDocument' && result.applied && result.verified!==true)throw Error('文档回读未核实，不可重复输入');
         if((action==='typeText'||action==='typeQuery'||action==='verifyExisting')&&result.applied===true){
           retained=result.verified===true && current===observed;
           observed.verified=retained;

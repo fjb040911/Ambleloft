@@ -14,8 +14,11 @@ const button={label:dynamic,action:object({event}),variant:{enum:['default','out
 const types={
  Column:{children:list(name,40)},Fields:{fields:list(field,12)},Text:{text:dynamic},
  Metrics:{items:binding},Table:{columns:list(label,8),rows:binding},
+ ArtifactGallery:{label:dynamic,items:binding,operation:name},
+ RasterPreview:{label:dynamic,png:binding},
  LineChart:{title:label,series:binding,xLabel:label,yLabel:label},
  Button:button,Refresh:{operation:name,watch:binding},Home:{label},
+ WorkspaceLink:{label,destination:{enum:['project','catalog','import']},scope:{type:'string',minLength:1,maxLength:160},target:{type:'string',maxLength:160}},
  Choice:{name,label,placeholder:label,options:binding},
  SetValue:{label:dynamic,field:name,value:binding}
 };
@@ -71,6 +74,12 @@ function definition(raw){
  return {id:c.surfaceId,items,messages};
 }
 function intent(surface,msg){
+ if(msg.method==='a2ui/artifact'){
+   const {componentId,key,variant}=msg.params||{};
+   const item=surface.items.find(i=>i.id===componentId);
+   check(item?.component==='ArtifactGallery'&&typeof key==='string'&&/^[a-zA-Z0-9_-]{1,96}$/.test(key)&&['thumbnail','original','inspect'].includes(variant));
+   return {name:item.operation,context:{key,variant},read:true,artifact:true};
+ }
  if(msg.method==='a2ui/read')return {name:surface.items.find(i=>i.component==='Refresh').operation,context:{},read:true};
  check(msg.method==='a2ui/action'&&schemas().outgoing(msg.params));
  const action=msg.params.action;

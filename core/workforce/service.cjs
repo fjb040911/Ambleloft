@@ -48,9 +48,14 @@ class WorkforceService {
     const employees=[];
     for(const employee of state.employees){
       const requirements=[];
-      for(const entry of employee.skills){const found=await this.globalMatch(entry,state,installed,mappings);requirements.push({...entry,skillId:found?.id,readiness:found?(found.enabled?'ready':'disabled'):'missing'});}
+      for(const entry of employee.skills){
+        const found=await this.globalMatch(entry,state,installed,mappings);
+        // Use the installed revision as the source of truth, including for user-created roles.
+        const dependency=found?.capabilityProtocol?{capabilityProtocol:found.capabilityProtocol}:{};
+        requirements.push({...entry,...dependency,skillId:found?.id,readiness:found?(found.enabled?'ready':'disabled'):'missing'});
+      }
       const job=state.jobs.find(j=>j.employeeId===employee.id&&j.revision===employee.revision);
-      employees.push({...employee,requirements,job:job||null,status:this.active.has(employee.id)?'activating':employee.activatedRevision===employee.revision&&requirements.every(s=>s.readiness==='ready')?'ready':job?.status==='failed'?'failed':job?.status==='interrupted'?'interrupted':'saved'});
+      employees.push({...employee,skills:requirements.map(({skillId,readiness,...entry})=>entry),requirements,job:job||null,status:this.active.has(employee.id)?'activating':employee.activatedRevision===employee.revision&&requirements.every(s=>s.readiness==='ready')?'ready':job?.status==='failed'?'failed':job?.status==='interrupted'?'interrupted':'saved'});
     }
     const annotate=s=>({...s,...(s.source.kind==='import'?{provenance:state.imports.find(i=>i.id===s.source.importId)?.provenance}:{})});
     const pendingJobs=state.jobs.filter(j=>j.kind==='prepare'&&!['ready','cancelled'].includes(j.status));

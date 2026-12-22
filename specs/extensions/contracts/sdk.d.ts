@@ -36,7 +36,127 @@ export interface ProjectResources {
   openConversation(conversationId: string): Promise<void>;
 }
 export type LocalizedText = string | {key:string;args?:Record<string,string|number|boolean>};
+export interface WorkspaceResources {
+  browse:string;connect:string;title:string;importTitle:string;filesTitle:string;connectTitle:string;accept:string;hint:string;
+}
+export interface WorkspaceBrowseInput {scope:string;project?:string;path?:string;file?:string}
+export interface WorkspaceConnectInput extends Omit<WorkspaceBrowseInput,'file'> {
+  name:string;revision?:string;files?:{name:string;data:string}[];
+}
+export interface WorkspaceListing {
+  path:string;folders:{name:string;path:string}[];files:{name:string;detail:string;readable:boolean}[];
+  summary?:string;note?:string;revision?:string;existing?:string;preview?:string;
+}
+export type WorkspaceSidebarIcon = 'layout-dashboard'|'activity'|'folder'|'upload'|'database'|'cpu'|'boxes'|'chart'|'blocks'|'server'|'files'|'book-open'|'history'|'settings'|'list'|'bell'|'plus';
+export type WorkspaceView =
+  | {id:string; type:'overview'|'activity'|'projectPage'}
+  | {id:string; type:'page'; title:string};
+export type WorkspaceMenuItem = {
+  icon:WorkspaceSidebarIcon;
+  title?:string;
+  badge?:'running'|'pending';
+  when?:'ready'|'canCreate'|'resources'|'hasProjects';
+} & ({view:string; action?:never} | {action:'browse'|'import'|'create'; view?:never});
+export interface WorkspaceSidebar {
+  sections: Array<{type:'navigation';title?:string;items:WorkspaceMenuItem[]} | {type:'projectTree';title?:string}>;
+  footer?:{type:'connectionStatus'};
+}
+/** Logical, versioned tool contract. Matching never grants permissions. */
+export type WorkspaceCapabilityId = `${string}.${string}@${number}`;
+export interface WorkspaceProviderProtocol {
+  version:1;
+  provides:{id:WorkspaceCapabilityId;operation:string}[];
+}
+export interface WorkspaceDependencyProtocol {
+  version:1;
+  requires:WorkspaceCapabilityId[];
+  optional?:WorkspaceCapabilityId[];
+}
+export interface WorkspaceExpert {
+  capabilityProtocol?:WorkspaceDependencyProtocol;
+  id:string; title:string; description:string;
+  /** Package-local names in workspace-skills/<name>/SKILL.md, never global skills. */
+  skills:string[];
+  /** Read-only subset of this workspace's agentOperations. */
+  operations:string[];
+}
+/** Literal, local matching only. A hint never changes a task or grants access. */
+export interface WorkspaceRecommendations {
+  version:1;
+  exclude?:string[];
+  rules:{
+    expert:string; templateId?:string; skill:string; label:string;
+    phrases:string[]; context?:string[]; priority?:1|2|3;
+  }[];
+}
+/** Message-scoped hints. Even a form entry only selects a read operation. */
+export interface WorkspaceComposerItem {
+  id:string; title:string; kind:'intent'|'openForm'; capability:WorkspaceCapabilityId; skill?:string;
+}
+export interface WorkspaceComposer {
+  version:1; title:string; openView?:string; skillSources?:{skill:string;sourceId:string;listingId:string}[]; groups:{title:string; items:WorkspaceComposerItem[]}[];
+}
+export interface WorkspaceContribution {
+  composer?:WorkspaceComposer;
+  expertRecommendations?:WorkspaceRecommendations;
+  capabilityProtocol?:WorkspaceProviderProtocol;
+  experts?:WorkspaceExpert[];
+  /** Declare both fields for custom navigation. Omit both to retain the original layout. */
+  views?:WorkspaceView[];
+  sidebar?:WorkspaceSidebar;
+  resources?:WorkspaceResources;
+  title:string; icon:'cpu'|'database'|'chart'|'blocks'|'boxes'|'folder';
+  overview:string; projects:string; activity:string; directory:string; agentOperations:string[];
+  create?:string; createTitle?:string; nameLabel?:string;
+}
+/** Optional directory request {scope,project} returns {scope,project,home}.
+ * Starters fill an editable draft and never send it. */
+export interface WorkspaceProjectHome {
+  facts:{label:string;value:string}[];
+  tasks:{title:string;description:string;prompt:string;expert?:string}[];
+  note?:string;
+}
+export interface WorkspaceDirectory {
+  projectHome?:boolean;
+  catalogTitle?:string;
+  resources?:boolean;
+  scope:string; status:string; state:'ready'|'warning'|'error'; account?:string; canCreate?:boolean; template?:string;
+  presets?:{id:string;name:string;description:string;target?:string;openOnly?:boolean}[];
+  presetLabel?:string;
+  sections?:{title:string;preset?:string;items:{name:string;detail:string;preview?:string}[]}[];
+  projects:{id:string;name:string;availableCapabilities?:WorkspaceCapabilityId[];description?:string;preset?:string;group?:string;pageTitle?:string;hideResources?:boolean}[];
+  activity:{id:string;projectId:string;name:string;status:string;time:number;state:'running'|'queued'|'done'|'error'|'idle';detail?:string}[];
+  metrics?:{label:string;value:number}[];
+}
+export interface WorkspaceCreateInput {scope:string;name:string;requestId:string;preset?:string}
+export type WorkspaceCreateResult = {id:string} | {error:string};
+export interface TaskWatch {id:string;operation:string}
+export type TaskResult =
+  | {id:string;state:'pending'|'closed'}
+  | {id:string;state:'notify';notification:TaskNotification}
+  | {id:string;state:'completed';title:string;instruction:string;data:JsonObject;notification?:TaskNotification};
+export interface TaskNotification {title:string;body:string;severity?:'info'|'warning'|'error';pending?:boolean}
+/** Managed enterprise preview v1/v2. Session references are private to Node. */
+export type EnterpriseResult<T> = {ok:true;requestId:string;value:T} | {
+  ok:false;requestId:string;reason:'LOGIN_REQUIRED'|'CONSENT_REQUIRED'|'STALE_CONTEXT'|'UNAVAILABLE'|'POLICY_DENIED'|'BUSY'|'INVALID_ARGUMENT'|'UNSUPPORTED'|'INTERACTION_REQUIRED'
+};
+export interface EnterpriseSession {sessionRef:string;resourceId:string;instanceRef:string;grantedGroups:string[];expiresAt:number}
+export type EnterpriseState = {state:'signedOut'|'notGranted'} | {state:'ready';session:EnterpriseSession};
+export type EnterpriseDecision = EnterpriseState | {state:'pending';requestRef:string;expiresAt:number} | {state:'declined'|'cancelled'|'blocked'};
+export interface EnterpriseContext {
+  getState(resourceId:string):Promise<EnterpriseResult<EnterpriseState>>;
+  onDidChange(listener:(event:{resourceId:string;sequence:number})=>void):Disposable;
+}
+export interface EnterpriseInvocation {
+  beginConsent(input:{resourceId:string;feature:string}):Promise<EnterpriseResult<EnterpriseDecision>>;
+  getDecision(requestRef:string):Promise<EnterpriseResult<EnterpriseDecision>>;
+  /** v2 commands require a managed page and a host-confirmed input. No URL, credential or confirmation field is accepted. */
+  invoke(input:{kind:'query';sessionRef:string;action:string;args:JsonObject}|{kind:'command';sessionRef:string;action:string;args:Record<string,never>}):Promise<EnterpriseResult<Json>>;
+}
 export interface InvocationContext {
+  readonly enterpriseAuth?: EnterpriseInvocation;
+  readonly continuationKey?: string;
+  readonly workspace?: {readonly scope:string; readonly externalProjectId:string};
   /** Effective UI language captured before dispatch. */
   readonly locale: string;
   /** Host-owned form identity; never supplied by extension page input. */
@@ -45,7 +165,7 @@ export interface InvocationContext {
   readonly requestId: string;
   readonly caller: 'page' | 'agent';
   /** Opaque task scope. A replacing native card may receive its last published prefill. */
-  readonly task?: {readonly ref?: string; readonly surfaceId?: string; readonly previousDraft?: JsonObject};
+  readonly task?: {readonly ref?: string; readonly originId?: string; readonly surfaceId?: string; readonly recoveryId?: string; readonly previousDraft?: JsonObject};
   readonly projectId?: string;
   readonly signal: AbortSignal;
   readonly resources: ProjectResources;
@@ -90,8 +210,9 @@ export type HookEnvelope = HookEvent & {eventId:string;projectId:string;occurred
 export interface BackgroundJob {id:string;eventKey:string;projectId:string;status:'queued'|'running'|'succeeded'|'failed'|'unknown'|'cancelled';providerId:string;model:string;createdAt:number;result?:Json;error?:string}
 export interface BackgroundJobInput {projectId:string;eventKey:string;prompt:string;turns:TurnReference[];outputSchema:JsonObject}
 export interface ExtensionContext {
+  readonly enterpriseAuth?: EnterpriseContext;
   /** Probe before using optional localization increments on older hosts. */
-  readonly capabilities: {projectInsights:2;skillLocalization:1;templateLocalization:1;notificationLocalization:1;liveLocalization:1};
+  readonly capabilities: {enterpriseDelegation?:1|2;projectInsights:2;skillLocalization:1;templateLocalization:1;notificationLocalization:1;liveLocalization:1};
   /** Synchronous registration during activate; returning resolves the durable delivery (ACK).
    * At least once: deduplicate effects with eventId. Maximum duration 30 seconds. */
   hooks:{register(handler:string,callback:(event:HookEnvelope,context:{signal:AbortSignal;projectId:string;requestId:string;locale:string})=>void|Promise<void>):Disposable};
@@ -123,6 +244,13 @@ export type Activate = (context: ExtensionContext) => void | Promise<void>;
 export type Deactivate = () => void | Promise<void>;
 
 export interface HostContext {
+  /** Effective host binding, immutable for this page. Never an authorization decision. */
+  readonly connectionMode?: 'managed' | 'direct';
+  readonly enterpriseSequence?: number;
+  /** Set by the host for a registered page or projectPage of this extension. */
+  workspaceViewId?:string;
+  /** Only on an explicitly opened page for this provider's project. */
+  workspaceTarget?: {projectId:string;activityId?:string;originId?:string};
   protocolVersion: '1';
   extensionId: string;
   pageInstanceId: string;
@@ -149,7 +277,8 @@ export interface WebviewClient {
   writeClipboard(input: { text: string }): Promise<Result<{ copied: boolean }>>;
   /** Native save dialog; .md/.txt suggested basename only. No filesystem path is returned. */
   saveTextFile(input: { suggestedName: string; text: string }): Promise<Result<{ saved: boolean }>>;
-  requestSecretInput(input: { key: string; title: string }): Promise<Result<{ saved: boolean }>>;
+  /** transient prompts are consumed by one secrets.get and expire after two minutes. */
+  requestSecretInput(input: { key: string; title: string; transient?:boolean }): Promise<Result<{ saved: boolean; transient?:boolean }>>;
   onHostContextChanged(listener: (context: HostContext) => void): Disposable;
 }
 

@@ -20,7 +20,8 @@ export default function TurnNavigation({turns,selected,jump,offset=0,loadEarlier
 
   useLayoutEffect(()=>{
     const node=rail.current!;
-    const measure=()=>setHeight(node.clientHeight);
+    // Retained hidden conversations have no layout. Keep their last page until shown.
+    const measure=()=>{const next=node.clientHeight;if(next>0)setHeight(next);};
     measure();
     const observer=new ResizeObserver(measure);
     observer.observe(node);

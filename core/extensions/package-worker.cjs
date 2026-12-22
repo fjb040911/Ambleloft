@@ -53,6 +53,15 @@ if(workerData.valueSchema){
  for(const skill of result.manifest.skills||[])await validator.validateSkillLocalization(path.join(workerData.stage,skill));
  const hash=crypto.createHash('sha256');
  function hashFiles(dir,base=''){for(const name of fs.readdirSync(dir).sort()){const file=path.join(dir,name),rel=base+name;const stat=fs.statSync(file);if(stat.isDirectory())hashFiles(file,rel+'/');else {hash.update(JSON.stringify([rel,stat.size]));hash.update(fs.readFileSync(file));}}}hashFiles(workerData.stage);
- parentPort.postMessage({icons:result.icons,manifest:result.manifest,dictionaries:result.dictionaries,id:result.extensionId,digest:hash.digest('hex')});
+ const digest=hash.digest('hex');
+ const manifest=require('./service-binding.cjs').effectiveManifest(workerData.stage,result,validator,digest,workerData.registry);
+ const choice=workerData.workspaceExpert;
+ if(choice){
+  // Read the exact validated snapshot. Never reopen mutable installed files for prompts.
+  const profile=manifest.contributes?.workspace?.experts?.find(e=>e.id===choice.id);
+  if(!profile||digest!==choice.revision||result.extensionId!==choice.extensionId)throw Error('Workspace expert changed');
+  const instructions=profile.skills.map(name=>validator.readWorkspaceSkill(fs.realpathSync(workerData.stage),name));
+  parentPort.postMessage({profile,instructions});
+ }else parentPort.postMessage({...(result.pageWorkspace?{pageWorkspace:result.pageWorkspace}:{}),icons:result.icons,manifest,dictionaries:result.dictionaries,id:result.extensionId,digest});
 }catch(error){parentPort.postMessage({error:error.message});}})();
 }

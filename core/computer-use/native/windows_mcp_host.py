@@ -242,6 +242,19 @@ def keyboard_target(target, identity):
     return (*focus_owner(target, info.focus), tuple(element.GetRuntimeId()))
 
 
+def document_pattern(target, identity, focus):
+    """Only the focused, empty, writable UIA Document in this window."""
+    from comtypes.gen.UIAutomationClient import IUIAutomationValuePattern
+    require(focus and keyboard_target(target, identity) == focus)
+    el = _AutomationClient.instance().IUIAutomation.GetFocusedElement()
+    require(tuple(el.GetRuntimeId()) == focus[-1] and el.CurrentHasKeyboardFocus)
+    require(el.CurrentControlType == 50030 and el.CurrentProcessId == focus[1])
+    require(el.CurrentIsEnabled and not el.CurrentIsOffscreen and not el.CurrentIsPassword)
+    field = el.GetCurrentPattern(10002).QueryInterface(IUIAutomationValuePattern)
+    require(not field.CurrentIsReadOnly and field.CurrentValue == "")
+    return field
+
+
 def can_expand(identity):
     hwnd = identity[0]
     return (hwnd == identity[6] and gui.IsWindowEnabled(hwnd)
@@ -441,7 +454,14 @@ async def observe(client, target):
         keyboard = keyboard_target(target, identity)
     except Exception:
         keyboard = None
-    return {"identity": identity, "expandable": can_expand(identity), "nodes": nodes, "tabs": tabs, "keyboard": keyboard, "radios": radios,
+    document = None
+    if keyboard:
+        try:
+            document_pattern(target, identity, keyboard)
+            document = {"id": "document"}
+        except Exception:
+            pass
+    return {"document": document, "identity": identity, "expandable": can_expand(identity), "nodes": nodes, "tabs": tabs, "keyboard": keyboard, "radios": radios,
             "png": base64.b64encode(png.getvalue()).decode()}, image
 
 
@@ -629,6 +649,24 @@ async def main():
                     data["inputStamp"] = observed_stamp
                     seen = (target, data["identity"], image, data["keyboard"])
                     send(data)
+                elif msg["op"] == "writeDocument":
+                    require(seen and seen[0] == target and stamp is not None)
+                    _, identity, _, focus = seen
+                    seen = None
+                    value = msg["value"]
+                    require(0 < len(value) <= 2000 and all(c.isprintable() or c == "\n" for c in value))
+                    require(surface(target) == identity)
+                    document_pattern(target, identity, focus)
+                    check_input()
+                    send({"ready": True})
+                    require(sys.stdin.readline().strip() == "commit")
+                    require(surface(target) == identity)
+                    field = document_pattern(target, identity, focus)
+                    check_input()
+                    field.SetValue(value)
+                    require(surface(target) == identity and keyboard_target(target, identity) == focus)
+                    require(field.CurrentValue.replace("\r\n", "\n") == value)
+                    send({"sent": True, "verified": True})
                 elif msg["op"] == "fill":
                     require(seen and seen[0] == target)
                     _, identity, _, _ = seen

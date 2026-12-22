@@ -1,0 +1,54 @@
+.summary-trigger {position:relative}
+.summary-trigger>span {position:absolute;right:2px;top:2px;width:7px;height:7px;background:var(--orange-text);border-radius:50%}
+.summary-slot {position:relative;width:min(var(--file-panel-width),100%);min-width:0;height:100%;flex:none;z-index:10;background:var(--chat-canvas);font-size:var(--content-font-size)}
+.summary-slot.overlay {position:absolute;inset:0 0 0 auto;z-index:45}
+.summary-shade {position:absolute;inset:0;z-index:44;background:#0002}
+.summary-slot>.file-resizer {display:block}
+.summary-slot:has([data-resizing]) {user-select:none}
+#conversation-summary {display:flex;height:100%;flex-direction:column;border-left:1px solid var(--border);color:var(--text)}
+#conversation-summary header {display:flex;align-items:center;flex:none;gap:4px;min-height:48px;padding:6px 16px 6px 21px;-webkit-app-region:no-drag}
+#conversation-summary header strong {flex:1;font-size:1.06em;font-weight:600}
+#conversation-summary header .icon-button {height:32px;width:32px}
+.summary-body {min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1;padding:10px 21px 28px;overflow-wrap:anywhere}
+.summary-body section+section,.summary-history {margin-top:22px}
+.summary-label,.summary-label>button,.summary-row,.summary-step,.summary-file,.summary-avatars,.summary-search,.summary-notice strong {display:flex;align-items:center}
+.summary-label {justify-content:space-between;font-size:.93em;color:var(--secondary);margin:0 -6px 4px}
+.summary-label>span {margin-right:6px;font-variant-numeric:tabular-nums}
+.summary-label>button {min-height:30px;font-weight:500;gap:6px;padding:3px 6px;border-radius:var(--radius-sm)}
+.summary-label>button svg {width:15px;height:15px}
+@media(hover:hover){
+ .summary-label>button[aria-expanded=true]:not(:hover,:focus-visible) svg,.summary-file:not(:hover,:focus-within) .icon-button:not([aria-expanded=true]) {opacity:0}
+}
+.summary-label>button:hover,.summary-body button.summary-row:not(:disabled):hover {background:var(--hover)}
+.summary-row,.summary-step {width:calc(100% + 14px);margin:0 -7px;min-height:36px;line-height:1.5;gap:10px;text-align:left;padding:6px 7px;border-radius:var(--radius-control)}
+.summary-body .summary-row {font-size:1em;font-weight:400}
+.summary-row>svg,.summary-step svg,.summary-notice strong svg {width:17px;height:17px;flex:none}
+.summary-row>svg:not([data-avatar]) {color:var(--secondary)}
+.summary-notice strong {color:var(--orange-text);font-size:.95em;gap:8px}
+.summary-body p {margin:9px 0 12px;line-height:1.6}
+.summary-body small,.summary-body .secondary,.summary-step,.summary-excerpt {color:var(--secondary);font-size:.93em}
+.summary-body .secondary {font-size:.93em}
+.summary-step {align-items:flex-start;min-height:34px}
+.summary-step svg {margin-top:2px;width:16px;height:16px}
+.summary-step.current {font-weight:550;color:var(--text)}
+.summary-step.current svg {color:var(--accent)}
+.summary-step.done svg {fill:var(--secondary);stroke:var(--chat-canvas)}
+.summary-cut {flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+.summary-body .delivered-files {display:block;margin:0}
+.summary-file {gap:9px}
+.summary-file .summary-row {flex:1;min-width:0}
+.summary-file .icon-button {margin-right:-5px;flex:none}
+.summary-file .file-type-icon {flex:none}
+.summary-avatars {gap:4px}
+.summary-avatars svg,.summary-row>svg[data-avatar] {width:21px;height:21px}
+.summary-empty {margin:clamp(40px,15vh,180px) auto 0;text-align:center;max-width:220px;color:var(--secondary);font-size:.95em}
+.summary-empty>svg {width:26px;height:26px;margin:0 auto 12px}
+.summary-empty strong {color:var(--text)}
+.summary-search {gap:8px;padding:7px 10px;border:1px solid var(--border);border-radius:var(--radius-control);margin-bottom:17px}
+.summary-search input {flex:1;min-width:0;background:none;outline:none}
+.summary-search:focus-within {border-color:var(--focus)}
+.summary-history {display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:4px}
+.summary-body [role=alert] {color:var(--orange-text)}
+.summary-file a.summary-row {color:inherit;text-decoration:none}
+.summary-file a.summary-row:hover {background:var(--hover)}
+.artifact-preview-content:has(>.file-pdf-viewer) {display:flex;flex-direction:column;height:100%;padding:0}

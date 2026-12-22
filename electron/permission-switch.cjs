@@ -10,6 +10,7 @@ async function switchPermission(input,change){
  const label=change?'模型':'权限';
  const run=this.runs.find(r=>r.id===input.runId),context=[...this.contexts.values()].find(c=>c.run===run&&!c.done);
  if(!run||run.archivedAt||!context||context.cancelled||this.closing)throw Error('任务当前不可切换权限');
+ if(context.providerProject&&!change)throw Error('扩展项目仅允许使用已授权的扩展工具');
  if(context.permissionTransition)throw Error('权限正在切换，请等待结果');
  if(run.collaboration)await this.spaces?.authorizeRun(run);
  // Recheck after authorization: only one transition may own this context.

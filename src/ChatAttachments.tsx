@@ -45,7 +45,11 @@ function ImageAttachment({file,compact,onRemove,disabled}:{file:ChatAttachment;c
   {onRemove&&<AttachmentActions><AttachmentAction variant="secondary" aria-label={`${t('移除附件')} ${file.name}`} disabled={disabled} onClick={onRemove}><X/></AttachmentAction></AttachmentActions>}
  </Attachment><DialogContent className="sm:max-w-[min(960px,calc(100vw-2rem))]" aria-describedby={undefined}><ImagePreview file={file}/></DialogContent></Dialog>;
 }
-function FileAttachment({file,onRemove,disabled}:{file:ChatAttachment;onRemove?:()=>void;disabled?:boolean}){
+export function AttachmentPreview({file,trigger}:{file:ChatAttachment;trigger:React.ReactElement}){
+ if(isImageAttachment(file))return <Dialog><DialogTrigger render={trigger}/><DialogContent className="sm:max-w-[min(960px,calc(100vw-2rem))]" aria-describedby={undefined}><ImagePreview file={file}/></DialogContent></Dialog>;
+ return <FileAttachment file={file} trigger={trigger}/>;
+}
+function FileAttachment({file,onRemove,disabled,trigger}:{trigger?:React.ReactElement;file:ChatAttachment;onRemove?:()=>void;disabled?:boolean}){
  const pdf=/\.pdf$/i.test(file.path);
  const spreadsheet=/\.xlsx?$/i.test(file.path);
  const previewLabel=pdf?t('预览 PDF'):spreadsheet?t('预览 Excel'):null;
@@ -55,8 +59,8 @@ function FileAttachment({file,onRemove,disabled}:{file:ChatAttachment;onRemove?:
   {previewLabel&&<DialogTrigger render={<AttachmentTrigger aria-label={`${previewLabel} ${file.name}`}/>}/>}
   {onRemove&&<AttachmentActions><AttachmentAction aria-label={`${t('移除附件')} ${file.name}`} disabled={disabled} onClick={onRemove}><X/></AttachmentAction></AttachmentActions>}
  </Attachment>;
- if(!previewLabel)return chip;
- return <Dialog>{chip}<DialogContent aria-describedby={undefined} className="flex h-[min(85dvh,900px)] min-w-0 flex-col sm:max-w-[min(960px,calc(100vw-2rem))]">
+ if(!previewLabel)return trigger||chip;
+ return <Dialog>{trigger?<DialogTrigger render={trigger}/>:chip}<DialogContent aria-describedby={undefined} className="flex h-[min(85dvh,900px)] min-w-0 flex-col sm:max-w-[min(960px,calc(100vw-2rem))]">
   <DialogHeader className="min-w-0 pr-10"><DialogTitle className="truncate" title={file.name}>{file.name}</DialogTitle></DialogHeader>
   <Suspense fallback={<Spinner aria-label={t('正在加载…')}/>}>
    {spreadsheet?<OfficePreview key={file.path} attachment path={file.path}/>:<AttachmentPdfPreview path={file.path}/>}

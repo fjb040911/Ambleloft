@@ -4,7 +4,8 @@ import {Attachment,AttachmentMedia,AttachmentContent,AttachmentTitle,AttachmentD
 import {Badge} from './components/ui/badge';
 import previewPolicy from '../electron/artifact-preview.json';
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
-import {FolderOpen,Eye,FileDiff,RefreshCw} from 'lucide-react';
+import {DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuTrigger} from './components/ui/dropdown-menu';
+import {FolderOpen,Eye,FileDiff,RefreshCw,Ellipsis,MessageSquare,Quote} from 'lucide-react';
 import type {DeliveredFile} from './types';
 import FileTypeIcon from './FileTypeIcon';
 import ArtifactPreview from './ArtifactPreview';
@@ -13,7 +14,7 @@ import {t} from './i18n';
 const OfficeArtifact=lazy(()=>import('./OfficeArtifactPreview'));
 type Availability=Record<string,'available'|'missing'|'unavailable'>;
 
-export default function DeliveredFiles({runId,files,openFile,reviewFile}:{runId:string;files:DeliveredFile[];reviewFile?(file:DeliveredFile):(()=>void)|undefined;openFile?(file:DeliveredFile):void}) {
+export default function DeliveredFiles({runId,files,openFile,reviewFile,summary}:{summary?:{jump(file:DeliveredFile):void;quote?:(file:DeliveredFile)=>void};runId:string;files:DeliveredFile[];reviewFile?(file:DeliveredFile):(()=>void)|undefined;openFile?(file:DeliveredFile):void}) {
  const [preview,setPreview]=useState<{name:string;text:string}|null>(null);
  const [office,setOffice]=useState<DeliveredFile|null>(null);
  const [error,setError]=useState(''),[busy,setBusy]=useState('');
@@ -55,10 +56,29 @@ export default function DeliveredFiles({runId,files,openFile,reviewFile}:{runId:
   const canText=previewPolicy.extensions.includes(file.name.split('.').pop()?.toLowerCase()||'')&&file.size<=previewPolicy.maxBytes;
   const open=()=>{
    if(openFile)openFile(file);
-   else if(canOffice)setOffice(file);
-   else void access(file,canText);
+   else if(canOffice||summary&&/\.(pdf|png|jpe?g|webp|gif)$/i.test(file.name)&&file.size<=32*1024*1024)setOffice(file);
+   // The chat filename reveals the file. In the summary the whole row previews it.
+   else void access(file,!!summary&&canText);
   };
   const review=reviewFile?.(file);
+  if(summary)return <div className="summary-file" key={file.id}>
+    <ChatFileMenu path={file.path} preview={open}>
+     <button className="summary-row" title={file.path} onClick={open} disabled={unavailable||!!busy}>
+      <FileTypeIcon name={file.name}/><span className="summary-cut">{file.title||file.name}</span>
+      {unavailable&&<small>{t(missing?'文件已缺失':'文件不可访问')}</small>}
+     </button>
+    </ChatFileMenu>
+    <DropdownMenu>
+     <DropdownMenuTrigger className="icon-button" aria-label={t('更多文件操作')+' '+file.name}><Ellipsis size={16}/></DropdownMenuTrigger>
+     <DropdownMenuContent align="end">
+      {unavailable?<DropdownMenuItem onClick={refresh}><RefreshCw/>{t('重新检查文件')}</DropdownMenuItem>:<>
+       {summary.quote&&<DropdownMenuItem onClick={()=>summary.quote?.(file)}><Quote/>{t('引用到输入框')}</DropdownMenuItem>}
+       <DropdownMenuItem onClick={()=>void access(file)}><FolderOpen/>{t('在文件夹中显示')}</DropdownMenuItem>
+      </>}
+      <DropdownMenuItem onClick={()=>summary.jump(file)}><MessageSquare/>{t('定位到对话')}</DropdownMenuItem>
+     </DropdownMenuContent>
+    </DropdownMenu>
+   </div>;
   return <Attachment key={file.id} state={busy===file.id?'processing':'done'}>
    <AttachmentMedia variant="icon"><FileTypeIcon name={file.name}/></AttachmentMedia>
    <AttachmentContent title={file.path}>

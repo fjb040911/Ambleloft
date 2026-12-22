@@ -1,3 +1,4 @@
+import {LinkedExperts} from './ExpertRelationships';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {BookOpen,ChevronRight,File,Folder,X} from 'lucide-react';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from './components/ui/dialog';
@@ -59,7 +60,8 @@ export default function SkillPreview({skill,close,updated}:{skill:SkillDetail;cl
  return <Dialog open onOpenChange={open=>{if(!open)requestLeave('close');}}><DialogContent showCloseButton={false} aria-busy={busy} className="skill-preview flex h-[min(800px,90dvh)] w-[min(1150px,94vw)] max-w-none flex-col overflow-hidden sm:max-w-none" onKeyDown={event=>{if(editing&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();void save();}}}>
  <DialogHeader className="shrink-0 pr-8"><div className="flex flex-wrap items-center gap-2"><DialogTitle>{skill.displayName||skill.name}</DialogTitle><Badge variant="secondary">{t(skill.enabled?'已启用':'已停用')}</Badge><Badge variant="outline">v{skill.version}</Badge>{skill.builtIn&&<Badge variant="outline">{t('内置 · 只读')}</Badge>}{editing?<Badge variant="outline">{t(dirty?'未保存':'编辑中')}</Badge>:!skill.builtIn&&<Button ref={editButton} variant="outline" size="sm" disabled={busy} onClick={beginEdit}>{t('编辑')}</Button>}</div><DialogDescription>{editing?t('编辑技能名称、描述和指令。附属文件仅供查看。'):skill.displayDescription||skill.description}</DialogDescription></DialogHeader>
  <Button variant="ghost" size="icon-sm" className="absolute right-2 top-2" aria-label={t('关闭')} disabled={busy} onClick={()=>requestLeave('close')}><X/></Button>
- <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
+ {!editing&&<div className="max-h-36 overflow-y-auto"><LinkedExperts installedId={skill.id} {...skill.fixedRelease}/></div>}
+ <ResizablePanelGroup orientation="horizontal"  className="min-h-0 flex-1">
  <ResizablePanel defaultSize="75%" minSize="35%"><div className="flex h-full min-w-0 flex-col gap-3 pr-3">
  {editing&&<FieldGroup className="shrink-0 gap-3 border-b border-border pb-4">
   <Field orientation="horizontal" className="grid grid-cols-[3rem_minmax(0,1fr)] items-start gap-3">

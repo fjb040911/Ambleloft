@@ -1,4 +1,8 @@
-import {isImageAttachment} from './message-attachments';
+import {ProjectSkills} from './ProjectSkills';
+import {WorkspaceItems,type WorkspaceMenu} from './WorkspaceComposer';
+import {DropdownMenu as Menu,DropdownMenuTrigger as Trigger,DropdownMenuContent as Panel,DropdownMenuGroup as Group,DropdownMenuItem as Item,DropdownMenuSeparator as Divider} from './components/ui/dropdown-menu';
+import {UserRound} from 'lucide-react';
+import {isImageAttachment,mergeAttachments} from './message-attachments';
 import type {RefObject} from 'react';
 import PermissionStatus from './PermissionStatus';
 import ModelStatus from './ModelStatus';
@@ -16,28 +20,62 @@ import {Button} from './components/ui/button';
 import {ToggleGroup,ToggleGroupItem} from './components/ui/toggle-group';
 import {Popover,PopoverTrigger,PopoverContent,PopoverTitle,PopoverDescription} from './components/ui/popover';
 import {Command,CommandInput,CommandList,CommandEmpty,CommandGroup,CommandItem} from './components/ui/command';
-export interface ComposerOptions {followDefaultProvider?:boolean;clientMutationId?:string;employeeId?:string;selectedSkillIds?:string[];providerId?:string;model?:string;permission?:'default'|'full';attachments?:{name:string;path:string}[];confirmProviderChange?:boolean;confirmedProviderBaseUrl?:string}
+export interface ComposerOptions {workspaceRouting?:'semantic'|'off';workspaceInput?:import("./types").WorkspaceInput;workspaceExpert?:import("./types").WorkspaceExpertChoice|null;followDefaultProvider?:boolean;clientMutationId?:string;employeeId?:string;selectedSkillIds?:string[];providerId?:string;model?:string;permission?:'default'|'full';attachments?:{name:string;path:string}[];confirmProviderChange?:boolean;confirmedProviderBaseUrl?:string}
 const popupLayout='w-80 max-w-[calc(100vw-24px)] max-h-[min(380px,var(--available-height))] overflow-y-auto motion-reduce:data-open:animate-none motion-reduce:data-closed:animate-none';
-export default function ComposerControls({modelButtonRef,onOpenOffice,permissionChange,modelChange,catalog,value,onChange,disabled,skillsDisabled=false,permissionDisabled=disabled,onPermissionChange,permissionScope,onModelChange,previousProviderIds,modelDisabled=disabled,modelPending=false,openSettings,previousProviderId,previousBaseUrl}:{modelButtonRef?:RefObject<HTMLButtonElement|null>;onOpenOffice?():void;permissionChange?:PermissionChange;modelChange?:ModelChange;catalog:ProviderCatalog;value:ComposerOptions;onChange(value:ComposerOptions):void;disabled?:boolean;skillsDisabled?:boolean;permissionDisabled?:boolean;onPermissionChange?(permission:'default'|'full'):Promise<void>;permissionScope?:string;onModelChange?(value:ComposerOptions):Promise<void>;previousProviderIds?:string[];modelDisabled?:boolean;modelPending?:boolean;openSettings?(section:string):void;previousProviderId?:string;previousBaseUrl?:string}){
+export default function ComposerControls({workspaceMenu,expertMenu,ordinaryRoles,workspaceControl,modelButtonRef,onOpenOffice,permissionChange,modelChange,catalog,value,onChange,disabled,skillsDisabled=false,permissionDisabled=disabled,onPermissionChange,permissionScope,onModelChange,previousProviderIds,modelDisabled=disabled,modelPending=false,openSettings,previousProviderId,previousBaseUrl}:{workspaceMenu?:WorkspaceMenu;expertMenu?:import("react").ReactNode;ordinaryRoles?:import('./ComposerMentions').ExpertMentionOptions;workspaceControl?:import("react").ReactNode;modelButtonRef?:RefObject<HTMLButtonElement|null>;onOpenOffice?():void;permissionChange?:PermissionChange;modelChange?:ModelChange;catalog:ProviderCatalog;value:ComposerOptions;onChange(value:ComposerOptions):void;disabled?:boolean;skillsDisabled?:boolean;permissionDisabled?:boolean;onPermissionChange?(permission:'default'|'full'):Promise<void>;permissionScope?:string;onModelChange?(value:ComposerOptions):Promise<void>;previousProviderIds?:string[];modelDisabled?:boolean;modelPending?:boolean;openSettings?(section:string):void;previousProviderId?:string;previousBaseUrl?:string}){
  const confirm=useConfirm();
  const permissionTrigger=useRef<HTMLButtonElement>(null);
  const {skills,error:skillsError}=useSkills();
+ const [manage,setManage]=useState(false);
  const [menu,setMenu]=useState(''),[query,setQuery]=useState(''),[error,setError]=useState('');
  useEffect(()=>{setMenu(current=>(current==='models'?modelDisabled:current==='permission'?permissionDisabled:disabled)?'':current);},[disabled,modelDisabled,permissionDisabled]);
  const separatePickers=['win32','linux'].includes(window.desktop?.platform||'');
- const select=async(kind?:'file'|'folder')=>{try{if(!window.desktop?.selectAttachments)throw new Error(t('请在桌面应用中添加文件和文件夹'));const files=await window.desktop.selectAttachments(kind);onChange({...value,attachments:[...(value.attachments||[]),...files].filter((f,i,a)=>a.findIndex(x=>x.path===f.path)===i)});setError('');setMenu('');}catch(e){setError((e as Error).message);}};
+ const select=async(kind?:'file'|'folder')=>{try{if(!window.desktop?.selectAttachments)throw new Error(t('请在桌面应用中添加文件和文件夹'));const files=await window.desktop.selectAttachments(kind);onChange({...value,attachments:mergeAttachments(value.attachments,files)});setError('');setMenu('');}catch(e){setError((e as Error).message);}};
  return <div className="composer-options">
 
+  {manage&&workspaceMenu&&!skillsDisabled&&<ProjectSkills key={workspaceMenu.projectId+workspaceMenu.entry.active} menu={workspaceMenu} input={value.workspaceInput}
+   close={()=>setManage(false)} apply={workspaceInput=>{onChange({...value,workspaceInput});setManage(false);}}/>}
   {error&&<ComposerErrorNotice message={error} dismiss={()=>setError('')}/>}
   <div className="composer-option-row min-h-8">
-   <Popover open={menu==='add'||menu==='skills'} onOpenChange={open=>{setMenu(open?'add':'');if(open)setQuery('');}}>
-    <PopoverTrigger render={<InputGroupButton variant="outline" size="icon-sm" className="rounded-full" disabled={disabled} aria-label={t(menu==='add'||menu==='skills'?'关闭添加菜单':'添加内容')}/>}>{menu==='add'||menu==='skills'?<X/>:<Plus/>}</PopoverTrigger>
+   {workspaceMenu?<Menu open={menu==='add'} onOpenChange={open=>setMenu(open?'add':'')}>
+    <Trigger render={<InputGroupButton variant="outline" size="icon-sm" className="rounded-full" disabled={disabled} aria-label={t(menu==='add'?'关闭添加菜单':'添加内容')}/>}>{menu==='add'?<X/>:<Plus/>}</Trigger>
+    <Panel side="top" align="start" sideOffset={8} className="w-52">
+     <Group>
+      <Item onClick={()=>void select(separatePickers?'file':undefined)}><ImageIcon/>{t('添加图片或文件')}</Item>
+      {separatePickers&&<Item onClick={()=>void select('folder')}><Folder/>{t('选择文件夹')}</Item>}
+     </Group>
+     <Divider/>
+     <Group>
+      <WorkspaceItems menu={workspaceMenu} methods manage={()=>{setMenu('');setManage(true);}} input={value.workspaceInput} change={workspaceInput=>onChange({...value,workspaceInput})} disabled={skillsDisabled}/>
+      {expertMenu??<Item disabled title={t('切换专家请新建任务')}><UserRound/>{t('专家角色')}</Item>}
+     </Group>
+     <Divider/>
+     {!workspaceMenu.choice&&!workspaceMenu.locked&&!value.workspaceInput&&!value.attachments?.length&&<Group>
+      <Item disabled={skillsDisabled} onClick={()=>onChange({...value,workspaceRouting:value.workspaceRouting==='off'?'semantic':'off'})}>
+       <Sparkles/><span className="flex min-w-0 flex-1 flex-col">
+        <span>{t('智能协作')} · {t(value.workspaceRouting==='off'?'本轮关闭':'自动')}</span>
+        <span className="text-xs text-muted-foreground">{t('专家可只读查询并互评，可能增加模型费用')}</span>
+       </span>{value.workspaceRouting!=='off'&&<Check/>}
+      </Item>
+      <Divider/>
+     </Group>}
+     <Group><WorkspaceItems menu={workspaceMenu} input={value.workspaceInput} change={workspaceInput=>onChange({...value,workspaceInput})} disabled={skillsDisabled}/></Group>
+    </Panel>
+   </Menu>:(   <Popover open={menu==='add'||menu==='skills'||menu==='roles'} onOpenChange={open=>{setMenu(open?'add':'');if(open)setQuery('');}}>
+    <PopoverTrigger render={<InputGroupButton variant="outline" size="icon-sm" className="rounded-full" disabled={disabled} aria-label={t(menu==='add'||menu==='skills'||menu==='roles'?'关闭添加菜单':'添加内容')}/>}>{menu==='add'||menu==='skills'||menu==='roles'?<X/>:<Plus/>}</PopoverTrigger>
     <PopoverContent className={popupLayout} side="top" align="start" sideOffset={8} aria-label={t('添加内容')}>
      <PopoverTitle className="sr-only">{t('添加内容')}</PopoverTitle>
-     {menu==='skills'?<><Command><CommandInput autoFocus aria-label={t('搜索技能')} placeholder={t('搜索技能')} value={query} onValueChange={setQuery}/><CommandList aria-label={t('技能')}><CommandEmpty>{t('未找到匹配的技能')}</CommandEmpty><CommandGroup heading={t('仅对本次请求指定使用')}>{skills.filter(c=>c.enabled).map(c=><CommandItem key={c.id} value={c.id} keywords={[c.name,c.description]} data-checked={value.selectedSkillIds?.includes(c.id)||false} disabled={!value.selectedSkillIds?.includes(c.id)&&(value.selectedSkillIds?.length||0)>=20} onSelect={()=>{const selected=value.selectedSkillIds||[];onChange({...value,selectedSkillIds:selected.includes(c.id)?selected.filter(id=>id!==c.id):[...selected,c.id]});}}><span className="min-w-0 flex-1 break-words">{c.name}<span className="block text-xs text-muted-foreground line-clamp-2">{c.description}</span></span></CommandItem>)}</CommandGroup></CommandList></Command>{skillsError&&<ComposerErrorNotice message={skillsError}/>}{!skills.some(c=>c.enabled)&&<PopoverDescription>{t('暂无已启用的技能。请到“技能与扩展”安装或启用。')}</PopoverDescription>}</>:<><Button variant="ghost" className="justify-start" onClick={()=>void select(separatePickers?'file':undefined)}><ImageIcon/>{t('添加图片或文件')}</Button>{separatePickers&&<Button variant="ghost" className="justify-start" onClick={()=>void select('folder')}><Folder/>{t('选择文件夹')}</Button>}<Button variant="ghost" className="justify-start" disabled={skillsDisabled} onClick={()=>setMenu('skills')}><Sparkles/>{t('技能')}</Button>{onOpenOffice&&<Button variant="ghost" className="justify-start" onClick={()=>{setMenu('');onOpenOffice();}}><Monitor/>{t('手动控制窗口')}</Button>}</>}
+     {menu==='roles'?<Command>
+      <CommandInput autoFocus aria-label={t('搜索专家')} placeholder={t('搜索专家')}/>
+      <CommandList><CommandEmpty>{t('暂无匹配的专家，请到角色库添加。')}</CommandEmpty>
+       <CommandGroup heading={t('我的专家')}>{ordinaryRoles?.items.map(person=><CommandItem key={person.id} value={person.id} keywords={[person.name,person.description]}
+         onSelect={()=>{ordinaryRoles.onSelect(person.id);setMenu('');}}>{person.name}</CommandItem>)}</CommandGroup>
+      </CommandList>
+     </Command>:menu==='skills'?<><Command><CommandInput autoFocus aria-label={t('搜索技能')} placeholder={t('搜索技能')} value={query} onValueChange={setQuery}/><CommandList aria-label={t('技能')}><CommandEmpty>{t('未找到匹配的技能')}</CommandEmpty><CommandGroup heading={t('仅对本次请求指定使用')}>{skills.filter(c=>c.enabled).map(c=><CommandItem key={c.id} value={c.id} keywords={[c.name,c.description]} data-checked={value.selectedSkillIds?.includes(c.id)||false} disabled={!value.selectedSkillIds?.includes(c.id)&&(value.selectedSkillIds?.length||0)>=20} onSelect={()=>{const selected=value.selectedSkillIds||[];onChange({...value,selectedSkillIds:selected.includes(c.id)?selected.filter(id=>id!==c.id):[...selected,c.id]});}}><span className="min-w-0 flex-1 break-words">{c.name}<span className="block text-xs text-muted-foreground line-clamp-2">{c.description}</span></span></CommandItem>)}</CommandGroup></CommandList></Command>{skillsError&&<ComposerErrorNotice message={skillsError}/>}{!skills.some(c=>c.enabled)&&<PopoverDescription>{t('暂无已启用的技能。请到“技能与扩展”安装或启用。')}</PopoverDescription>}</>:<><Button variant="ghost" className="justify-start" onClick={()=>void select(separatePickers?'file':undefined)}><ImageIcon/>{t('添加图片或文件')}</Button>{separatePickers&&<Button variant="ghost" className="justify-start" onClick={()=>void select('folder')}><Folder/>{t('选择文件夹')}</Button>}<Button variant="ghost" className="justify-start" disabled={skillsDisabled} onClick={()=>setMenu('skills')}><Sparkles/>{t('技能')}</Button>{ordinaryRoles&&<Button variant="ghost" className="justify-start" disabled={!!value.attachments?.length||!!value.selectedSkillIds?.length} onClick={()=>setMenu('roles')}><UserRound/>{t('专家角色')}</Button>}{onOpenOffice&&<Button variant="ghost" className="justify-start" onClick={()=>{setMenu('');onOpenOffice();}}><Monitor/>{t('手动控制窗口')}</Button>}</>}
     </PopoverContent>
    </Popover>
-   <div className="permission-feedback relative flex min-w-0 items-center"><Popover open={menu==='permission'} onOpenChange={open=>setMenu(open?'permission':'')}>
+)}
+   {workspaceControl??<div className="permission-feedback relative flex min-w-0 items-center"><Popover open={menu==='permission'} onOpenChange={open=>setMenu(open?'permission':'')}>
     <PopoverTrigger render={<Button type="button" variant="ghost" size="sm" className="composer-permission @max-[480px]/composer:size-7 @max-[480px]/composer:px-0" disabled={permissionDisabled} ref={permissionTrigger} aria-label={t(value.permission==='full'?'完全访问':'默认权限')} title={t(value.permission==='full'?'完全访问':'默认权限')}/> }><ShieldCheck/><span className="@max-[480px]/composer:hidden">{t(value.permission==='full'?'完全访问':'默认权限')}</span><ChevronDown className="@max-[480px]/composer:hidden"/></PopoverTrigger>
     <PopoverContent className={popupLayout} side="top" align="start" sideOffset={8} aria-label={t('权限模式')}>
      <div className="flex flex-col gap-1 px-1"><PopoverTitle className="m-0 text-sm leading-snug">{t('权限模式')}</PopoverTitle><PopoverDescription className="m-0 text-xs leading-relaxed">{t('选择此任务的执行权限。')}</PopoverDescription></div>
@@ -46,7 +84,7 @@ export default function ComposerControls({modelButtonRef,onOpenOffice,permission
      </ToggleGroup>
     </PopoverContent>
    </Popover>
-   <PermissionStatus value={permissionChange} inline/></div>
+   <PermissionStatus value={permissionChange} inline/></div>}
    <div className="composer-model-anchor relative flex min-w-0 items-center">
     <ModelPicker buttonRef={modelButtonRef} catalog={catalog} previousProviderIds={previousProviderIds} value={value} onChange={onModelChange||onChange} disabled={modelDisabled} pending={modelPending} openSettings={openSettings} previousProviderId={previousProviderId} previousBaseUrl={previousBaseUrl}/>
     <ModelStatus value={modelChange} inline/>

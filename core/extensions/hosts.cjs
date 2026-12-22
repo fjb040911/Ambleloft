@@ -19,13 +19,19 @@ class HostManager{
   if(e.state==='paused'&&!manual)throw failure('HOST_UNAVAILABLE','扩展恢复已暂停，请手动重启');
   if(manual){e.failures=0;clearTimeout(e.retry);e.retry=null;}
   if(e.retry&&!manual)throw failure('HOST_UNAVAILABLE','扩展正在等待恢复');
-  const item=this.installation(id);e.state='starting';e.diagnostic=null;e.token=randomUUID();const token=e.token;this.changed(e);
+  const item=this.installation(id);
+  if(require('../../package.json').ambleloftSite && Object.hasOwn(require('../auth/enterprise/local-services.json'),id)
+    && !item.manifest.requiredCapabilities?.enterpriseDelegation)
+    throw failure('UNTRUSTED','受管站点已禁用直连，请重新安装已审核的扩展');
+  if(item.manifest.requiredCapabilities?.enterpriseDelegation&&!this.service.enterprise?.trusted(item))
+    throw failure('UNTRUSTED','企业扩展尚未受管登记');
+  e.state='starting';e.diagnostic=null;e.token=randomUUID();const token=e.token;this.changed(e);
   e.starting=this.start(e,item,token).finally(()=>{e.starting=null;});return e.starting;
  }
  async start(e,item,token){
   try{
    const revision=item.revisions.find(r=>r.digest===item.active),directory=path.join(this.service.packages.root,revision.relativePath);
-   const checked=await this.service.packages.prepare(directory,'directory');if(checked.digest!==item.active)throw failure('UNTRUSTED','扩展包内容已改变');
+   const checked=await this.service.packages.prepare(directory,'directory');if(checked.digest!==item.active||!require('./service-binding.cjs').sameBinding(checked.manifest,item.manifest))throw failure('UNTRUSTED','扩展包内容已改变');
    if(e.blocked||this.closed||e.token!==token||this.installation(e.id).generation!==item.generation)throw failure('CANCELLED','激活已取消');
    e.item=item;e.logs='';e.context={};e.rpcCount=0;e.lastRpcId=0;
    const child=this.adapter.spawn(directory);e.child=child;
@@ -36,7 +42,7 @@ class HostManager{
    child.once('exit',()=>{exitResolve();if(e.token!==token)return;e.child=null;if(e.state!=='stopping')this.fail(e,token,'扩展进程已退出');});
    child.once('error',()=>this.fail(e,token,'扩展进程启动失败'));
    e.activationTimer=setTimeout(()=>this.fail(e,token,'扩展激活超时'),this.limits.activation);
-   child.send({type:'initialize',token,id:e.id,revision:item.active,directory,manifest:item.manifest,dictionaries:item.dictionaries||{},locale:this.adapter.locale||'en'});
+   child.send({type:'initialize',enterprise:!!item.manifest.requiredCapabilities?.enterpriseDelegation&&!!this.service.enterprise?.trusted(item),token,id:e.id,revision:item.active,directory,manifest:item.manifest,dictionaries:item.dictionaries||{},locale:this.adapter.locale||'en'});
    await ready;if(e.token!==token||e.blocked)throw failure('CANCELLED','激活已取消');
    clearTimeout(e.activationTimer);e.state='active';e.lastPong=this.clock();e.lastHeartbeat=e.lastPong;
    e.heartbeat=setInterval(()=>this.checkHeartbeat(e,token),this.limits.heartbeat);
@@ -91,6 +97,9 @@ class HostManager{
      const p=m.params;if(!p||!['kv','secret','configuration'].includes(p.kind))throw failure('INVALID_ARGUMENT','存储参数无效');
      if(p.kind==='configuration'&&p.write)throw failure('FORBIDDEN','扩展不可修改宿主配置');
      value=await this.service.storage(context,p.key,{kind:p.kind,write:p.write===true,value:p.value,expectedRevision:p.expectedRevision,deleteValue:p.remove===true});
+    }else if(m.method==='enterpriseState'){
+     if(!this.service.enterprise)throw failure('UNSUPPORTED');
+     value=await require('../auth/enterprise/index.cjs').envelope(()=>this.service.enterprise.state(context,m.params?.resourceId));
     }else if(m.method==='authentication'){
      if(!this.service.authentication)throw failure('UNSUPPORTED','Authentication unavailable');
      value=await this.service.authentication.forExtension(context,m.params?.method,m.params?.input);
@@ -116,7 +125,7 @@ class HostManager{
  }
  finish(call,error,value){if(call.done)return;call.done=true;clearTimeout(call.timer);call.signal?.removeEventListener('abort',call.abort);error?call.reject(error):call.resolve(value);}
  async invokeHook(id,hook,event,guard){return this.invoke(id,null,event,{caller:'hook',projectId:event.projectId,guard,hook});}
- async invoke(id,operationId,input,{signal,caller='page',projectId,form,message,task,timeout=this.limits.operation,guard,onDispatch,resources,hook}={}){
+ async invoke(id,operationId,input,{signal,continuationKey,caller='page',projectId,workspace,form,message,task,timeout=this.limits.operation,guard,onDispatch,resources,hook}={}){
   if(this.updateGate)throw failure('BUSY','Preparing application update');
   if(signal?.aborted)throw failure('CANCELLED','请求已取消');const e=await this.activate(id),token=e.token;
   if(this.updateGate)throw failure('BUSY','Preparing application update');
@@ -126,7 +135,7 @@ class HostManager{
   if(signal?.aborted)throw failure('CANCELLED','请求已取消');if(e.running.size>=this.limits.concurrency&&e.queue.length>=this.limits.queue)throw failure('BUSY','扩展操作队列已满');
   if(!Number.isFinite(timeout)||timeout<=0||timeout>this.limits.maximumOperation)throw failure('INVALID_ARGUMENT','操作超时无效');
   return new Promise((resolve,reject)=>{
-   const call={id:randomUUID(),locale:this.adapter.locale||'en',operation,input,hook,caller,projectId,form,message,task,signal,resolve,reject,guard,onDispatch,resources,done:false};
+   const call={id:randomUUID(),locale:this.adapter.locale||'en',operation,input,hook,continuationKey,caller,projectId,workspace,form,message,task,signal,resolve,reject,guard,onDispatch,resources,done:false};
    const cancel=code=>{this.finish(call,failure(code,code==='TIMEOUT'?'操作超时':'操作已取消',call.started?'unknown':'notStarted'));e.queue=e.queue.filter(c=>c!==call);if(call.started)this.send(e,{type:'cancel',id:call.id});this.changed(e);};
    call.abort=()=>cancel('CANCELLED');signal?.addEventListener('abort',call.abort,{once:true});call.timer=setTimeout(()=>cancel('TIMEOUT'),timeout);e.queue.push(call);this.drain(e);
   });
@@ -142,7 +151,7 @@ class HostManager{
    if(call.done||e.token!==token||e.blocked||e.state!=='active')return;
    if(!valid){this.finish(call,failure('INVALID_ARGUMENT','操作输入不符合契约'));return;}
    await call.guard?.();if(call.done||e.token!==token||e.blocked)return;
-   await call.onDispatch?.();if(call.done||e.token!==token||e.blocked||e.state!=='active')return;call.started=true;this.send(e,{type:'invoke',id:call.id,handler:call.operation.handler,locale:call.locale,input:call.input,caller:call.caller,form:call.form,message:call.message,task:call.task,projectId:call.projectId});
+   await call.onDispatch?.();if(call.done||e.token!==token||e.blocked||e.state!=='active')return;call.started=true;this.send(e,{type:'invoke',id:call.id,continuationKey:call.continuationKey,handler:call.operation.handler,locale:call.locale,input:call.input,caller:call.caller,form:call.form,message:call.message,task:call.task,workspace:call.workspace,projectId:call.projectId});
   }catch(error){this.finish(call,error.code?error:failure('INVALID_ARGUMENT','操作输入校验失败'));}
   finally{if(!call.started){e.running.delete(call.id);this.drain(e);}}
  }

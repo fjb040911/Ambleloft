@@ -31,7 +31,7 @@ const methods={
   const current=await this.read(),currentDraft=current.drafts.find(d=>d.id===draftId)||this.editDrafts?.get(draftId);
   if(this.skillSuggestionResults?.get(requestId)!==result||!currentDraft||currentDraft.revision!==draftRevision||digest(roleFields(currentDraft.value))!==result.inputDigest)throw Error('SUGGESTION_DRAFT_CHANGED');
   const lang=locale==='en'?'en':'zh',fallback=lang==='en'?'zh':'en';
-  return {name:skill.entityName,label:skill.title?.[lang]||skill.title?.[fallback]||skill.entityName,purpose:skill.summary?.[lang]||skill.summary?.[fallback]||'',source:{kind:'store',sourceId:this.expert.source.id,listingId:skill.id,version:skill.release.version,packageDigest:skill.release.packageDigest,artifactSha256:skill.release.artifactSha256,snapshotId},selectionOrigin:{kind:'user-selected'}};
+  return {...require('../extensions/capability-protocol.cjs').metadata(skill),name:skill.entityName,label:skill.title?.[lang]||skill.title?.[fallback]||skill.entityName,purpose:skill.summary?.[lang]||skill.summary?.[fallback]||'',source:{kind:'store',sourceId:this.expert.source.id,listingId:skill.id,version:skill.release.version,packageDigest:skill.release.packageDigest,artifactSha256:skill.release.artifactSha256,snapshotId},selectionOrigin:{kind:'user-selected'}};
  },
  async suggestExpertSkills(input){
   if(this.closing)throw Error('SUGGESTION_UNAVAILABLE');

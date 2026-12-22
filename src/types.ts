@@ -1,7 +1,7 @@
 export type StoreText = {zh:string;en:string};
 export interface StoreCategory {id:string;title:StoreText}
 export type ContentSource = {kind:'github';originalDescription?:string}|{kind:'store';name:string;developer:string};
-export interface StoreListing {contentSource?:ContentSource;upgradeFromDigests?:string[];categories?:StoreCategory[];author?:string;origin?:string;repository?:{url:string;directory:string;commit:string;stars?:number;starsObservedAt?:string};validation?:{packageVerifiedAt?:string;sourceCheckedAt?:string};previewSteps?:Array<{title:StoreText;description:StoreText}>;id:string;kind:'skill'|'extension'|'connector';entityName:string;title:StoreText;summary:StoreText;description:StoreText;publisher:string;license:string;tags:string[];trialPrompt:StoreText;runtime:StoreText;setup:StoreText;release:{hostRequirements?:{minVersion:string};platforms?:string[];architectures?:string[];version:string;status:'published'|'yanked'|'revoked';artifactPath:string;artifactSha256:string;artifactSize:number;packageDigest:string;reviewedAt:string;reviewedBy:string;changelog:StoreText}}
+export interface StoreListing {capabilityProtocol?:import('../specs/extensions/contracts/sdk').WorkspaceDependencyProtocol;contentSource?:ContentSource;upgradeFromDigests?:string[];categories?:StoreCategory[];author?:string;origin?:string;repository?:{url:string;directory:string;commit:string;stars?:number;starsObservedAt?:string};validation?:{packageVerifiedAt?:string;sourceCheckedAt?:string};previewSteps?:Array<{title:StoreText;description:StoreText}>;id:string;kind:'skill'|'extension'|'connector';entityName:string;title:StoreText;summary:StoreText;description:StoreText;publisher:string;license:string;tags:string[];trialPrompt:StoreText;runtime:StoreText;setup:StoreText;release:{hostRequirements?:{minVersion:string};platforms?:string[];architectures?:string[];version:string;status:'published'|'yanked'|'revoked';artifactPath:string;artifactSha256:string;artifactSize:number;packageDigest:string;reviewedAt:string;reviewedBy:string;changelog:StoreText}}
 export interface EasyedaWindow {port:number;windowId:string;project:string;type:string}
 export interface EasyedaStatus {running:boolean;windows:EasyedaWindow[]}
 export interface StoreInstallation {origin?:{contentSource?:ContentSource;repository?:{url:string};publisher:string;packageDigest:string};connector?:boolean;sourceId:string;listingId:string;releaseVersion:string;entityId:string;kind:'skill'|'extension'|'connector';locallyModified:boolean;installedAt:string}
@@ -9,7 +9,10 @@ export interface StorePage {category?:string;query?:string;kind?:string;tag?:str
 export interface StoreCatalog {pagination?:{categories?:StoreCategory[];total:number;nextCursor:string|null;tags:{label:string;count:number}[]};source:{id:string;title:string}|null;items:StoreListing[];stale:boolean;error?:string;installed:StoreInstallation[];busy:string[]}
 export type ConnectorLaunch = {item:StoreListing;sourceId:string;updateEntityId?:string};
 export interface StoreOpen {updateEntityId?:string;sourceId:string;listingId:string}
+export interface StoreAddress {managed:boolean;address:string|null}
 export interface StoreAPI {
+ getAddress():Promise<StoreAddress>;
+ setAddress(address:string|null):Promise<StoreAddress>;
  checkUpdates(input?:{entityId?:string}):Promise<{checked:number;failed:number;lastSuccess?:number;updates:{entityId:string;listingId:string;version:string}[];outcomes:Record<string,string>}>;
  updateStatus():Promise<{auto:boolean;lastSuccess?:number}>;
  setAutoUpdates(enabled:boolean):Promise<boolean>;
@@ -18,12 +21,14 @@ export interface StoreAPI {
 export type AppInfo = {version:string;channel:'development'|'packaged'|'browser';platform:string;osVersion:string;arch:string;commit:string|null;dirty:boolean|null;builtAt:string|null};
 export interface AutomationPolicy {paused:boolean;providerId:string;model:string;dailyLimit:number}
 export interface AutomationState {policy:AutomationPolicy;events:{id:string;status:string;attempts:number;data:{type:string;dropped?:number}}[];jobs:{id:string;eventKey:string;status:string;model:string;createdAt:number;error?:string;result?:unknown}[]}
-export interface Skill {fixedRelease?:{sourceId:string;listingId:string;version:string;packageDigest:string;artifactSha256?:string};builtIn?:{key:string;version:number;digest:string;hostManaged?:boolean};displayName?:string;displayDescription?:string;id:string;name:string;description:string;enabled:boolean;version:number;revision:string;hash:string;path:string;files:string[];sourcePath:string;provenance?:{kind:'github';repository:string;directory:string;requestedRef:string;commit:string};createdAt:string;updatedAt:string}
+export type ProjectDependency=import('../specs/extensions/contracts/sdk').WorkspaceDependencyProtocol;
+export type MethodRef={id:string;revision:string};
+export interface Skill {capabilityProtocol?:ProjectDependency;workspaceTitle?:StoreText;workspaceSummary?:StoreText;fixedRelease?:{sourceId:string;listingId:string;version:string;packageDigest:string;artifactSha256?:string};builtIn?:{key:string;version:number;digest:string;hostManaged?:boolean};displayName?:string;displayDescription?:string;id:string;name:string;description:string;enabled:boolean;version:number;revision:string;hash:string;path:string;files:string[];sourcePath:string;provenance?:{kind:'github';repository:string;directory:string;requestedRef:string;commit:string};createdAt:string;updatedAt:string}
 export interface SkillDetail extends Skill {body:string}
 export interface SkillSnapshot {displayName?:string;displayDescription?:string;id:string;name:string;description:string;version:number;hash:string;path:string;body:string}
 export interface SkillImportResult {skill?:Skill;duplicate?:Skill;token?:string}
 export interface SkillFilePreview {path:string;size:number;kind:'markdown'|'text'|'image'|'unsupported';text?:string;dataUrl?:string;reason?:string}
-export interface SkillsAPI {listSystem?():Promise<Skill[]>;onChanged?(listener:()=>void):()=>void;readFile(input:{id:string;file:string}):Promise<SkillFilePreview>;list():Promise<Skill[]>;detail(id:string):Promise<SkillDetail>;import(options?:{replaceId?:string;asNew?:boolean;token?:string}):Promise<SkillImportResult|null>;update(input:{id:string;enabled?:boolean;version?:number;name?:string;description?:string;body?:string}):Promise<Skill>;remove(id:string):Promise<void>}
+export interface SkillsAPI {createProjectSkill(input:{name:string;description:string;body:string;capabilityProtocol:ProjectDependency}):Promise<Skill>;listSystem?():Promise<Skill[]>;onChanged?(listener:()=>void):()=>void;readFile(input:{id:string;file:string}):Promise<SkillFilePreview>;list():Promise<Skill[]>;detail(id:string):Promise<SkillDetail>;import(options?:{replaceId?:string;asNew?:boolean;token?:string}):Promise<SkillImportResult|null>;update(input:{id:string;enabled?:boolean;version?:number;capabilityProtocol?:ProjectDependency;name?:string;description?:string;body?:string}):Promise<Skill>;remove(id:string):Promise<void>}
 export type Page = 'home' | 'messages' | 'projects' | 'extension-view' | 'plugins' | 'devices' | 'settings' | 'workforce';
 export type Theme = 'system' | 'light' | 'dark';
 export interface ModelLimits {contextWindow?:number;autoCompactTokenLimit?:number;maxOutputTokens?:number}
@@ -48,8 +53,16 @@ export interface AgentRun {
   originHandoff?:{id:string;originConversationId:string;mode:'investigate'|'implement'};
   modelChange?:ModelChange;
   permissionChange?:PermissionChange;
+  workspaceExpert?:WorkspaceExpertChoice & {title:string};
+  expertActivity?:{
+    description?:string;
+    extensionId:string; version:string;
+    skills:{label:string;name:string;version?:string;operations?:string[]}[];
+    operations:{id:string;title:string;returned:number;failed:number}[];
+  };
   employee?:import('./workforce-types').EmployeeSnapshot;
   collaboration?:{spaceId:string;spaceName:string;requestId:string;mode:'discussion'|'work'};
+  projectEvent?:{extensionId:string;id:string};
   taskApps?:TaskApp[];
   conversationId?:string;draftId?:string;
   fileChanges?:TurnFileChanges[];
@@ -61,16 +74,25 @@ export interface AgentRun {
   lastEventAt?:string;plans?:TaskPlan[];artifacts?:DeliveredFile[];
   id: string; remote?:{connectionId:string;path:string;environment?:RemoteEnvironment}; permission?:'default'|'full'; archivedAt?:string|null; providerId?:string; title: string; projectId: string | null; cwd: string; model: string; baseUrl: string;
   createdAt: string; updatedAt?: string; status: 'preparing' | 'running' | 'waiting' | 'stopping' | 'completed' | 'failed' | 'interrupted'; error: string;
-  messages: { taskEvent?:{source:string;appId?:string};historyItemKey?:string;historyPosition?:number;historyHiddenBefore?:number;historyDeferred?:boolean; historyTrace?:{anchorKey?:string;id:string;count:number;generation:string}; composerRequest?:{id:string;digest?:string}; attachments?:{name:string;path:string}[]; textPreview?:boolean;textVersion?:string;textChars?:number; userInputId?:string; inputSource?:'user'; inputDeliveryState?:'queued'|'delivered'|'failed'; agentRole?:'conversation'; inputRecord?:{requestId:string;state:'pending'|'answered';questions:{id:string;label:string;answer?:string}[]};formSubmissionId?:string; model?:string; skills?:SkillSnapshot[]; id: string; role: 'user' | 'assistant'; modelChange?:string|null; text: string; kind?: 'reasoning'; reasoningCleared?:boolean; reasoningFormat?: 'summary'|'text'; status?: string; timing?: TurnTiming; phase?: 'commentary' | 'final_answer'; turnKey?: string; order?: number }[];
+  messages: { workspaceActivity?:WorkspaceActivity;taskEvent?:{source:string;appId?:string};historyItemKey?:string;historyPosition?:number;historyHiddenBefore?:number;historyDeferred?:boolean; historyTrace?:{anchorKey?:string;id:string;count:number;generation:string}; composerRequest?:{id:string;digest?:string}; attachments?:{name:string;path:string}[]; textPreview?:boolean;textVersion?:string;textChars?:number; userInputId?:string; inputSource?:'user'; inputDeliveryState?:'queued'|'delivered'|'failed'; agentRole?:'conversation'; inputRecord?:{requestId:string;state:'pending'|'answered';questions:{id:string;label:string;answer?:string}[]};formSubmissionId?:string; model?:string; skills?:SkillSnapshot[]; id: string; role: 'user' | 'assistant'; modelChange?:string|null; text: string; kind?: 'reasoning'; reasoningCleared?:boolean; reasoningFormat?: 'summary'|'text'; status?: string; timing?: TurnTiming; phase?: 'commentary' | 'final_answer'; turnKey?: string; order?: number }[];
   tools: { historyItemKey?:string;historyPosition?:number;historyHiddenBefore?:number;historyDeferred?:boolean; historyToolOrder?:number;historyCleared?:boolean; analysisTitle?:string; nativeLifecycle?:{status:string;at:string}[]; detailPreview?:boolean;detailVersion?:string;nativeActivity?:{type?:string;textPreview?:boolean;textVersion?:string;id:string;title:string;text:string;status:string}[]; nativeThreadId?:string; nativeIdentityError?:string; analysisAgent?:{id:string;name:string;avatar:number}; analysisTask?:string; analysisReads?:string[]; commandActions?: {type:'read'|'listFiles'|'search'|'unknown';name?:string;path?:string;query?:string}[]; id: string; type: string; label: string; status: string; detail: string; progress?:string; turnKey?: string; order?: number }[];
   retrying?:boolean;
   questions?:{id:string;blocking:boolean;questions:{id:string;header:string;question:string;isSecret?:boolean;options?:{label:string;description:string}[]|null}[]}[];
   approvals: { id: string; method: string; detail: string; progress?:string }[];
 }
-export interface Task {attachments?:{name:string;path:string}[];employeeId?:string;employeeName?:string; conversationId?:string;revision?:number; selectedSkillIds?:string[]; archivedAt?:string|null; id: string; title: string; prompt: string; modelId: string; projectId: string | null; status: 'draft'; createdAt: string }
+export type WorkspaceExpertChoice=({source:'workforce';expertRevision:number}|{source?:undefined})&{id:string;extensionId:string;projectId:string;revision:string}
+export type WorkspaceInput={revision:string;projectId:string;intent?:string;skills:string[];installed?:MethodRef[]};
+type TrialField={key:string;from:number;to:number;unit:string};
+export type WorkspaceRouting={status:'matching'|'reviewing'|'matched'|'partial'|'none'|'fallback'|'unavailable'|'stopped';reason?:string;
+ goal?:{status:'met'|'waiting'|'limit'|'stalled'|'missing'|'manual'|'review'|'paused'|'blocked'|'unclear'|'stale';round?:number;limit?:number;rows:{key:string;title:string;unit:string;op:string;target:number;value:number|null;initial:number|null;lost?:boolean;previous?:number|null;met:boolean;gap:number|null}[]};
+ phase?:'peer'|'proposal';reused?:number;
+ proposal?:{status:'presented'|'unavailable'|'suggested'|'disputed'|'missing';hypothesis?:string;change?:{baseline:string}&(TrialField|{changes:TrialField[]})};
+ reviews?:{vote?:'support'|'object'|'insufficient';reads?:{id:string;title:string;status:'pending'|'returned'|'failed';reused?:boolean}[];feedback?:string;title:string;focus:string;status:'pending'|'done'|'failed';advice?:string}[]};
+export type WorkspaceActivity={routing?:WorkspaceRouting;intent?:string;extensionId:string;version:string;skills:{name:string;label:string;origin?:'store'|'custom'|'extension';version?:string;source:'manual'|'auto'|'intent'}[];operations:{id:string;title:string;returned:number;failed:number}[]};
+export interface Task {workspaceInput?:WorkspaceInput;workspaceExpert?:WorkspaceExpertChoice;attachments?:{name:string;path:string}[];employeeId?:string;employeeName?:string; conversationId?:string;revision?:number; selectedSkillIds?:string[]; archivedAt?:string|null; id: string; title: string; prompt: string; modelId: string; projectId: string | null; status: 'draft'; createdAt: string }
 export type DockerEnvironment={kind:'docker';endpoint:string;daemonId:string;containerId:string;containerName:string;imageId:string;user:string|null;shell:'auto'|'bash'|'sh'};
 export type RemoteEnvironment={kind:'host'}|DockerEnvironment;
-export interface Project { environment?:RemoteEnvironment; type?:'local'|'ssh';connectionId?:string; revision?:number; id: string; name: string; path: string; description?: string; createdAt: string }
+export interface Project { environment?:RemoteEnvironment; type?:'local'|'ssh'|'extension';provider?:{extensionId:string;scope:string;externalProjectId:string};connectionId?:string; revision?:number; id: string; name: string; path: string; description?: string; createdAt: string }
 export interface Workspace { revision?:number;settingsRevision?:number; tasks: Task[]; projects: Project[]; theme: Theme; layoutMode?: 'classic'|'activity'; fontScale?:number; language?: 'system'|'zh-CN'|'en' }
 export interface WorkspaceChange {kind:'project'|'draft'|'settings';action:'put'|'delete'|'patch';id?:string;expectedRevision:number|null;value?:Project|Task|Partial<Pick<Workspace,'theme'|'language'|'fontScale'|'layoutMode'>>}
 export interface Device { name: string; chip: string; memoryGB: number | null; freeMemoryGB: number | null; platform: string; arch: string; mode: 'desktop' | 'preview' }
@@ -100,11 +122,12 @@ declare global {
       };
       taskApps?: {
         onContextChanged(listener:(value:{sessionId:string;context:unknown})=>void):()=>void;
-        open(input:{runId:string;appId:string}):Promise<{sessionId:string;url:string;surface?:unknown[]}>;
+        open(input:{runId:string;appId:string}):Promise<{sessionId:string;url:string;mode?:'original'|'snapshot'|'restored';surface?:unknown[]}>;
         close(input:{sessionId:string}):Promise<void>;
         rpc(input:{sessionId:string;message:unknown}):Promise<any>;
         onClosed(listener:(value:{sessionId:string})=>void):()=>void;
       };
+      enterprise?: import('./EnterpriseAccount').EnterpriseBridge;
       authentication?: {sessions():Promise<{id:string;extensionName:string;account:{name:string};expiresAt:number}[]>;disconnect(input:{id:string}):Promise<void>;connections(input?:{action?:'list'|'save'|'remove'|'default';expectedRevision?:number;value?:Partial<EnterpriseConnection>;id?:string|null}):Promise<ConnectionCatalog>;onChanged(listener:()=>void):()=>void};
       messages?: {
         execute(input:{messageId:string;actionId:string;expectedRevision:number}):Promise<{ok:boolean;error?:{code:string}}> ;
@@ -119,8 +142,9 @@ declare global {
       newWindow?():Promise<boolean>;
       onOpenConversation?(listener:(ref:{kind:string;recordId:string;projectId:string})=>void):()=>void;
       extensionPage?:{
+        workspace?(input:{extensionId:string;revision:string;action:'directory'|'home'|'create'|'open'|'browse'|'connect'|'compatibility';resource?:Partial<import('../specs/extensions/contracts/sdk').WorkspaceConnectInput>&{file?:string};scope?:string;name?:string;requestId?:string;id?:string;preset?:string}):Promise<ProviderDirectory>;
         projectContext?(input:ContextRequest):Promise<ContextResult>;
-        open(input:{extensionId:string;slotId:string}):Promise<{pageInstanceId:string}>;
+        open(input:{extensionId:string;slotId:string;workspaceViewId?:string;workspaceTarget?:{projectId:string;activityId?:string;originId?:string}}):Promise<{pageInstanceId:string}>;
         layout(input:{slotId:string;bounds:{x:number;y:number;width:number;height:number};visible:boolean}):Promise<void>;
         close(input:{slotId:string}):Promise<void>;
         context(input:{projectId:string|null;locale:string;theme?:string}):Promise<void>;
@@ -167,7 +191,7 @@ declare global {
       searchWorkspace?(input:{query:string;kind:string;cursor?:string}):Promise<{items:SearchResult[];total:number;next:string|null}>;
       listRuns(): Promise<AgentRun[]>;
       composerSendStatus?(input:{clientMutationId:string;runId?:string;kind:'start'|'append'|'discussion'}):Promise<{state:'pending'|'accepted'|'absent';runId?:string;discussionId?:string;deliveryState?:string}>;
-      startRun(input: { followDefaultProvider?:boolean;clientMutationId?:string; employeeId?:string; draftId?:string;draftRevision?:number; selectedSkillIds?:string[]; permission?:'default'|'full'; attachments?:{name:string;path:string}[]; confirmedProviderBaseUrl?:string;confirmProviderChange?:boolean; providerId?:string; model?:string; prompt: string; projectId?: string | null; runId?: string }): Promise<AgentRun>;
+      startRun(input: { workspaceRouting?:'semantic'|'off';workspaceInput?:WorkspaceInput;workspaceExpert?:WorkspaceExpertChoice|null; followDefaultProvider?:boolean;clientMutationId?:string; employeeId?:string; draftId?:string;draftRevision?:number; selectedSkillIds?:string[]; permission?:'default'|'full'; attachments?:{name:string;path:string}[]; confirmedProviderBaseUrl?:string;confirmProviderChange?:boolean; providerId?:string; model?:string; prompt: string; projectId?: string | null; runId?: string }): Promise<AgentRun>;
       downloadArtifact(input:{runId:string;path:string}):Promise<void>;
       accessArtifact(input:{runId:string;id:string;preview?:boolean}):Promise<(DeliveredFile&{text:string})|null>;
       artifactAvailability(input:{runId:string;ids:string[]}):Promise<Record<string,'available'|'missing'|'unavailable'>>;
@@ -217,14 +241,20 @@ export type ContextResult={
  current?:string;currentName?:string;history?:boolean;linked?:boolean;bindingVersion?:string;
  details?:[string,string][];activity?:{name:string;status:string;time:number}[];activityNote?:string;
 };
-export interface ExtensionSnapshot {capabilities:Record<string,number>;diagnostics?:string[];installed:{manifest:ExtensionManifest;generation?:number;enabled:boolean;sourceMode?:string;operations?:{id:string;title:string;description?:string}[];projectContext?:{title:string;resource:string;activity:string;page:string};home?:{title:string;when?:string;available?:boolean};hasConfiguration?:boolean;hasBackend?:boolean;runtime?:{state:string;diagnostic?:string|null;activeCalls:number;queuedCalls:number};kind?:"legacy"|"package";trusted?:boolean;active?:string;diagnostic?:string;grants?:{capability:string;resource:string}[];revisions?:{digest:string;version:string}[];permissions?:{capability:string;scope:string}[]}[]}
+export type WorkspaceMatch={id:string;status:'unknown'|'undeclared'|'missing'|'not-ready'|'degraded'|'compatible';denied:string[];missing:string[];optionalMissing:string[];bindings:{id:string;operation:string}[]};
+export type ProviderDirectory=Omit<import('../specs/extensions/contracts/sdk').WorkspaceDirectory,'projects'>&{
+ listing?:import('../specs/extensions/contracts/sdk').WorkspaceListing;
+ compatibility?:{projectName?:string;declared?:string[];alternatives?:{name:string;ids:string[]}[];projectId:string;revision:string;available?:string[];experts:(WorkspaceMatch&{revision:number;title:string;description:string;skillLabels?:string[];templateId?:string;skillNames?:string[];skillIds?:(string|null)[];modelChoice?:{providerId:string;model:string}})[];bundled:WorkspaceMatch[]};
+ projects:{id:string;hostId:string;name:string;accessLabel?:string;availableCapabilities?:string[];description?:string;preset?:string;group?:string;pageTitle?:string;hideResources?:boolean}[];opened?:string;home?:import('../specs/extensions/contracts/sdk').WorkspaceProjectHome
+};
+export interface ExtensionSnapshot {capabilities:Record<string,number>;diagnostics?:string[];installed:{manifest:ExtensionManifest;generation?:number;enabled:boolean;sourceMode?:string;operations?:{id:string;title:string;description?:string}[];capabilityTitles?:Record<string,string>;pageOnlyWorkspace?:boolean;workspace?:import('../specs/extensions/contracts/sdk').WorkspaceContribution;projectContext?:{title:string;resource:string;activity:string;page:string};home?:{title:string;when?:string;available?:boolean};hasConfiguration?:boolean;hasBackend?:boolean;runtime?:{state:string;diagnostic?:string|null;activeCalls:number;queuedCalls:number};kind?:"legacy"|"package";trusted?:boolean;active?:string;diagnostic?:string;grants?:{capability:string;resource:string}[];revisions?:{digest:string;version:string}[];permissions?:{capability:string;scope:string}[]}[]}
 
 export interface ExtensionInteractionRequest {id:string;fields?:{label:string;unit:string;value:number|string}[];extensionName:string;extensionId:string;kind:string;capabilities:string[];description?:string;caller?:string;impact?:string[];input?:unknown;allowRemember?:boolean;title?:string;key?:string;project?:string;projects?:{id:string;name:string;description:string}[]}
 
 export interface SearchResult {id:string;kind:'task'|'project'|'extension'|'skill';title:string;snippet:string;date?:string;projectId?:string|null;draft?:boolean}
 
 // Host UI transport only; extension SDK uses a separate restricted projection.
-export interface HostMessage {id:string;eventKey:string;source?:string;title:string;body:string;category:'notice'|'actionRequired';severity:'info'|'warning'|'error';businessType:string|null;businessState:'pending'|'resolved'|null;validity:'active'|'expired'|'withdrawn';revision:number;receivedAt:number;updatedAt:number;expiresAt:number|null;readAt:number|null;dismissedAt:number|null;executions?:{id:string;actionId:string;effect?:'read'|'write';state:'prepared'|'dispatching'|'accepted'|'completed'|'failed'|'unknown'|'notExecuted'}[];actions:{id:string;label:string;commandId:string;effect?:'read'|'write';arguments?:unknown}[]}
+export interface HostMessage {taskTarget?:{runId:string;projectId:string;extensionId:string;eventId:string;appId?:string};id:string;eventKey:string;source?:string;title:string;body:string;category:'notice'|'actionRequired';severity:'info'|'warning'|'error';businessType:string|null;businessState:'pending'|'resolved'|null;validity:'active'|'expired'|'withdrawn';revision:number;receivedAt:number;updatedAt:number;expiresAt:number|null;readAt:number|null;dismissedAt:number|null;executions?:{id:string;actionId:string;effect?:'read'|'write';state:'prepared'|'dispatching'|'accepted'|'completed'|'failed'|'unknown'|'notExecuted'}[];actions:{id:string;label:string;commandId:string;effect?:'read'|'write';arguments?:unknown}[]}
 export interface MessageSource {id:string;name:string;installed:boolean;enabled?:boolean;preferences:{receive:boolean;muted:boolean}}
 
 export interface EnterpriseConnection {id:string;name:string;issuer:string;clientId:string;tenant:string}

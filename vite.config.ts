@@ -15,5 +15,9 @@ export default defineConfig({
   // These packages ship standalone ESM. Lazy-opening the terminal should not
   // require a versioned copy of them from Vite's development prebundle cache.
   optimizeDeps: { entries: ['index.html'], exclude: ['@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-search'] },
-  server: { host: '127.0.0.1', port: 5173, strictPort: true },
+  server: {
+    host: '127.0.0.1', port: 5173, strictPort: true,
+    // A React refresh can remount open menus in every Playwright worker.
+    ...(process.env.AMBLELOFT_E2E === '1' ? { hmr: false, watch: null } : {}),
+  },
 });

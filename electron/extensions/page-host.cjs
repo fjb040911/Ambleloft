@@ -7,7 +7,7 @@ class PageHost{
   this.handoffs=new Map();
   this.interactions=new Interactions(registry,owner=>this.suspend(owner));
  }
- item(id){const item=this.service.items.find(i=>i.id===id);if(!item||item.kind!=='package'||!item.enabled||!item.trusted||item.pending||!item.manifest.contributes?.home)throw Error('FORBIDDEN');return item;}
+ item(id){const item=this.service.items.find(i=>i.id===id);if(require('../../package.json').ambleloftSite&&Object.hasOwn(require('../../core/auth/enterprise/local-services.json'),id)&&!item?.manifest.requiredCapabilities?.enterpriseDelegation)throw Error('FORBIDDEN');if(!item||item.kind!=='package'||!item.enabled||!item.trusted||item.pending||!item.manifest.contributes?.home)throw Error('FORBIDDEN');return item;}
  allowed(item,projectId,expression){if(!expression)return true;const types={'project.exists':'boolean'},values={'project.exists':!!projectId};for(const key of item.manifest.contextKeys||[]){types[key.key]=key.type;values[key.key]=this.service.hosts?.entries.get(item.id)?.context[key.key]??key.default;}try{return compileCondition(expression,types)(values);}catch{return false;}}
  valid(p){if(p.closed||p.owner.window.isDestroyed()||this.owners.get(p.owner.id)!==p)throw Error('CANCELLED');const item=this.item(p.extensionId);if(item.active!==p.revision||item.generation!==p.generation)throw Error('FORBIDDEN');return item;}
  prepareHome(owner,binding){
@@ -15,14 +15,34 @@ class PageHost{
   this.handoffs.set(owner.id,handoff);
   setTimeout(()=>{if(this.handoffs.get(owner.id)===handoff)this.handoffs.delete(owner.id);},10000).unref();
  }
- context(p){return {...(p.handoff?{taskProjectId:p.handoff.projectId}:{}),protocolVersion:'1',extensionId:p.extensionId,pageInstanceId:p.id,locale:p.locale||this.locale,theme:this.contexts.get(p.owner?.id)?.theme??(this.electron.nativeTheme.shouldUseDarkColors?'dark':'light'),supportedMethods:['initialize','selectProject','requestGrant','requestSecretInput','getStorage','setStorage','writeClipboard','saveTextFile','invoke']};}
+ context(p){return {...(p.connectionMode?{connectionMode:p.connectionMode}:{}),...(p.enterpriseSequence?{enterpriseSequence:p.enterpriseSequence}:{}),...(p.workspaceViewId?{workspaceViewId:p.workspaceViewId}:{}),...(p.workspaceTarget?{workspaceTarget:p.workspaceTarget}:{}),...(p.handoff?{taskProjectId:p.handoff.projectId}:{}),protocolVersion:'1',extensionId:p.extensionId,pageInstanceId:p.id,locale:p.locale||this.locale,theme:this.contexts.get(p.owner?.id)?.theme??(this.electron.nativeTheme.shouldUseDarkColors?'dark':'light'),supportedMethods:['initialize','selectProject','requestGrant','requestSecretInput','getStorage','setStorage','writeClipboard','saveTextFile','invoke']};}
  async open(event,input){
   const owner=this.registry.authorize(event);if(typeof input?.slotId!=='string'||input.slotId.length>100)throw Error('INVALID_ARGUMENT');this.closeOwner(owner.id);
   const item=this.item(input.extensionId);const projectId=this.contexts.get(owner.id)?.projectId;if(!this.allowed(item,projectId,item.manifest.contributes.home.when))throw Error('FORBIDDEN');
   const p={id:randomUUID(),owner,slotId:input.slotId,extensionId:item.id,revision:item.active,generation:item.generation,projectId,locale:this.contexts.get(owner.id)?.locale,pending:new Map(),lastRequest:0,selected:new Set(),closed:false};this.owners.set(owner.id,p);
+  p.connectionMode=item.manifest.requiredCapabilities?.enterpriseDelegation?'managed':'direct';
   try{
    const link=this.handoffs.get(owner.id);this.handoffs.delete(owner.id);
-   if(link?.extensionId===item.id&&link.revision===item.active&&link.expires>Date.now()&&link.valid()){
+   // A view ID selects a route in the extension's existing isolated entry, never a URL.
+   const views=item.manifest.contributes.workspace?.views ??
+     (item.manifest.requiredCapabilities?.enterpriseDelegation ?
+       item.revisions?.find(r=>r.digest===item.active)?.pageWorkspace?.views : undefined);
+   if(input.workspaceViewId!==undefined||(views&&input.workspaceTarget!==undefined)){
+     const registered=views?.find(v=>v.id===input.workspaceViewId);
+     const expected=input.workspaceTarget===undefined?'page':'projectPage';
+     if(!registered||registered.type!==expected||(expected==='page'&&projectId))throw Error('FORBIDDEN');
+     p.workspaceViewId=registered.id;
+   }
+   if(input.workspaceTarget!==undefined){
+    const {projectId:target,activityId,originId}=input.workspaceTarget||{};
+    const record=(await this.workspace.read()).projects.find(x=>x.id===target);
+    this.valid(p);
+    if(!item.manifest.contributes.workspace||!projectId||target!==projectId||
+       this.contexts.get(owner.id)?.projectId!==target||record?.type!=='extension'||record.provider?.extensionId!==item.id||
+       (activityId!==undefined&&(typeof activityId!=='string'||!activityId||activityId.length>160)))throw Error('FORBIDDEN');
+    if(originId!==undefined&&(typeof originId!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(originId)))throw Error('FORBIDDEN');
+    p.workspaceTarget={projectId:target,...(originId?{originId}:{}),...(activityId?{activityId}:{})};
+   }else if(!p.workspaceViewId&&link?.extensionId===item.id&&link.revision===item.active&&link.expires>Date.now()&&link.valid()){
     p.handoff=link;p.selected.add(link.projectId);
    }
    // A new view must use the saved host language even before its first context event.
@@ -63,7 +83,7 @@ class PageHost{
   if(p){this.layout(p);if(enabled&&!owner.isDestroyed())owner.webContents.focus();else if(!set.size&&p.restoreFocus&&p.visible&&owner.isFocused()){p.restoreFocus=false;p.view?.webContents.focus();}}
  }
  suspend(owner){const key=randomUUID();this.overlay(owner,key,true);return ()=>{this.overlay(owner,key,false);};}
- close(p){if(!p||p.closed)return;p.closed=true;for(const request of p.pending.values())request.abort.abort();p.pending.clear();if(this.owners.get(p.owner.id)===p)this.owners.delete(p.owner.id);
+ close(p){if(!p||p.closed)return;p.closed=true;this.service.enterprise?.closePage(p);for(const request of p.pending.values())request.abort.abort();p.pending.clear();if(this.owners.get(p.owner.id)===p)this.owners.delete(p.owner.id);
   if(p.view){this.pages.delete(p.view.webContents.id);try{p.view.setVisible(false);if(!p.owner.window.isDestroyed())p.owner.window.contentView.removeChildView(p.view);if(!p.view.webContents.isDestroyed())p.view.webContents.close();}catch{}}
   p.owner.window.removeListener('resize',p.resize||(()=>{}));p.owner.window.removeListener('enter-full-screen',p.resize||(()=>{}));p.owner.window.removeListener('leave-full-screen',p.resize||(()=>{}));p.owner.window.removeListener('closed',p.ownerClosed||(()=>{}));
   if(p.session){if(!p.development)p.session.protocol.unhandle('amble-extension');void p.session.clearStorageData().catch(()=>{});}if(!p.owner.window.isDestroyed())p.owner.window.webContents.send('extension-page:closed',{slotId:p.slotId});
@@ -81,7 +101,11 @@ class PageHost{
    if(p.pending.size>=16)throw Error('BUSY');if(Buffer.byteLength(JSON.stringify(message))>(['writeClipboard','saveTextFile'].includes(message.method)?2*1024*1024:256*1024))throw Error('INVALID_ARGUMENT');
    request={abort:new AbortController(),generation:p.generation};p.pending.set(id,request);const params=message.params;if(!params||typeof params!=='object'||Array.isArray(params))throw Error('INVALID_ARGUMENT');
    let value;if(message.method==='initialize')value=this.context(p);
-   else if(message.method==='invoke'){if(!this.router)throw Error('UNSUPPORTED');return await this.router.invoke(params.operationId,params.input,{caller:'page',extensionId:p.extensionId,owner:p.owner,task:p.handoff?.task,signal:request.abort.signal,canUseProject:id=>p.handoff?id===p.handoff.projectId:p.selected.has(id)||(this.valid(p).grants||[]).some(g=>g.resource==='project:'+id),validate:()=>{if(p.handoff&&!p.handoff.valid())throw Error('FORBIDDEN');return this.valid(p);}});}
+   else if(message.method==='invoke'){if(!this.router)throw Error('UNSUPPORTED');const result=await this.router.invoke(params.operationId,params.input,{enterprisePage:p,caller:'page',extensionId:p.extensionId,owner:p.owner,workspaceTarget:p.workspaceTarget,task:p.handoff?.task,signal:request.abort.signal,canUseProject:id=>p.workspaceTarget?id===p.workspaceTarget.projectId:p.handoff?id===p.handoff.projectId:p.selected.has(id)||(this.valid(p).grants||[]).some(g=>g.resource==='project:'+id),validate:()=>{if(p.handoff&&!p.handoff.valid())throw Error('FORBIDDEN');return this.valid(p);}});
+    if(result.ok&&p.workspaceViewId&&this.item(p.extensionId)?.manifest.operations?.some(o=>o.id===params.operationId&&o.effect==='write')){
+     p.owner.window.webContents.send('extensions:event');
+    }
+    return result;}
    else if(['getStorage','setStorage'].includes(message.method))value=await this.privateStorage(p,request,message.method,params);
    else if(['writeClipboard','saveTextFile'].includes(message.method))value=await this.exportText(p,request,message.method,params);
    else if(['selectProject','requestGrant','requestSecretInput','writeClipboard','saveTextFile','invoke'].includes(message.method))value=await this.interact(p,request,message.method,params);
@@ -136,14 +160,22 @@ class PageHost{
   if(method==='selectProject'&&!selected)throw Error('INVALID_ARGUMENT');
   if(method==='requestSecretInput'&&(typeof result.value!=='string'||!result.value.length||result.value.length>16000))throw Error('INVALID_ARGUMENT');
   const additions=capabilities.map(capability=>({capability,resource:permissions.find(d=>d.capability===capability).scope==='self'?'self':'project:'+projectId}));
+  // Re-entering an already granted resource must not restart the extension page.
+  if(!additions.every(a=>item.grants?.some(g=>g.capability===a.capability&&g.resource===a.resource))){
   request.granting=true;await this.service.setGrants(item.id,[...(item.grants||[]),...additions],request.generation,()=>{this.valid(p);if(request.abort.signal.aborted)throw Error('CANCELLED');request.dispatched=true;});this.valid(p);request.generation=p.generation;
+  }
   if(request.abort.signal.aborted)throw Error('CANCELLED');
   if(method==='requestSecretInput'){
-   const context={id:item.id,generation:p.generation};try{const prior=await this.service.storage(context,params.key,{kind:'secret'});await this.service.storage(context,params.key,{kind:'secret',write:true,value:result.value,expectedRevision:prior.revision});}catch{throw Error('STORAGE_UNAVAILABLE');}return {saved:true};
+   const context={id:item.id,generation:p.generation};
+   if(params.transient===true){
+    await this.service.stageSecret(context,params.key,result.value);
+    return {saved:true,transient:true};
+   }
+   try{const prior=await this.service.storage(context,params.key,{kind:'secret'});await this.service.storage(context,params.key,{kind:'secret',write:true,value:result.value,expectedRevision:prior.revision});}catch{throw Error('STORAGE_UNAVAILABLE');}return {saved:true};
   }
   if(method==='selectProject'){p.selected.add(projectId);return {id:selected.id,name:selected.name,description:selected.description||''};}return true;
  }
- async updateContext(event,input){const owner=this.registry.authorize(event);const state=await this.workspace.read();const value={theme:['light','dark'].includes(input?.theme)?input.theme:this.contexts.get(owner.id)?.theme,projectId:state.projects.some(project=>project.id===input?.projectId)?input.projectId:null,locale:typeof input?.locale==='string'?input.locale:this.locale};this.contexts.set(owner.id,value);owner.window.webContents.send('extensions:event');const p=this.owners.get(owner.id);if(p){p.locale=value.locale;const item=this.item(p.extensionId);if(!this.allowed(item,value.projectId,item.manifest.contributes.home.when)){this.close(p);return;}p.view?.webContents.send('extension-page:context',this.context(p));}}
+ async updateContext(event,input){const owner=this.registry.authorize(event);const state=await this.workspace.read();const value={theme:['light','dark'].includes(input?.theme)?input.theme:this.contexts.get(owner.id)?.theme,projectId:state.projects.some(project=>project.id===input?.projectId)?input.projectId:null,locale:typeof input?.locale==='string'?input.locale:this.locale};this.contexts.set(owner.id,value);owner.window.webContents.send('extensions:event');const p=this.owners.get(owner.id);if(p){p.locale=value.locale;const item=this.item(p.extensionId);if((p.workspaceViewId&&!p.workspaceTarget&&value.projectId)||(p.workspaceTarget&&p.workspaceTarget.projectId!==value.projectId)||!this.allowed(item,value.projectId,item.manifest.contributes.home.when)){this.close(p);return;}p.view?.webContents.send('extension-page:context',this.context(p));}}
  async configureDevelopment(event,input,confirm){const owner=this.registry.authorize(event),item=this.item(input?.id);const revision=item.revisions.find(r=>r.digest===item.active);if((item.sourceMode||revision.sourceMode)!=='directory')throw Error('FORBIDDEN: 仅开发目录支持本地服务');if(!input.url){this.invalidate(item.id);this.development.delete(item.id);return true;}const url=new URL(input.url);if(url.protocol!=='http:'||!['localhost','127.0.0.1','[::1]'].includes(url.hostname)||url.username||url.password||url.pathname!=='/'||url.search||url.hash)throw Error('INVALID_ARGUMENT: 仅允许本地 HTTP origin');if(await confirm(owner.window,url.origin)){if(this.item(item.id).generation!==item.generation)throw Error('CONFLICT');this.invalidate(item.id);this.development.set(item.id,url.origin);}return true;}
  shutdown(){for(const p of [...this.owners.values()])this.close(p);}
 }

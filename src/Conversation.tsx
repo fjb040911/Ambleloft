@@ -1,5 +1,10 @@
+import {WorkspaceSelections,WorkspaceEvidence} from './WorkspaceComposer';
+import {WorkspaceRecommendation} from './WorkspaceRecommendation';
+import {useWorkspaceExperts} from './WorkspaceExpertPicker';
 import {Badge as EventBadge} from './components/ui/badge';
-import {blocksImageSend} from './message-attachments';
+import SummaryPanel,{type SummaryHost} from './SummaryPanel';
+import {summaryActions} from './conversation-summary';
+import {blocksImageSend,mergeAttachments} from './message-attachments';
 import {useConfirm} from './Confirmation';
 import {composerError,modelServiceConfirmation} from './model-service-feedback';
 import ComposerErrorNotice from './ComposerErrorNotice';
@@ -7,7 +12,7 @@ import {readReading,saveReading} from './conversation-view-state';
 import {useComposerReceipt} from './useComposerReceipt';
 import {useDraftState,restoreComposerOptions} from './useDraftState';
 import MessageBody from './MessageBody';
-import WeKnoraAnswer from './WeKnoraAnswer';
+import WeKnoraAnswer,{isWeKnoraCitationEnvelope,WeKnoraEvidenceUnavailable} from './WeKnoraAnswer';
 import {ProcessDisclosureScope} from './process-disclosure';
 import {ChatFileProvider} from './ChatFileMenu';
 import {RunDetailsContext} from './ToolText';
@@ -21,8 +26,8 @@ import TaskRequestSurface from './TaskRequestSurface';
 import ComposerAttachments from './ComposerAttachments';
 import {TraceDescription} from './components/ui/trace';
 import {Message,MessageContent} from './components/ui/message';
-import {answerScrollMotion} from './answer-scroll-motion';
-import {beginSendScroll,rememberSendOrigin} from './send-scroll';
+import {answerScrollMotion,streamAnswerMotion} from './answer-scroll-motion';
+import {beginSendScroll,beginWindowedSendScroll,rememberSendOrigin} from './send-scroll';
 import PendingMessage from './PendingMessage';
 import {unwrapInputResult} from './input-action-result';
 import {Button} from './components/ui/button';
@@ -30,7 +35,7 @@ import ApprovalCard from './ApprovalCard';
 import ConversationViewport from './ConversationViewport';
 import {MessageScrollerProvider,MessageScrollerItem,MessageScrollerButton,useMessageScroller,useMessageScrollerVisibility} from './components/ui/message-scroller';
 import {createPortal,flushSync} from 'react-dom';
-import {turnGap,useTurnWindow} from './useTurnWindow';
+import {turnGap,turnOverscan,useTurnWindow} from './useTurnWindow';
 import {captureTurnScrollAnchor,restoreTurnScrollAnchor} from './turn-scroll-anchor';
 import SupplementalInputDock from './SupplementalInputDock';
 import {PersistentInputRecord} from './InputProcessRecord';
@@ -41,6 +46,7 @@ import { ChevronUp } from 'lucide-react';
 import SkillTags from './SkillTags';
 import ModelStatus from './ModelStatus';
 import PermissionStatus from './PermissionStatus';
+import {WorkspaceExpertLabel} from './WorkspaceExpertPicker';
 import ComposerControls, {type ComposerOptions} from './ComposerControls';
 import type { ProviderCatalog, AgentRun, TurnTiming } from './types';
 import Markdown from './Markdown';
@@ -67,7 +73,13 @@ function Duration({ timing }: { timing: TurnTiming }) {
 }
 const previousTurnPeek=14;
 const windowThreshold=24;
-function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=false,reworkMode=false,onFollowingChange, visible = true, floatingHost, run, send, stop, approve, submitting, catalog, openSettings, openFile, openReference, openChanges, embedded = false, embeddedPrompt, actionsOnly = false, hidePendingActions = false, refreshRun, selectedInput, onOpenInput }: {
+function ConversationBody({ summary,onNewProjectTask,composerView,providerEntry,providerProject,workspaceExpertNotice,onOptionsChange,autoOpenPending=true,inputsInPanel=false,reworkMode=false,onFollowingChange, visible = true, floatingHost, run, send, stop, approve, submitting, catalog, openSettings, openFile, openReference, openChanges, embedded = false, embeddedPrompt, actionsOnly = false, hidePendingActions = false, refreshRun, selectedInput, onOpenInput }: {
+  summary?:SummaryHost;
+  onNewProjectTask?:()=>void;
+  composerView?:import('./WorkspaceComposer').WorkspaceMenu['view'];
+  providerEntry?:import('./types').ExtensionSnapshot['installed'][number];
+  providerProject?:import('./types').Project;
+  workspaceExpertNotice?:string;
   onOptionsChange?(options:ComposerOptions):void;
   autoOpenPending?:boolean;
   // Form placement varies by host; approval review always uses the shared surface.
@@ -100,7 +112,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     [inheritModel,savedOptions,defaultService?.id,defaultService?.model]);
   useEffect(()=>{onOptionsChange?.(options);},[options,onOptionsChange]);
   const [prompt, setPrompt, draftStorageError] = useDraftState('run:'+run.id+':text',''); const [pending,setPending]=useState<{id:string;decision:'accept'|'decline'}|null>(null);
-  const receipt=useComposerReceipt('run:'+run.id,r=>{setPrompt(current=>current===r.text?current:[r.text,current].filter(Boolean).join('\n\n'));setOptions(current=>({...current,attachments:[...(r.options.attachments||[]),...(current.attachments||[])].filter((f,i,a)=>a.findIndex(x=>x.path===f.path)===i),selectedSkillIds:[...new Set([...(r.options.selectedSkillIds||[]),...(current.selectedSkillIds||[])])]}));},(_,r)=>{if(r)setOptions(current=>({...current,attachments:current.attachments?.filter(f=>!r.options.attachments?.some(sent=>sent.path===f.path)),selectedSkillIds:current.selectedSkillIds?.filter(id=>!r.options.selectedSkillIds?.includes(id))}));});
+  const receipt=useComposerReceipt('run:'+run.id,r=>{setPrompt(current=>current===r.text?current:[r.text,current].filter(Boolean).join('\n\n'));setOptions(current=>({...current,workspaceInput:current.workspaceInput??r.options.workspaceInput,attachments:[...(r.options.attachments||[]),...(current.attachments||[])].filter((f,i,a)=>a.findIndex(x=>x.path===f.path)===i),selectedSkillIds:[...new Set([...(r.options.selectedSkillIds||[]),...(current.selectedSkillIds||[])])]}));},(_,r)=>{if(r)setOptions(current=>({...current,workspaceInput:undefined,attachments:current.attachments?.filter(f=>!r.options.attachments?.some(sent=>sent.path===f.path)),selectedSkillIds:current.selectedSkillIds?.filter(id=>!r.options.selectedSkillIds?.includes(id))}));});
   const approvalLock=useRef(false);const [approvalError,setApprovalError]=useState<{id:string;message:string}|null>(null);
   const [officeRun,setOfficeRun]=useState<string|null>(null);
   const [recentOpen,setRecentOpen]=useState(false),[pendingOpen,setPendingOpen]=useState(false);
@@ -131,11 +143,16 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const readingRecovery=useRef(readReading(run.id));
   const following=useRef(readingRecovery.current?.following!==false);
   const returnToLatestUntil=useRef(0);
-  const sendScroll=useRef<ReturnType<typeof beginSendScroll>>(undefined);
+  const sendScroll=useRef<ReturnType<typeof beginSendScroll | typeof beginWindowedSendScroll>>(undefined);
   useLayoutEffect(()=>()=>sendScroll.current?.cancel(),[visible,run.id]);
-  const answerAnchor=useRef<{id:string;offset:number|null;motion?:ReturnType<typeof answerScrollMotion>}|null>(null);
-  const pendingAlignment=useRef<AbortController|null>(null);
-  const cancelReturnToLatest=()=>{pendingAlignment.current?.abort();returnToLatestUntil.current=0;answerAnchor.current=null;};
+  const answerAnchor=useRef<{id:string;offset:number|null;motion?:ReturnType<typeof answerScrollMotion>;stream?:ReturnType<typeof streamAnswerMotion>}|null>(null);
+  const cancelReturnToLatest=()=>{
+    if(sendScroll.current?.active()){
+      sendScroll.current.cancel();
+      following.current=false;onFollowingChange(false);
+    }
+    returnToLatestUntil.current=0;answerAnchor.current=null;
+  };
   const visibleRef=useRef(visible);visibleRef.current=visible;
   useLayoutEffect(()=>{visibleRef.current=visible;return()=>{visibleRef.current=false;};},[visible]);
   const savedTop=useRef(readingRecovery.current?.top||0);
@@ -211,12 +228,18 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const trackScroll = (fromScroll=false) => {
     const el=scroll.current;
     if(!visibleRef.current||!el?.clientHeight)return;
+    const sending=windowed&&sendScroll.current?.active();
+    // sync can mount older rows synchronously. Release following first so the
+    // very first upward scroll gets a reading anchor. Ignore page shrinkage
+    // during a send and delayed scroll events after streamed content grows.
+    if(!readingRecovery.current&&!sending){
+      if(answerAnchor.current?.offset==null&&el.scrollHeight-el.scrollTop-el.clientHeight<60)following.current=true;
+      else if(performance.now()>=returnToLatestUntil.current&&el.scrollTop<savedTop.current)following.current=false;
+    }
     if(windowed)windowRef.current?.sync(fromScroll);
     if(readingRecovery.current)return;
-    // A delayed scroll event after content growth must not cancel following.
-    if(answerAnchor.current?.offset==null&&el.scrollHeight-el.scrollTop-el.clientHeight<60)following.current=true;
-    else if(performance.now()>=returnToLatestUntil.current&&el.scrollTop<savedTop.current)following.current=false;
     savedTop.current=el.scrollTop;
+    if(sending)return;
     onFollowingChange(following.current);
     if(following.current){
       const turnId=turns.at(-1)?.user.id;
@@ -234,7 +257,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const trackScrollRef=useRef(trackScroll);trackScrollRef.current=trackScroll;
   const windowChanged=useCallback(()=>trackScrollRef.current(),[]);
   const jumpTurn=(id:string)=>{
-    sendScroll.current?.cancel();cancelReturnToLatest();
+    cancelReturnToLatest();
     readingRecovery.current=null;following.current=false;onFollowingChange(false);
     if(windowed){
       scrollToStart({behavior:'instant'});
@@ -244,7 +267,10 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   const jump=()=>{if(visibleRef.current)scrollToEnd({behavior:'instant'});};
   useLayoutEffect(()=>{
     if(!visible)return;
-    if(following.current)scrollToEnd({behavior:'instant'});
+    if(following.current){
+      scrollToEnd({behavior:'instant'});
+      savedTop.current=scroll.current?.scrollTop??0;
+    }
     else if(scroll.current)scroll.current.scrollTop=savedTop.current;
   },[visible,floatingHost,recentOpen,scrollToEnd]);
   useLayoutEffect(()=>{
@@ -265,6 +291,41 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       });
     };frame=requestAnimationFrame(restore);return()=>{cancelled=true;cancelAnimationFrame(frame);};
   },[visible,turnIds,before,loadingHistory,historyError,onFollowingChange,windowed]);
+  // Hand over the outgoing position before a fast reply measures its opening.
+  const sentTurnId=sentMessage?.historyItemKey??sentMessage?.id;
+  useLayoutEffect(()=>{
+    const viewport=scroll.current;
+    if(!visible||!viewport)return;
+    const motion=sendScroll.current;
+    if(!pendingMessage||sentTurnId){
+      if(motion?.active()&&'accept' in motion&&motion.waiting()){
+        const row=sentTurnId&&viewport.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(sentTurnId)}"]`);
+        if(row){motion.accept(row);savedTop.current=viewport.scrollTop;}
+        else motion.cancel();
+      }
+      return;
+    }
+    motion?.cancel();
+    answerAnchor.current=null;readingRecovery.current=null;following.current=true;onFollowingChange(true);
+    const pending=viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(pendingMessage.id)}"]`);
+    if(windowed&&pending){
+      // Release the primitive's bottom follower at the current position. Only
+      // the outgoing turn should drive scrolling while the page is changing.
+      const content=pending.closest('[data-slot=message-scroller-content]')!;
+      const padding=parseFloat(getComputedStyle(content).paddingBlockStart)||0;
+      const margin=pending.getBoundingClientRect().top-viewport.getBoundingClientRect().top-padding;
+      scrollToMessage(pendingMessage.id,{align:'start',scrollMargin:margin,behavior:'instant'});
+      const mountedTail=!!viewport.querySelector(`[data-turn-id="${CSS.escape(turnIds.at(-1)||'')}"]`);
+      sendScroll.current=beginWindowedSendScroll(viewport,pending,padding+previousTurnPeek,mountedTail?turnOverscan:0,
+        ()=>scrollToEnd({behavior:'instant'}));
+      if(!mountedTail)windowRef.current?.sync();
+      return;
+    }
+    sendScroll.current=beginSendScroll(viewport,()=>{following.current=false;onFollowingChange(false);});
+    if(!scrollToMessage(pendingMessage.id,{align:'start',scrollMargin:previousTurnPeek,behavior:'auto'})){
+      scrollToEnd({behavior:'auto'});
+    }
+  },[pendingMessage,sentTurnId,onFollowingChange,scrollToEnd,scrollToMessage,windowed,visible]);
   // A complete reply can arrive in one update. Pin its beginning before
   // the scroller follows the new bottom, including during trace/Markdown reflow.
   const latestTurn=turns.at(-1);
@@ -304,7 +365,16 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
         // A short first chunk can already be readable. Pin it before the
         // next chunk grows the scroll range and pulls the opening upwards.
         const finalStarted=latestTurn?.final?.id===answerId&&bounds.height>0;
-        if(!completed&&bounds.height<viewport.clientHeight&&!longTrace&&!finalStarted)return;
+        if(!completed&&bounds.height<viewport.clientHeight&&!longTrace&&!finalStarted){
+          // A short unphased reply can become the final answer before the
+          // scroller's next resize callback. Finish following it before paint
+          // so promotion captures the settled position, not a partial scroll.
+          if(fresh&&!answer.phase&&article.classList.contains('process-milestone')&&
+             !sendScroll.current?.active()&&distanceToEnd>1&&offset-distanceToEnd>=previousTurnPeek){
+            viewport.scrollTop=viewport.scrollHeight;
+          }
+          return;
+        }
         finishingSend=!!sendScroll.current?.active()&&offset>=0;
         sendScroll.current?.cancel();
         // Release the scroller's sticky user-message anchor at the current
@@ -323,7 +393,10 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
         // A preceding turn can shrink as Markdown replaces plain text.
         // Restore a clipped live opening before paint so the reader never
         // travels backwards through an answer that has just appeared.
-        if(latestTurn?.active&&offset<0){
+        if(latestTurn?.plainReply&&offset>=0){
+          anchor.offset=offset;
+          anchor.stream=streamAnswerMotion(offset);
+        }else if(latestTurn?.active&&offset<0){
           anchor.offset=previousTurnPeek;
         }else{
           const remaining=viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight;
@@ -333,7 +406,13 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
         following.current=false;onFollowingChange(false);
       }
       let target=anchor.offset;
-      if(anchor.motion){
+      if(anchor.stream){
+        const remaining=viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight;
+        const sample=anchor.stream(currentOffset,remaining);
+        anchor.offset=target=sample.offset;
+        if(sample.moving&&!frameId)frameId=requestAnimationFrame(()=>{frameId=0;align();});
+        if(!sample.moving&&!latestTurn?.active)delete anchor.stream;
+      }else if(anchor.motion){
         const sample=anchor.motion(performance.now());
         // Chromium may deliver one more compositor scroll after cancellation.
         // Keep that forward movement when the reply takes over.
@@ -356,7 +435,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     const mutations=new MutationObserver(align);
     mutations.observe(content,{childList:true,subtree:true});
     return ()=>{mutations.disconnect();observer.disconnect();cancelAnimationFrame(frameId);};
-  },[answerId,latestTurnId,latestTurn?.final?.id,latestTurn?.active,windowed,floatingHost,visible,onFollowingChange,scrollToMessage]);
+  },[answerId,latestTurnId,latestTurn?.final?.id,latestTurn?.active,latestTurn?.plainReply,windowed,floatingHost,visible,onFollowingChange,scrollToMessage]);
   const deliveries=useInputDeliveries(run.id);
   const [inputSelection,setInputSelection]=useState<{id:string;key:number}>();
   const openInput=useCallback((id:string)=>{setInputSelection({id,key:Date.now()});onOpenInput?.(id);},[onOpenInput]);
@@ -371,39 +450,26 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
   };
   const sending=useRef(false);
   const composerInput=useRef<HTMLTextAreaElement>(null);
-  const expertChat=useExpertChat(run.conversationId,run.projectId,visible&&!embedded&&!run.collaboration);
+  const desk=visible&&providerEntry?.workspace?.composer&&providerProject?.provider?.extensionId===providerEntry.manifest.id?providerEntry:undefined;
+  useEffect(()=>{
+    const insert=(event:Event)=>{
+      const d=(event as CustomEvent).detail;
+      if(!visible||run.archivedAt||d?.runId!==run.id||typeof d.text!=='string'||!d.text||d.text.length>2000||sending.current||reworkMode)return;
+      event.preventDefault();
+      draftVersion.current++;
+      setPrompt(current=>current.includes(d.text)?current:[current,d.text].filter(Boolean).join('\n\n'));
+    };
+    window.addEventListener('artifact:compose',insert);
+    return ()=>window.removeEventListener('artifact:compose',insert);
+  },[visible,run.id,run.archivedAt,reworkMode,setPrompt]);
+  const [dismissedRun,setDismissedRun]=useState('');
+  const matching=useWorkspaceExperts(desk,providerProject,run.workspaceExpert);
+  const composerMenu=desk&&run.projectId?{view:composerView,entry:desk,projectId:run.projectId,choice:run.workspaceExpert,data:matching.data,locked:run.expertActivity,refresh:matching.refresh}:undefined;
+  const managedProject=run.projectId?.startsWith('ext-project-');
+  const expertChat=useExpertChat(run.conversationId,run.projectId,visible&&!embedded&&!run.collaboration&&!managedProject);
   // The send receipt may arrive before the accepted turn is published to the chat.
   const composerSending=submitting||inputSending||expertChat.busy||(!active&&!!pendingMessage&&!sentMessage);
   useEffect(()=>{if(sentMessage)setPendingMessage(null);},[sentMessage]);
-  useLayoutEffect(()=>{
-    if(!pendingMessage||sentMessage||!visible)return;
-    // Smooth scrolling is safe within the mounted tail. A jump from a distant
-    // virtual window must still resolve its estimated heights before painting.
-    sendScroll.current?.cancel();
-    const mountedTail=!windowed||!!scroll.current?.querySelector(`[data-turn-id="${CSS.escape(turnIds.at(-1)||'')}"]`);
-    if(mountedTail&&scroll.current)sendScroll.current=beginSendScroll(scroll.current,()=>{
-      pendingAlignment.current?.abort();following.current=false;onFollowingChange(false);
-    });
-    answerAnchor.current=null;readingRecovery.current=null;following.current=true;onFollowingChange(true);
-    // Use the persisted turn's alignment immediately. Tall and wrapped prompts
-    // keep their opening lines visible even when the receipt arrives much later.
-    const align=()=>{
-      if(!scrollToMessage(pendingMessage.id,{align:'start',scrollMargin:previousTurnPeek,behavior:'auto'})){
-        scrollToEnd({behavior:'auto'});
-      }
-    };
-    align();
-    const viewport=scroll.current,content=viewport?.querySelector('[data-slot=message-scroller-content]');
-    if(!windowed||!viewport||!content)return;
-    // The virtual list can replace its estimated heights after Enter.
-    const observer=new ResizeObserver(align);
-    observer.observe(content);
-    observer.observe(viewport);
-    const events=new AbortController();
-    pendingAlignment.current=events;
-    events.signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
-    return ()=>{events.abort();pendingAlignment.current=null;};
-  },[pendingMessage,sentMessage?.id,onFollowingChange,scrollToEnd,scrollToMessage,windowed,visible]);
   const continueSelected=async()=>{if(sending.current||submitting||!selectedInputs.length)return;sending.current=true;setInputSending(true);setSendError('');try{await resumeInputs();}catch(error){setSendError((error as Error).message);await deliveries.refresh();}finally{sending.current=false;setInputSending(false);}};
   const modelButtonRef=useRef<HTMLButtonElement>(null);
   const imageTarget=active?{providerId:currentProviderId,model:run.model}:options;
@@ -420,13 +486,13 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       ?{...p,modelImageInputs:{...p.modelImageInputs,[imageFailure.model]:'unsupported' as const}}:p)}:catalog,[catalog,imageFailure]);
   const attachmentsBlocked=expertChat.selected?!!options.attachments?.length:blocksImageSend(imageCatalog,imageTarget,options.attachments);
   const submit = async () => {
-    if(run.recordSaving)return;
+    if(run.recordSaving||workspaceExpertNotice)return;
     if(expertChat.busy||attachmentsBlocked)return;
     if(expertChat.selected){if(active||run.archivedAt)return;if(options.attachments?.length||options.selectedSkillIds?.length){setSendError('专家讨论暂只支持文字，请移除附件和技能');return;}const sentText=prompt;const result=await expertChat.submit(sentText);if(result)setPrompt(current=>current===sentText?'':current);return;}
     if((!prompt.trim()&&!options.selectedSkillIds?.length&&!options.attachments?.length)||submitting||sending.current||receipt.pending||run.status==='stopping'||run.archivedAt)return;
     if(active&&!inputAPI)return;
     const supplemental=!!inputAPI&&(active||mutation.current?.text===prompt);
-    if(supplemental&&options.selectedSkillIds?.length){setSendError(t('技能在新一轮开始时加载，请移除技能后发送补充消息'));return;}
+    if(supplemental&&(options.workspaceInput||options.selectedSkillIds?.length)){setSendError(t('技能在新一轮开始时加载，请移除技能后发送补充消息'));return;}
     if(inputAPI&&(!deliveries.snapshot||deliveries.error)){setSendError(t('暂时无法读取补充消息，请重试'));return;}
     const text=prompt.trim()?prompt:(!options.selectedSkillIds?.length&&options.attachments?.length?t('请查看所附文件。'):prompt);
     const version=draftVersion.current;
@@ -472,7 +538,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       receipt.accepted();
       // The submitted draft was cleared immediately; preserve any new typing.
       if(supplemental)setOptions(current=>({...current,attachments:current.attachments?.filter(f=>!sendOptions.attachments?.some(sent=>sent.path===f.path))}));
-      else setOptions(current=>({...current,attachments:[],selectedSkillIds:[],confirmProviderChange:false,confirmedProviderBaseUrl:undefined}));
+      else setOptions(current=>({...current,attachments:[],workspaceInput:undefined,workspaceRouting:undefined,selectedSkillIds:[],confirmProviderChange:false,confirmedProviderBaseUrl:undefined}));
     }catch(error){setPendingMessage(null);if(requestId)await receipt.uncertain();setSendError(composerError(error));}finally{sending.current=false;setInputSending(false);void deliveries.refresh();}
   };
   // Briefly disarm the replacement card so a double click cannot approve two commands.
@@ -541,6 +607,11 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
    <TaskForms flows={dockedForms.length && turn.user.id===latestTurnId ? flows.filter(flow=>!dockedForms.includes(flow)) : flows} archived={!!run.archivedAt}/>{apps.filter(app=>!app.resourceUri.startsWith('a2ui:')).map(app=><TaskAppCard key={app.id} app={app} runId={run.id} visible={visible&&!floatingHost} archived={!!run.archivedAt}/>)}</ProcessDisclosureScope>;
   };
   const actionableApprovals=active&&run.status!=='stopping'&&!run.archivedAt?[...new Map(run.approvals.map(a=>[a.id,a])).values()]:[];
+  const summaryItems=summary?summaryActions(run,actionableApprovals,deliveries.snapshot?.requests||[],dockedForms):[];
+  const reportPending=summary?.pending;
+  const pendingRun=summaryItems.length?run.id:null;
+  useEffect(()=>{if(visible)reportPending?.(pendingRun);},[visible,reportPending,pendingRun]);
+  const formPanel=useRef<HTMLDivElement>(null);
   const requestKeys=[...actionableApprovals.map(r=>'approval:'+r.id),...(inputsInPanel?(run.questions||[]).map(r=>'question:'+r.id):[]),...(inputsInPanel?(deliveries.snapshot?.requests||[]).filter(r=>r.state==='pending').map(r=>'input:'+r.id):[])];
   const pendingCount=requestKeys.length;
   const [selectedRequest,setSelectedRequest]=useState<string|null>(null);
@@ -594,22 +665,25 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
     {!hidePendingActions&&<>{inlineInputs}{outboxPanel}{pendingSurface}</>}
   </div>;
   const historyNavigation={loadEarlier:before?loadOlder:undefined,loadingEarlier:loadingHistory};
+  const historyButton=before&&<div><Button variant="outline" disabled={loadingHistory} onClick={()=>void loadOlder()}>{t(loadingHistory?'正在加载…':'加载更早的对话')}</Button></div>;
   const view=<div data-trace-scope="" className={`conversation-page${floatingHost?' file-chat-floating':''}${recentOpen?' recent-open':''}`}>
     {floatingHost&&<Button variant="ghost" className="file-chat-toggle" aria-label={t(recentOpen?'收起最近对话':'展开最近对话')} title={t(recentOpen?'收起最近对话':'展开最近对话')} aria-expanded={recentOpen} onClick={()=>{setRecentOpen(value=>!value);following.current=true;}}><span>{t(active?'进行中的对话':'最近对话')} · {run.title}</span><ChevronUp data-icon="inline-end" aria-hidden="true"/></Button>}
     <ConversationViewport inert={!!floatingHost&&!recentOpen} busy={active} ref={scroll} onScroll={()=>trackScroll(true)}
-      onWheel={cancelReturnToLatest} onTouchMove={cancelReturnToLatest} onPointerDown={cancelReturnToLatest}
+      onWheel={cancelReturnToLatest} onTouchStart={cancelReturnToLatest} onTouchMove={cancelReturnToLatest} onPointerDown={cancelReturnToLatest}
       onKeyDown={event=>{if(["ArrowDown","ArrowUp","End","Home","PageDown","PageUp"," "].includes(event.key))cancelReturnToLatest();}}
       preserveScrollOnPrepend={!windowed} data-turn-window={windowed?'':undefined} style={windowed?{overflowAnchor:'none'}:undefined}
       navigation={<><TurnRail {...historyNavigation} offset={older?.turnOffset??run.turnOffset??0} turns={turns} selection={selection} jump={jumpTurn}/>{!windowed&&<ScrollerSelection selection={selection}/>}</>}
-      beforeViewport={(before||historyError)&&<div className="conversation-content w-full shrink-0 py-2 my-0">
-          {before&&<div><Button variant="outline" disabled={loadingHistory} onClick={()=>void loadOlder()}>{t(loadingHistory?'正在加载…':'加载更早的对话')}</Button></div>}{historyError&&<ComposerErrorNotice message={historyError} dismiss={()=>setHistoryError('')}/>}
+      beforeViewport={((!windowed&&before)||historyError)&&<div className="conversation-content w-full shrink-0 py-2 my-0">
+          {!windowed&&historyButton}{historyError&&<ComposerErrorNotice message={historyError} dismiss={()=>setHistoryError('')}/>}
         </div>}
       scrollButton={<MessageScrollerButton aria-label={t("回到最新消息")} behavior="instant" onClick={()=>{
         // Enable following before the primitive handles this click. Waiting for
         // the resulting scroll event can miss the next streamed content resize.
-        answerAnchor.current=null;returnToLatestUntil.current=performance.now()+250;
+        sendScroll.current?.cancel();answerAnchor.current=null;returnToLatestUntil.current=performance.now()+250;
         readingRecovery.current=null;following.current=true;flushSync(()=>onFollowingChange(true));
       }}/>}>
+          {/* A new paging cursor must not shrink the viewport during a send. */}
+          {windowed&&historyButton}
           {windowed?<WindowedTurns initialHeights={initialWindowHeights.current} handle={windowRef} viewport={scroll} returnToLatestUntil={returnToLatestUntil} ids={turnIds} turns={turns} visible={visible} selection={selection} onRangeChange={windowChanged} renderTurn={renderTurn} status={statusContent} following={following} pending={pendingTurn}/>:(floatingHost?turns.slice(-3):turns).map(turn => <ConversationScrollItem following={following.current} messageId={turn.user.historyItemKey??turn.user.id} className="conversation-turn [content-visibility:visible]" key={turn.user.historyItemKey??turn.user.id} data-turn-id={turn.user.historyItemKey??turn.user.id} aria-label={`对话：${turn.user.text.slice(0,60)}`}>
             {renderTurn(turn)}
             {turn===turns.at(-1)&&statusContent}
@@ -617,7 +691,7 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
           {!turns.length&&<MessageScrollerItem messageId="conversation-status" className="[content-visibility:visible]">{statusContent}</MessageScrollerItem>}
           {(!!expertChat.state?.turns.length||!!expertChat.error)&&<MessageScrollerItem messageId="expert-discussion"><ExpertTranscript chat={expertChat}/></MessageScrollerItem>}
     </ConversationViewport>
-    {dockedForms.length>0&&<div className="conversation-form-panel" hidden={!!floatingHost&&!recentOpen}>
+    {dockedForms.length>0&&<div className="conversation-form-panel" ref={formPanel} hidden={!!floatingHost&&!recentOpen}>
       <TaskForms flows={dockedForms} archived={false}/>
     </div>}
     <div className="conversation-dock">
@@ -626,22 +700,52 @@ function ConversationBody({ onOptionsChange,autoOpenPending=true,inputsInPanel=f
       <CreationGuide hasPendingInput={!!run.questions?.length||!!deliveries.snapshot?.requests?.some(r=>r.state==='pending')} run={run} active={active||submitting} openSettings={openSettings} onPrompt={(text,skillId)=>{changePrompt(prompt.trim()?prompt+'\n\n'+text:text);setOptions(current=>({...current,selectedSkillIds:skillId?[skillId]:[]}));}}/>
       {inlineInputs}{outboxPanel}{pendingSurface}
       {(draftStorageError||optionsStorageError)&&<ComposerErrorNotice message={draftStorageError||optionsStorageError}/>}
+      {workspaceExpertNotice&&<ComposerErrorNotice message={workspaceExpertNotice}/>}
       {sendNotice}
       {inheritModel&&!defaultService&&<Button variant="outline" onClick={()=>openSettings('providers')}>{t('添加模型服务')}</Button>}
 
       {modelPending&&<p className="m-0 px-3.5 text-xs text-muted-foreground" role="status">{t('所选模型将在下一轮生效；本轮及补充消息仍使用：')}{run.model}</p>}
       {officeRun===run.id&&<OfficeSession onClose={()=>setOfficeRun(null)} recipient={{baseUrl:officeProvider?.baseUrl||run.baseUrl,model:officeModel}} vision={officeProvider?.modelImageInputs?.[officeModel]==='supported'} visible={visible} key={run.id} runId={run.id} active={active||submitting} archived={!!run.archivedAt} onPrompt={text=>changePrompt(prompt.trim()?prompt+'\n\n'+text:text)}/>}
       <ExpertRecipient chat={expertChat}/>
-      <ChatComposer inputRef={composerInput} expertMentions={expertChat.mentions} attachmentsUnavailable={expertChat.selected?t('专家讨论仅支持文字，请移除附件。'):undefined} onPasteAttachments={files=>setOptions(current=>({...current,attachments:[...(current.attachments||[]),...files].filter((file,index,all)=>all.findIndex(other=>other.path===file.path)===index)}))} attachments={<ComposerAttachments blocked={attachmentsBlocked} chooseModel={expertChat.selected?undefined:()=>modelButtonRef.current?.click()} value={options} onChange={setOptions} disabled={submitting||inputSending}/>} selectedSkillIds={options.selectedSkillIds} onSelectSkill={id=>setOptions(current=>({...current,selectedSkillIds:[...new Set([...(current.selectedSkillIds||[]),id])].slice(0,20)}))} followup keepEditable allowActiveSend={!!inputAPI} showSendLabel={!!deliveries.snapshot?.policy.paused} value={prompt} onChange={changePrompt} onSubmit={()=>void submit()} disabled={composerSending} sending={composerSending}
+      <ChatComposer inputRef={composerInput} expertMentions={managedProject?undefined:expertChat.mentions} attachmentsUnavailable={expertChat.selected?t('专家讨论仅支持文字，请移除附件。'):undefined} onPasteAttachments={files=>setOptions(current=>({...current,attachments:mergeAttachments(current.attachments,files)}))} attachments={<ComposerAttachments blocked={attachmentsBlocked} chooseModel={expertChat.selected?undefined:()=>modelButtonRef.current?.click()} value={options} onChange={setOptions} disabled={submitting||inputSending}/>} selectedSkillIds={options.selectedSkillIds} onSelectSkill={managedProject?undefined:id=>setOptions(current=>({...current,selectedSkillIds:[...new Set([...(current.selectedSkillIds||[]),id])].slice(0,20)}))} followup keepEditable allowActiveSend={!!inputAPI} showSendLabel={!!deliveries.snapshot?.policy.paused} value={prompt} onChange={changePrompt} onSubmit={()=>void submit()} disabled={composerSending} sending={composerSending}
         label={reworkMode?t('修改要求'):t('继续对话')} placeholder={reworkMode?t('说明需要修改的内容，提交后重新执行并验收'):run.approvals.length?t('请先处理上方授权…'):t('继续这个任务…')}
         active={active} stopping={run.status==='stopping'} onStop={stop}
-        canSend={!attachmentsBlocked&&!run.recordSaving&&run.status!=='stopping'&&!run.archivedAt&&(!!prompt.trim()||!!options.selectedSkillIds?.length||!!options.attachments?.length)} sendLabel={expertChat.selected?'发送给专家':reworkMode?t('提交修改要求'):t(deliveries.snapshot?.policy.paused?'发送并继续':active?'发送补充':'发送后续消息')}
-        skills={<SkillTags ids={options.selectedSkillIds} disabled={submitting||inputSending} onRemove={id=>setOptions(current=>({...current,selectedSkillIds:current.selectedSkillIds?.filter(value=>value!==id)}))}/>}
-        controls={expertChat.selected?<span className="px-2 text-xs text-muted-foreground">{t('使用专家默认模型 · 仅文字')}</span>:<ComposerControls modelButtonRef={modelButtonRef} onOpenOffice={window.desktop?.computerUse&&!run.remote&&!run.collaboration&&!run.employee&&!run.archivedAt?()=>setOfficeRun(run.id):undefined} permissionChange={run.permissionChange} modelChange={modelChange} catalog={imageCatalog} permissionDisabled={modelBusy||run.modelChange?.state==='switching'||reworkMode||submitting||inputSending||!!run.archivedAt||permissionBusy||run.permissionChange?.state==='switching'||run.status==='stopping'||active&&!window.desktop?.switchRunPermission} onPermissionChange={active?changePermission:undefined} value={active?{...options,permission:run.permission||'default'}:options} onChange={setOptions} skillsDisabled={active} disabled={reworkMode||active&&!inputAPI||submitting||inputSending||!!run.archivedAt} onModelChange={active&&window.desktop?.switchRunModel?changeModel:undefined} modelDisabled={modelBusy||permissionBusy||run.modelChange?.state==='switching'||run.permissionChange?.state==='switching'||submitting||inputSending||run.status==='stopping'||!!run.archivedAt} modelPending={modelPending} previousBaseUrl={run.baseUrl} previousProviderId={run.providerId||catalog.providers.find(p=>p.baseUrl===run.baseUrl)?.id} openSettings={openSettings}/>}/>
+        canSend={!workspaceExpertNotice&&!attachmentsBlocked&&!run.recordSaving&&run.status!=='stopping'&&!run.archivedAt&&(!!prompt.trim()||!!options.selectedSkillIds?.length||!!options.attachments?.length)} sendLabel={expertChat.selected?'发送给专家':reworkMode?t('提交修改要求'):t(deliveries.snapshot?.policy.paused?'发送并继续':active?'发送补充':'发送后续消息')}
+        skills={<>{composerMenu&&options.workspaceRouting!=='off'&&dismissedRun!==run.id&&!active&&!composerSending&&!run.archivedAt&&!options.workspaceInput&&!options.attachments?.length&&!options.selectedSkillIds?.length&&
+         <WorkspaceRecommendation key={run.id} entry={composerMenu.entry} projectId={composerMenu.projectId} data={matching.data} prompt={prompt} run={run}
+           choose={(_,input)=>{if(input)setOptions(current=>current.workspaceInput?current:{...current,workspaceInput:input});else setDismissedRun(run.id);composerInput.current?.focus();}}/>}
+        {(composerMenu||run.workspaceExpert)&&<WorkspaceSelections expert={run.workspaceExpert&&<WorkspaceExpertLabel title={run.workspaceExpert.title} activity={run.expertActivity} newTask={onNewProjectTask}/>} menu={composerMenu} input={options.workspaceInput} change={workspaceInput=>setOptions(o=>({...o,workspaceInput,workspaceRouting:workspaceInput?o.workspaceRouting:'off'}))} disabled={submitting||inputSending}/>}<SkillTags ids={options.selectedSkillIds} disabled={submitting||inputSending} onRemove={id=>setOptions(current=>({...current,selectedSkillIds:current.selectedSkillIds?.filter(value=>value!==id)}))}/></>}
+        controls={expertChat.selected?<span className="px-2 text-xs text-muted-foreground">{t('使用专家默认模型 · 仅文字')}</span>:<ComposerControls key={visible?"visible":"hidden"} ordinaryRoles={managedProject||active?undefined:expertChat.mentions} workspaceMenu={composerMenu} workspaceControl={managedProject?false:undefined} modelButtonRef={modelButtonRef} onOpenOffice={!run.projectId?.startsWith('ext-project-')&&window.desktop?.computerUse&&!run.remote&&!run.collaboration&&!run.employee&&!run.archivedAt?()=>setOfficeRun(run.id):undefined} permissionChange={run.permissionChange} modelChange={modelChange} catalog={imageCatalog} permissionDisabled={run.projectId?.startsWith('ext-project-')||modelBusy||run.modelChange?.state==='switching'||reworkMode||submitting||inputSending||!!run.archivedAt||permissionBusy||run.permissionChange?.state==='switching'||run.status==='stopping'||active&&!window.desktop?.switchRunPermission} onPermissionChange={active?changePermission:undefined} value={active?{...options,permission:run.permission||'default'}:options} onChange={setOptions} skillsDisabled={active||!!managedProject&&!composerMenu} disabled={reworkMode||active&&!inputAPI||submitting||inputSending||!!run.archivedAt} onModelChange={active&&window.desktop?.switchRunModel?changeModel:undefined} modelDisabled={run.workspaceExpert?.source==='workforce'||modelBusy||permissionBusy||run.modelChange?.state==='switching'||run.permissionChange?.state==='switching'||submitting||inputSending||run.status==='stopping'||!!run.archivedAt} modelPending={modelPending} previousBaseUrl={run.baseUrl} previousProviderId={run.providerId||catalog.providers.find(p=>p.baseUrl===run.baseUrl)?.id} openSettings={openSettings}/>}/>
 
     </div>
   </div>;
-  return floatingHost?createPortal(view,floatingHost):view;
+  const allowDraft=!composerSending&&!run.archivedAt&&!reworkMode&&run.status!=='stopping'&&(!active||!!inputAPI);
+  const summaryPanel=summary?.host&&visible&&createPortal(<SummaryPanel run={merged} turns={turns} panel={summary}
+    actions={summaryItems} earlier={before?loadOlder:undefined} loading={loadingHistory} historyError={historyError}
+    jump={jumpTurn} showError={jump} openChanges={openChanges} openFile={summary.canBrowseFiles?openFile:undefined}
+    openReference={summary.canBrowseFiles?openReference:undefined}
+    handle={item=>{
+      if(item.kind==='approval'){
+        setSelectedRequest('approval:'+item.id);toggleRequests(true);
+        requestAnimationFrame(()=>document.querySelector<HTMLElement>('.wf-request-surface:not([hidden]) button')?.focus());
+      }else if(item.kind==='form'){
+        const form=Array.from(formPanel.current?.querySelectorAll<HTMLElement>('[data-task-form]')||[]).find(el=>el.dataset.taskForm===item.id);
+        form?.focus();form?.scrollIntoView({block:'nearest'});
+      }else openInput(item.id);
+    }}
+    quote={allowDraft?file=>{
+      changePrompt([prompt,file.path].filter(Boolean).join('\n'));
+      requestAnimationFrame(()=>composerInput.current?.focus());
+    }:undefined}
+    attach={allowDraft&&!expertChat.selected&&window.desktop?.selectAttachments?async()=>{
+      const files=await window.desktop!.selectAttachments('file');
+      if(!files.length||!visibleRef.current||sending.current)return false;
+      setOptions(current=>({...current,attachments:mergeAttachments(current.attachments,files)}));
+      requestAnimationFrame(()=>composerInput.current?.focus());
+      return true;
+    }:undefined}
+  />,summary.host);
+  return <>{floatingHost?createPortal(view,floatingHost):view}{summaryPanel}</>;
 }
 
 type TurnWindowHandle=Pick<ReturnType<typeof useTurnWindow>,'sync'|'read'|'goTo'>;
@@ -726,7 +830,7 @@ function RetainedConversation(props:Omit<ComponentProps<typeof ConversationBody>
 const FrozenConversationBody=memo(ConversationBody,(previous,next)=>previous.run.id===next.run.id&&previous.visible===false&&next.visible===false);
 
 function sameItems(a:readonly unknown[]|undefined,b:readonly unknown[]|undefined){return a===b||(a?.length||0)===(b?.length||0)&&(a||[]).every((item,index)=>item===b?.[index]);}
-function sameTurn(a:ConversationTurn,b:ConversationTurn){return a.user===b.user&&a.final===b.final&&a.active===b.active&&a.hasSurface===b.hasSurface&&a.startingSubagents===b.startingSubagents&&a.outcome===b.outcome&&a.plan===b.plan&&a.model===b.model&&sameItems(a.messages,b.messages)&&sameItems(a.tools,b.tools)&&sameItems(a.artifacts,b.artifacts);}
+function sameTurn(a:ConversationTurn,b:ConversationTurn){return a.user===b.user&&a.final===b.final&&a.active===b.active&&a.hasSurface===b.hasSurface&&a.plainReply===b.plainReply&&a.startingSubagents===b.startingSubagents&&a.outcome===b.outcome&&a.plan===b.plan&&a.model===b.model&&sameItems(a.messages,b.messages)&&sameItems(a.tools,b.tools)&&sameItems(a.artifacts,b.artifacts);}
 // React can move a keyed article when its process folds. Chromium clears the
 // selection on a DOM move, even when both text nodes keep their identity.
 function captureAnswerSelection(article:HTMLElement){
@@ -785,6 +889,9 @@ class AnswerLayout extends Component<AnswerLayoutProps>{
   return {viewport,selector,index,offset:anchor.getBoundingClientRect().top-view.top,selection:captureAnswerSelection(old)};
  }
  componentDidUpdate(_previous:AnswerLayoutProps,_state:unknown,saved:ReturnType<AnswerLayout['getSnapshotBeforeUpdate']>){
+  // A final message and its action bar can arrive in separate commits.
+  // Release the temporary end inset as soon as the actual footer takes over.
+  if(this.element&&(!this.props.turn.active||!this.props.turn.final))this.element.style.paddingBlockEnd='';
   if(!saved)return;
   const answer=this.element?.querySelector<HTMLElement>(saved.selector);
   if(!answer)return;
@@ -796,10 +903,16 @@ class AnswerLayout extends Component<AnswerLayoutProps>{
   if(Math.abs(delta)<=.5)return;
   const top=saved.viewport.scrollTop;
   saved.viewport.scrollTo({top:top+delta,behavior:'instant'});
+  // At the bottom, the browser can clamp the correction before the footer
+  // exists. Reserve only the missing range and retry before the next paint.
+  const remaining=saved.viewport.scrollTop-top-delta;
+  if(remaining < -1&&this.props.turn.active&&this.element){
+   this.element.style.paddingBlockEnd=Math.ceil(-remaining)+'px';
+   saved.viewport.scrollTo({top:top+delta,behavior:'instant'});
+  }
   // At the start of a short chat there is no scroll range left to absorb a
   // folding trace. Close the remaining space in flow, moving the footer with
   // the text and leaving no permanent spacer or competing scroll animation.
-  const remaining=saved.viewport.scrollTop-top-delta;
   if(remaining>1&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
    this.foldMotion=answer.animate([{paddingBlockStart:remaining+'px'},{paddingBlockStart:'0px'}],{
     duration:220,easing:'cubic-bezier(0.2, 0, 0.2, 1)',
@@ -811,13 +924,22 @@ class AnswerLayout extends Component<AnswerLayoutProps>{
 
 type TurnTranscriptProps={surfaceVisible:boolean;turn:ConversationTurn;run:AgentRun;requests:import('./types').PersistentInputRequest[];allRequests:import('./types').PersistentInputRequest[];deliveries:import('./types').InputDelivery[];nativePending:string[];onOpenInput(id:string):void;onToggle():void;paused:boolean;status:string;hidePrompt:boolean;language:string;openFile?(file:import('./types').DeliveredFile):void;openReference?(path:string):void;openChanges(changes:import('./types').TurnFileChanges):void};
 const TurnTranscript=memo(function TurnTranscript({surfaceVisible,turn,run,requests,allRequests,deliveries,nativePending,onOpenInput,onToggle,paused,status,hidePrompt,openFile,openReference,openChanges}:TurnTranscriptProps){
- const response=(message:ConversationTurn['user'],final:boolean)=><Message key={message.historyItemKey??message.id} data-answer-id={message.id} role="article" aria-label={t('助手消息')}><MessageContent><WeKnoraAnswer tools={final?turn.tools:[]} runId={run.id} answer={message.text}><MessageBody message={message} onFileLink={openReference}/></WeKnoraAnswer></MessageContent></Message>;
+ const response=(message:ConversationTurn['user'],final:boolean)=>{
+  const citationOnly=final&&isWeKnoraCitationEnvelope(message.text,turn.tools);
+  return <Message key={message.historyItemKey??message.id} data-answer-id={message.id} role="article" aria-label={t('助手消息')}><MessageContent>
+   {!citationOnly&&<MessageBody message={message} onFileLink={openReference}/>}
+   {final&&<RenderErrorBoundary fallback={<WeKnoraEvidenceUnavailable/>}>
+    <WeKnoraAnswer tools={turn.tools} runId={run.id} answer={message.text}/>
+   </RenderErrorBoundary>}
+  </MessageContent></Message>;
+ };
  return <>
   {turn.user.modelChange&&<div className="turn-duration">{t('已切换模型：')}{turn.user.modelChange}</div>}
   {!hidePrompt&&turn.user.taskEvent&&<div role="status" data-task-event={turn.user.id} className="my-3 flex flex-wrap items-center gap-2 text-sm">
     <EventBadge variant="secondary">{turn.user.taskEvent.source}</EventBadge>{turn.user.text}
   </div>}
-  {!hidePrompt&&!turn.user.taskEvent&&<UserMessage message={turn.user.formSubmissionId?undefined:turn.user} context={<SkillTags snapshots={turn.user.skills}/>} text={allRequests.some(r=>r.deliveryId&&r.deliveryId===turn.user.formSubmissionId)?t('已提交补充信息'):turn.user.text}/>}
+  {!hidePrompt&&turn.user.taskEvent&&<WorkspaceEvidence activity={turn.user.workspaceActivity}/>}
+  {!hidePrompt&&!turn.user.taskEvent&&<UserMessage message={turn.user.formSubmissionId?undefined:turn.user} context={<><SkillTags snapshots={turn.user.skills}/><WorkspaceEvidence activity={turn.user.workspaceActivity}/></>} text={allRequests.some(r=>r.deliveryId&&r.deliveryId===turn.user.formSubmissionId)?t('已提交补充信息'):turn.user.text}/>}
   <AnswerLayout turn={turn}>
    {[
     ...turn.messages.filter(message=>isConversationMessage(message)&&!isCompletedPlan(message,turn)&&message.id!==turn.final?.id).map(message=>message.role==='user'?<UserMessage key={message.historyItemKey??message.id} message={message} text={message.text}/>:response(message,false)),

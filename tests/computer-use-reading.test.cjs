@@ -315,6 +315,56 @@ test('reading scope reuses semantic selection and scrolling, while command click
    }finally{task.dispose();driver.observe=observe;driver.apply=apply;}
  });
 
+ await t.test('insufficient semantics expose only context and a single explicitly permitted preview',async()=>{
+   const {AppGrants}=require('../core/computer-use/app-grants.cjs');
+   const store=new AppGrants(directory),key=store.settingsKey({id:'reader',path:'/Applications/Reader.app',hash:'abc'});
+   const {capture,observe}=driver,config=ctx.config;
+   ctx.run.messages=[{id:'turn',role:'user',text:'使用 Reader 打开 Missing82'}];
+   driver.capture=async()=>({toPNG:()=>Buffer.from('full'),getSize:()=>({width:400,height:300}),toJPEG:()=>Buffer.from('preview')});
+   driver.observe=async()=>({elements:[{id:'1',label:'Library',action:'select',role:'AXRow'}]});
+   try{
+     for(const [capability,enabled] of [['supported',false],['unsupported',true],['supported',true]]){
+       ctx.config={model:'m',modelImageInputs:{m:capability}};
+       store.save(key,'Reader','本地聊天',undefined,false,enabled);
+       task=makeTask();
+       const {observation:view}=await task.call('computer_use_open_app',{app:'Reader'},signal);
+       const context=view.observedControls?.find(i=>i.label==='Library');
+       assert.equal(context?.observationOnly,true);
+       assert.equal(context.ref,undefined);
+       assert.equal(view.windowImageIndex!=null,enabled&&capability==='supported');
+       assert.equal((await call('observe')).windowImageIndex,undefined);
+       task.dispose();
+     }
+   }finally{driver.capture=capture;driver.observe=observe;ctx.config=config;store.save(key,'Reader','本地聊天');}
+ });
+
+ await t.test('new empty editor accepts generated lines once, exact readback returns observation only',async()=>{
+   const {observe,apply}=driver,before=window.name,count=approvals.length;
+   ctx.run.messages=[{id:'turn',role:'user',text:'打开 Reader，新建一个文字文档，写一段话'}];
+   window.focused=true;
+   window.name='Home';
+   const writes=[];
+   try{
+     driver.observe=async()=>window.name==='Home'
+       ?{elements:[{id:'1',role:'AXButton',label:'新建',action:'click'}]}
+       :{elements:[],document:{id:'7'}};
+     driver.apply=async op=>{
+       if(op.action==='click'){window.name='Untitled 1';return true;}
+       assert.equal(op.action,'writeDocument');
+       writes.push(op.value);
+       return {readings:[['甲','乙']]};
+     };
+     task=makeTask();
+     const {observation:view}=await task.call('computer_use_open_app',{app:'Reader'},signal);
+     const {observation:created}=await call('click',{ref:view.items.find(i=>i.label==='新建').ref});
+     const args={ref:created.document.ref,body:'甲\n乙'};
+     assert.equal((await call('writeDocument',args)).inputVerified,true);
+     await assert.rejects(call('writeDocument',args));
+     assert.deepEqual(writes,[args.body]);
+     assert.equal(approvals.length,count);
+   }finally{task.dispose();driver.observe=observe;driver.apply=apply;window.name=before;delete window.focused;}
+ });
+
  await t.test('candidate crops require a visual model and an image-enabled grant',async()=>{
    const {AppGrants}=require('../core/computer-use/app-grants.cjs');
    const store=new AppGrants(directory),key=store.settingsKey({id:'reader',path:'/Applications/Reader.app',hash:'abc'});

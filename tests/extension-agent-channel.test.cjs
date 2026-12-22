@@ -108,6 +108,23 @@ test('the compact capability view keeps every authorized ID and effect while omi
  }
 });
 
+test('operation lookup refreshes authorization and returns only the requested schema',async t=>{
+ let visible=true;
+ const op={id:'test.read',inputSchema:{type:'object',properties:{level:{type:'number'}}}};
+ const channel=await createAgentChannel({list:async()=>visible?[{id:'other'},op]:[],invoke:()=>assert.fail('no dispatch')});
+ t.after(()=>channel.close());
+ async function query(args){
+  const r=await fetch(channel.config.url,{method:'POST',headers:channel.config.http_headers,body:JSON.stringify({
+   jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'extension_list_operations',arguments:args}
+  })});
+  return JSON.parse((await r.json()).result.content[0].text);
+ }
+ assert.deepEqual(await query({operationId:op.id}),[op]);
+ assert.deepEqual(await query({operationId:'test.*'}),[]);
+ visible=false;
+ assert.deepEqual(await query({view:'full',operationId:op.id}),[]);
+});
+
 test('desktop candidate crops are MCP images alongside their scoped reference metadata',async t=>{
  const image={type:'image',mimeType:'image/png',data:'Y3JvcA=='};
  const observation={items:[{ref:'2.1',imageIndex:0}],candidateImages:[image]};

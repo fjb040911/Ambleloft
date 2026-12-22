@@ -1,0 +1,135 @@
+{
+  "specVersion": "1.0-draft",
+  "publisher": "demo",
+  "name": "review",
+  "version": "1.0.0",
+  "displayName": "工程评审助手",
+  "description": "查看你参与的工程评审摘要。",
+  "engines": {
+    "api": "1"
+  },
+  "main": "main.cjs",
+  "permissions": [],
+  "requiredCapabilities": {
+    "enterpriseDelegation": 1
+  },
+  "authentication": {
+    "managedResources": [
+      {
+        "id": "reviews",
+        "serviceId": "demo.review",
+        "contractMajor": 1,
+        "features": {
+          "base": [
+            "review.summary.read"
+          ]
+        }
+      }
+    ]
+  },
+  "contributes": {
+    "home": {
+      "title": "工程评审助手",
+      "webRoot": "web",
+      "entry": "index.html"
+    }
+  },
+  "operations": [
+    {
+      "id": "demo.review.connect",
+      "title": "申请访问",
+      "description": "申请访问，仅使用当前登录账号。",
+      "handler": "connect",
+      "effect": "read",
+      "exposeTo": [
+        "page"
+      ],
+      "projectScoped": false,
+      "enterprise": {
+        "resourceId": "reviews",
+        "action": "delegation.request",
+        "requires": [
+          "base"
+        ],
+        "interaction": "consent"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 180
+            }
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "demo.review.list",
+      "title": "读取工程评审服务",
+      "description": "读取工程评审服务，仅使用当前登录账号。",
+      "handler": "list",
+      "effect": "read",
+      "exposeTo": [
+        "page"
+      ],
+      "projectScoped": false,
+      "enterprise": {
+        "resourceId": "reviews",
+        "action": "reviews.list",
+        "requires": [
+          "base"
+        ],
+        "interaction": "none"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 180
+            }
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

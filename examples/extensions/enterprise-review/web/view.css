@@ -1,0 +1,49 @@
+body {
+  color-scheme: light dark;
+  font:
+    14px/1.6 -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    sans-serif;
+  color: light-dark(#243130, #eee);
+  background: light-dark(#fafafa, #191919);
+}
+main {
+  max-width: 740px;
+  margin: 7vh auto;
+  padding: 24px;
+}
+small {
+  color: light-dark(#6750a3, #8cd8c2);
+  font-weight: 600;
+}
+h1 {
+  letter-spacing: -0.4px;
+  font-size: 26px;
+  margin-bottom: 0;
+}
+p {
+  opacity: 0.72;
+}
+ul {
+  padding: 0;
+  margin: 30px 0;
+  list-style: none;
+}
+li {
+  padding: 20px 6px;
+  border-bottom: 1px solid #8884;
+  font-size: 15px;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+  padding: 8px 17px;
+  border: 0;
+  border-radius: 9px;
+  color: white;
+  background: #6750a3;
+}
+button:disabled {
+  opacity: 0.55;
+}

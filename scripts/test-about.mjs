@@ -16,7 +16,7 @@ try {
  await mkdir('test-results',{recursive:true});
  for(const language of ['zh-CN','en']) {
   await page.evaluate(async language=>{const state=await window.desktop.readWorkspace();await window.desktop.patchWorkspace({changes:[{kind:'settings',action:'patch',expectedRevision:state.settingsRevision??0,value:{language,theme:language==='en'?'dark':'light'}}]});},language);
-  const en=language==='en';await page.getByRole('button',{name:en?'About Ambleloft':'关于 Ambleloft',exact:true}).click();
+  const en=language==='en';await page.locator('[data-account-menu]').click();await page.getByRole('button',{name:en?'About Ambleloft':'关于 Ambleloft',exact:true}).click();
   const dialog=page.getByRole('dialog');await dialog.getByText('v'+info.version,{exact:false}).waitFor();
   assert.ok((await dialog.innerText()).includes(en?'Source build':'源码开发版'));
   assert.ok(!(await dialog.innerText()).includes('插件安装仍为规划'));

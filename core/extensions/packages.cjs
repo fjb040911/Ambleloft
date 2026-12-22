@@ -12,16 +12,27 @@ function runWorker(workerData){return new Promise((resolve,reject)=>{
 });}
 class PackageStore{
  constructor(directory,validator){this.root=path.join(directory,'extension-packages');this.validator=validator||path.join(__dirname,'manifest.cjs');}
+ bindServices(directory,pins){
+  if(this.registry)throw Error('Service registry already initialized');
+  this.registry=require('./service-binding.cjs').registrations(directory,pins);
+ }
  async validateValue(valueSchema,value,onInvalid){
   const result=await runWorker({validator:this.validator,valueSchema,value,explain:!!onInvalid});
   if(!result.valid&&result.message)onInvalid?.(result.message);
   return result.valid;
  }
  async initialize(){await fs.rm(path.join(this.root,'staging'),{recursive:true,force:true});}
+ async workspaceExpert(relativePath,choice){
+  const stage=path.join(this.root,'staging',randomUUID());
+  try{
+   return await runWorker({source:path.join(this.root,relativePath),mode:'directory',stage,
+    validator:this.validator,registry:this.registry,workspaceExpert:choice});
+  }finally{await fs.rm(stage,{recursive:true,force:true});}
+ }
  async prepare(source,mode='archive'){
   const stage=path.join(this.root,'staging',randomUUID());await fs.mkdir(stage,{recursive:true});
   try{
-   const result=await runWorker({source,mode,stage,validator:this.validator});
+   const result=await runWorker({source,mode,stage,registry:this.registry,validator:this.validator});
    const target=path.join(this.root,'revisions',result.id,result.digest);await fs.mkdir(path.dirname(target),{recursive:true});
    try{await fs.rename(stage,target);}catch(error){
     // Windows reports EPERM when renaming onto an existing revision directory.

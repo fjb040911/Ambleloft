@@ -79,7 +79,7 @@ test('project and standalone task titles fade within the space left by actions',
   const list=page.locator('.workspace-navigation [data-slot=sidebar-group]:visible');
   const short=list.locator('.tree-task').filter({hasText:'短标题'});
   const long=list.locator('.tree-task').filter({hasText:'长标题'});
-  const checkWidth=(row:typeof short)=>row.locator('.nav-title-text').evaluate(el=>el.getBoundingClientRect().width-el.parentElement!.clientWidth);
+  const checkWidth=(row:typeof short)=>row.locator('.nav-title-text').evaluate(el=>el.scrollWidth-el.parentElement!.clientWidth);
   await short.hover();
   expect(await checkWidth(short)).toBeLessThan(0);
   const rows=group==='项目'?[list.locator('.project-tree-row'),long]:[long];

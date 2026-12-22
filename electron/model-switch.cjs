@@ -15,6 +15,7 @@ function confirmCrossing(run,config,input,force=false){
 async function switchModel(input){
  validate(input);
  const run=this.runs.find(r=>r.id===input.runId);if(!run)throw Error('任务不存在');
+ if(run.workspaceExpert?.source==='workforce')throw Error('专家任务的模型已固定，请新建任务切换模型。');
  const queued=[...this.contexts.values()].find(c=>c.run===run&&!c.done&&!c.cancelled);
  if(!queued)throw Error('本轮已结束，请为下一轮选择模型');
  if(queued.switchingProviderId)throw Error('执行设置正在切换，请等待结果');
@@ -29,6 +30,7 @@ async function switchModel(input){
   if(run.collaboration)await this.spaces?.authorizeRun(run);
   if(!queued.launched&&!queued.done&&!queued.cancelled&&(queued.run.queued||queued.observer||queued.routingInitialMessage)){
    require('./worker-admission.cjs').abandonObservation(queued);
+   if(queued.providerProject)config.analysisOnly=true;
    if(queued.remoteProject)config.remoteOnly=true;
    const record={id:randomUUID(),turnKey:queued.turnKey,requested:choice(config),previous,state:'configured',effective:null,startedAt:new Date().toISOString()};
    queued.pendingModelConfig=config;queued.pendingModelChange=record;this.conversation.stop(queued);delete queued.conversationAbort;queued.config=config;queued.usingProviderId=config.id;delete run.followDefaultProvider;run.modelChange=record;
@@ -41,6 +43,7 @@ async function switchModel(input){
   requested:choice(config),previous,
   reconnect:async(context,check,timeoutMs)=>{
    const deadline=Date.now()+timeoutMs;
+   if(context.providerProject)config.analysisOnly=true;
    if(context.remoteProject)config.remoteOnly=true;
    const executable=await findCodex(config.executable);check();
    const home=context.rpcLocation?.home||await prepareEngineHome(this.directory),cwd=context.rpcLocation?.cwd||run.cwd;

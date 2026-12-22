@@ -7,6 +7,38 @@ from unittest.mock import Mock, AsyncMock
 
 
 class PopupTest(unittest.TestCase):
+    def test_document_pattern_requires_focused_empty_writable_document(self):
+        from unittest.mock import patch
+        source = Path(__file__).resolve().parents[1] / "core/computer-use/native/windows_mcp_host.py"
+        methods = [n for n in ast.parse(source.read_text(encoding="utf8")).body
+                   if getattr(n, "name", "") in ("document_pattern", "require")]
+        focus = (87, 42, 1, (1, 2))
+        client = Mock()
+        element = client.instance.return_value.IUIAutomation.GetFocusedElement.return_value
+        element.GetRuntimeId.return_value = [1, 2]
+        element.CurrentHasKeyboardFocus = element.CurrentIsEnabled = True
+        element.CurrentIsPassword = element.CurrentIsOffscreen = False
+        element.CurrentControlType, element.CurrentProcessId = 50030, 42
+        value = element.GetCurrentPattern.return_value.QueryInterface.return_value
+        value.CurrentValue, value.CurrentIsReadOnly = "", False
+        env = dict(keyboard_target=lambda *_: focus, _AutomationClient=client)
+        exec(compile(ast.Module(body=methods, type_ignores=[]), str(source), "exec"), env)
+        with patch.dict("sys.modules", {"comtypes.gen.UIAutomationClient": Mock()}):
+            inspect = env["document_pattern"]
+            self.assertIs(inspect({}, (), focus), value)
+            for obj, key, changed in [
+                (element, "CurrentControlType", 50004), (element, "CurrentProcessId", 43),
+                (element, "CurrentHasKeyboardFocus", False), (element, "CurrentIsPassword", True),
+                (element, "CurrentIsOffscreen", True), (element, "CurrentIsEnabled", False),
+                (value, "CurrentIsReadOnly", True), (value, "CurrentValue", "existing"),
+            ]:
+                with patch.object(obj, key, changed), self.assertRaises(ValueError):
+                    inspect({}, (), focus)
+            element.GetRuntimeId.return_value = [1, 3]
+            with self.assertRaises(ValueError):
+                inspect({}, (), focus)
+            value.SetValue.assert_not_called()
+
     def test_only_known_wrapped_desktop_errors_are_classified(self):
         source = Path(__file__).resolve().parents[1] / "core/computer-use/native/windows_mcp_host.py"
         node = next(n for n in ast.parse(source.read_text(encoding="utf8")).body

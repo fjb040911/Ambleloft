@@ -2,7 +2,7 @@ import {Button} from './components/ui/button';
 import {Alert, AlertDescription} from './components/ui/alert';
 import ChatDisclosure from './ChatDisclosure';
 import {useState} from 'react';
-import {PanelRight,Maximize2,Minimize2} from 'lucide-react';
+import {PanelRightClose,Maximize2,Minimize2} from 'lucide-react';
 import FileTypeIcon from './FileTypeIcon';
 import {t} from './i18n';
 import type {TurnFileChanges} from './types';
@@ -10,8 +10,8 @@ import './file-changes.css';
 export default function FileChangesPanel({changes,close}:{changes:TurnFileChanges;close():void}){
  const [full,setFull]=useState(false);
  const additions=changes.files.reduce((sum,file)=>sum+(file.additions||0),0),deletions=changes.files.reduce((sum,file)=>sum+(file.deletions||0),0);
- return <aside className={`changes-panel${full?' expanded':''}`} aria-label={t('本轮文件变更')}>
-  <header><strong>{t('本轮文件变更')}</strong><Button size="icon-sm" variant="ghost" aria-label={t(full?'还原面板':'展开面板')} onClick={()=>setFull(!full)}>{full?<Minimize2 size={18}/>:<Maximize2 size={18}/>}</Button><Button size="icon-sm" variant="ghost" aria-label={t('关闭变更面板')} onClick={close}><PanelRight size={20}/></Button></header>
+ return <aside className={`changes-panel${full?' expanded':''}`} aria-label={t('本轮文件变更')} onKeyDown={event=>{if(event.key==='Escape')full?setFull(false):close();}}>
+  <header><strong>{t('本轮文件变更')}</strong><Button size="icon-sm" variant="ghost" aria-label={t(full?'还原面板':'展开面板')} onClick={()=>setFull(!full)}>{full?<Minimize2 size={18}/>:<Maximize2 size={18}/>}</Button><Button size="icon-sm" variant="ghost" aria-label={t('关闭变更面板')} onClick={close}><PanelRightClose size={18}/></Button></header>
   <div className="changes-scroll"><p>{changes.files.length} {t('个文件')} <span className="diff-added">+{additions}</span> <span className="diff-deleted">−{deletions}</span></p>
    <p className="fine-print">{t('仅展示本轮有写入记录的文件，差异基于执行前后的内容对比。同一文件的并发编辑可能包含在内。')}</p>
    {changes.notice&&<Alert role="status"><AlertDescription>{t(changes.notice)}</AlertDescription></Alert>}

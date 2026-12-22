@@ -47,9 +47,24 @@ test('cancelled connection, save and browse responses cannot move the editor or 
  await page.evaluate(()=>(window as any).__mode='slow-save');await page.getByRole('button',{name:'保存并连接',exact:true}).click();await page.getByRole('button',{name:'取消等待',exact:true}).click();await page.getByRole('button',{name:'返回',exact:true}).click();await page.evaluate(()=>(window as any).__resolve());await expect(page.getByLabel('已保存的连接')).toBeVisible();expect(await page.evaluate(()=>(window as any).__calls.connect)).toEqual(['build']);
  await page.evaluate(()=>(window as any).__mode='normal');await page.getByRole('button',{name:'连接服务器',exact:true}).click();await page.evaluate(()=>(window as any).__mode='slow-browse');await page.getByRole('button',{name:'浏览远端目录',exact:true}).click();await page.getByRole('button',{name:'取消等待',exact:true}).click();await page.getByLabel('工作目录',{exact:true}).fill('/other');await page.evaluate(()=>(window as any).__resolve());await expect(page.getByLabel('远端文件夹')).toHaveCount(0);await expect(page.getByLabel('工作目录',{exact:true})).toHaveValue('/other');expect(await page.evaluate(()=>(window as any).__calls.disconnect)).toEqual([]);
 });
-test('narrow dark connection editor keeps its primary action visible and validates the advanced port',async({page})=>{
- await setup(page);await page.setViewportSize({width:600,height:720});await page.evaluate(()=>document.documentElement.dataset.theme='dark');await newConnection(page);await page.getByText('高级设置',{exact:true}).click();await page.getByLabel('端口',{exact:true}).fill('0');await expect(page.getByRole('button',{name:'保存并连接',exact:true})).toBeDisabled();await page.getByLabel('端口',{exact:true}).fill('22');
- await page.screenshot({path:'test-results/ssh-project-new-dark.png'});const button=await page.getByRole('button',{name:'保存并连接',exact:true}).boundingBox();expect(button!.y+button!.height).toBeLessThan(720);expect(await page.getByRole('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+test('narrow dark connection editor keeps its primary action visible and shows and saves the SSH port',async({page})=>{
+ await setup(page);await page.setViewportSize({width:600,height:720});await page.evaluate(()=>document.documentElement.dataset.theme='dark');await newConnection(page);
+ const port=page.getByLabel('端口',{exact:true});
+ const save=page.getByRole('button',{name:'保存并连接',exact:true});
+ await expect(port).toBeVisible();
+ await expect(port).toHaveValue('22');
+ for(const value of ['0','65536','1.5','']){
+  await port.fill(value);
+  await expect(save).toBeDisabled();
+ }
+ await expect(port).toHaveValue('');
+ await port.fill('2222');
+ await page.screenshot({path:'test-results/ssh-project-new-dark.png',animations:'disabled'});const button=await page.getByRole('button',{name:'保存并连接',exact:true}).boundingBox();expect(button!.y+button!.height).toBeLessThan(720);expect(await page.getByRole('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+ await save.click();
+ await expect(page.locator('.project-connection-summary')).toContainText('new.example.test:2222');
+ expect(await page.evaluate(()=>(window as any).__calls.save[0].port)).toBe(2222);
+ await page.getByRole('button',{name:'修改连接 / 重新认证'}).click();
+ await expect(port).toHaveValue('2222');
 });
 test('empty connection list offers a clear entry and private-key authentication remains available',async({page})=>{
  await setup(page);await page.getByRole('radio',{name:/本地项目/}).check();await page.evaluate(()=>(window as any).desktop.ssh.list=async()=>[]);await page.getByRole('radio',{name:/SSH 远端项目/}).check();await expect(page.getByText('还没有保存的连接。添加服务器后，可在多个项目中复用。')).toBeVisible();await expect(page.getByLabel('主机 / IP')).toHaveCount(0);

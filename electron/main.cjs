@@ -18,7 +18,7 @@ const updateTest = require('../package.json').ambleloftUpdateTest === true;
 app.setName(updateTest ? 'Ambleloft Update Test' : 'Ambleloft');
 // Keep the legacy profile path so renaming the product preserves sessions and encrypted credentials.
 // Keep Electron's explicit test/profile switch usable.
-if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), updateTest ? 'Ambleloft Update Test' : require('../package.json').ambleloftLocalCandidate === true ? 'Ambleloft Local Candidate' : 'Atelier'));
+if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', path.join(app.getPath('appData'), require('../package.json').ambleloftSite?.version===2 ? 'Ambleloft Trial '+require('../package.json').ambleloftSite.site : require('../package.json').ambleloftSite ? 'Ambleloft Managed Local' : updateTest ? 'Ambleloft Update Test' : require('../package.json').ambleloftLocalCandidate === true ? 'Ambleloft Local Candidate' : 'Atelier'));
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 let pageHost;let taskApps;let profileId;let terminals;let ssh;
@@ -214,8 +214,10 @@ app.whenReady().then(async () => {
   services.messages.publish=()=>windows.broadcast(profileId,'messages:event');
   services.messages.notify=message=>{
     if(!Notification.isSupported())return;
-    const notification=new Notification({title:message.title,body:message.body});
-    notification.on('click',()=>{const target=windows.focused();if(!target)return;if(target.isMinimized())target.restore();target.show();target.focus();target.webContents.send('menu:command','messages');});
+    const notification=new Notification(message.taskTarget
+      ?{title:'Ambleloft',body:message.severity==='error'?'任务执行失败，点击查看详情。':message.businessState==='pending'?'有任务需要确认。':'任务有新结果，点击查看。'}
+      :{title:message.title,body:message.body});
+    notification.on('click',()=>{const target=windows.focused();if(!target)return;if(target.isMinimized())target.restore();target.show();target.focus();target.webContents.send('menu:command',message.taskTarget?'task-notice:'+message.id:'messages');});
     notification.on('failed',()=>{});
     notification.show();
   };
@@ -239,6 +241,19 @@ app.whenReady().then(async () => {
   services.extensions.attachHosts(extensionHosts);await services.automation.initialize();extensionServiceForShutdown=services.extensions;
   const {PageHost}=require('./extensions/page-host.cjs');
   pageHost=new PageHost({electron:require('electron'),registry:windows,service:services.extensions,workspace:store,locale:app.getLocale(),external:async(owner,url)=>{try{const target=new URL(url);if(!['https:','http:'].includes(target.protocol)||target.username||target.password)return;const answer=await hostDialog('showMessageBox',owner,{type:'question',message:'在系统浏览器打开链接？',detail:target.href,buttons:['取消','打开'],defaultId:0,cancelId:0});if(answer.response===1)await shell.openExternal(target.href);}catch{}}});
+  ipcMain.handle('enterprise:snapshot',event=>{authorize(event);return services.extensions.enterprise?.snapshot()??null;});
+  const siteDirectory=app.commandLine.getSwitchValue('enterprise-site')
+  if(!app.isPackaged&&app.commandLine.hasSwitch('user-data-dir')&&(siteDirectory||app.commandLine.hasSwitch('enterprise-demo'))){
+    const remote=siteDirectory?require('../core/auth/enterprise/site.cjs').openSite({directory:siteDirectory,database,
+      encryption:services.extensions.options.encryption,openBrowser:url=>shell.openExternal(url)}):null
+    const enterprise=await require('./enterprise-demo.cjs').install({service:services.extensions,database,windows,profileId,pageHost,ipcMain,authorize,remote,examples:!app.commandLine.hasSwitch('enterprise-no-examples')});
+    app.once('will-quit',()=>enterprise.close());
+  } else {
+    const account=require('./host-account.cjs').installHostAccount({
+      service:services.extensions, windows, profileId, pageHost, ipcMain, authorize, openBrowser:url=>shell.openExternal(url),
+    });
+    app.once('will-quit',()=>account.close());
+  }
   const {OperationRouter}=require('../core/extensions/operations.cjs');
   const easyeda=new (require('./extensions/easyeda-bridge.cjs').EasyedaBridge)(dataRoot,(url,options)=>require('electron').net.fetch(url,options));
   app.once('will-quit',()=>easyeda.stop());
@@ -267,6 +282,7 @@ app.whenReady().then(async () => {
   });
   runtime.taskAppHistory=run=>require('./active-history.cjs').records(run,'taskApps',{reverse:true});
   const taskEvents=new (require('../core/extensions/task-events.cjs').TaskEvents)({runtime,router:operationRouter,database});
+  taskEvents.messages=services.messages;
   operationRouter.taskEvents=taskEvents;
   services.messages.router=operationRouter;
   ipcMain.handle('messages:execute',(event,input)=>services.messages.execute(input,authorize(event)));
@@ -284,15 +300,18 @@ app.whenReady().then(async () => {
   taskApps=new McpApps({service:services.extensions,router:operationRouter,runtime,openHome:(owner,binding)=>pageHost.prepareHome(owner,binding),locale:()=>services.extensions.options.locale,theme:()=>nativeTheme.shouldUseDarkColors?'dark':'light'});runtime.mcpApps=taskApps;
   protocol.handle('amble-app',request=>taskApps.document(request.url));
   ipcMain.handle('task-app:open',(event,input)=>taskApps.open(authorize(event),input));
-  ipcMain.handle('task-app:close',(event,input)=>taskApps.close(authorize(event),input.sessionId));
+  ipcMain.handle('task-app:close',(event,input)=>taskApps.release(authorize(event),input.sessionId));
   ipcMain.handle('task-app:rpc',(event,input)=>taskApps.rpc(authorize(event),input.sessionId,input.message));
   services.extensions.options.invalidatePages=id=>{operationRouter.invalidate(id);pageHost.invalidate(id);taskApps.invalidate(id);};
   services.extensions.options.pageChanged=async(id,action)=>{
+    const enterprise=services.extensions.enterprise;
+    if(enterprise?.pins[id]){enterprise.invalidate(id);enterprise.publish(id);}
     if(id==='amble.easyeda'&&(['commit','remove'].includes(action)||action==='enable'&&!services.extensions.items.find(item=>item.id===id)?.enabled))easyeda.stop();
     if(catalogService?.updates && ['commit','remove'].includes(action))await catalogService.updates.notify(id,null).catch(()=>{});operationRouter.invalidate(id);pageHost.changed(id,action);taskApps.invalidate(id);if(['commit','remove'].includes(action)||action==='enable'&&!services.extensions.items.find(item=>item.id===id)?.enabled)await inputRequests.invalidateOrigin('extension:'+id);};
   services.extensions.options.publish=()=>windows.broadcast(profileId,'extensions:event');
   terminals = new (require('./terminal.cjs').TerminalService)({onExit:(owner,session)=>{if(!owner.window.isDestroyed())owner.window.webContents.send('terminal:exit',session);},spawnRemote:(context,size)=>ssh.pty(context.connectionId,context.cwd,size,context.environment),resolveContext:async input=>{
     const project = input.projectId ? (await store.read()).projects.find(p=>p.id===input.projectId) : null;
+    if(project?.type==='extension')throw Error('扩展项目不提供终端');
     if(input.projectId&&!project)throw Error('项目不存在');
     const run = input.runId ? runtime.runs.find(r=>r.id===input.runId) : null;
     if(input.runId&&(!run||(run.projectId||'')!==(input.projectId||'')))throw Error('任务与项目不匹配');
@@ -306,12 +325,15 @@ app.whenReady().then(async () => {
     return {projectId:project?.id||'',runId:run?.id,cwd};
   }});
   ipcMain.handle('terminal:focus',(event,input)=>{const owner=authorize(event);owner.terminalFocused=input?.active===true;if(!owner.terminalFocused)owner.window.webContents.setIgnoreMenuShortcuts(false);});
-  ipcMain.handle('terminal:profiles',async(event,input)=>{authorize(event);const project=(await store.read()).projects.find(p=>p.id===input?.projectId);return project?.type==='ssh'?[{id:'remote-login',name:'远端登录 Shell'}]:terminals.profiles.map(({id,name})=>({id,name}));});
+  ipcMain.handle('terminal:profiles',async(event,input)=>{authorize(event);const project=(await store.read()).projects.find(p=>p.id===input?.projectId);return project?.type==='extension'?[]:project?.type==='ssh'?[{id:'remote-login',name:'远端登录 Shell'}]:terminals.profiles.map(({id,name})=>({id,name}));});
   for(const action of ['list','create','attach','detach','read','write','resize','clear','close'])ipcMain.handle('terminal:'+action,(event,input)=>terminals[action](authorize(event),input));
   ipcMain.handle('window:menu',event=>{const owner=authorize(event);if(process.platform==='win32')Menu.getApplicationMenu()?.popup({window:owner.window,x:12,y:38});});
   ipcMain.handle('window:chrome',(event,input)=>{const owner=authorize(event);if(process.platform!=='win32')return;if(!/^#[0-9a-f]{6}$/i.test(input?.color)||!/^#[0-9a-f]{6}$/i.test(input?.symbolColor))throw new Error('Invalid chrome colors');owner.window.setTitleBarOverlay({color:input.color,symbolColor:input.symbolColor,height:38});});
   ipcMain.handle('window:new',event=>{authorize(event);createWindow();return true;});
   ipcMain.handle('extensions:development',(event,input)=>pageHost.configureDevelopment(event,input,async(owner,origin)=>(await hostDialog('showMessageBox',owner,{type:'warning',message:'允许本地开发页面访问此扩展的页面桥？',detail:origin+'\n只在本次应用会话中启用，请确保该端口由你控制。',buttons:['取消','允许'],defaultId:0,cancelId:0})).response===1));
+  ipcMain.handle('extension-page:workspace',(event,input)=>require('../core/extensions/workspace.cjs').workspaceRequest({
+    service:services.extensions,router:operationRouter,workspace:store,workforce:workforceService,owner:authorize(event)
+  },input));
   ipcMain.handle('extension-page:projectContext',(event,input)=>require('../core/extensions/project-context.cjs').projectContext({
     service:services.extensions,router:operationRouter,runtime,workspace:store,taskApps,pageHost,owner:authorize(event)
   },input));
@@ -340,6 +362,9 @@ app.whenReady().then(async () => {
   let catalogSources = [], catalogSourceError;
   try { catalogSources = await loadSources(); } catch { catalogSourceError = 'STORE_INVALID_SOURCE_FILE'; }
   catalogService = new CatalogStore({directory: app.getPath('userData'), database, skills, extensions: services.extensions, sources: catalogSources, publish: () => windows.broadcast(profileId, 'catalog-store:event')});
+  const address = await require('../core/catalog-store/address.cjs').storeAddress(catalogService);
+  ipcMain.handle('catalog-store:getAddress', event => { authorize(event); return address.read(); });
+  ipcMain.handle('catalog-store:setAddress', (event, value) => { authorize(event); return address.save(value); });
   await catalogService.initialize();
   const {ExtensionUpdates}=require('../core/catalog-store/extension-updates.cjs');
   const updates=new ExtensionUpdates(catalogService,require('../core/catalog-store/service.cjs').download,()=>services.messages.publish());
@@ -462,7 +487,16 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('extensions:command',(event,id)=>{const owner=authorize(event);return extensionService().execute(id,pageHost.contexts.get(owner.id)?.projectId);});
 
-  for (const action of ['list','listSystem','detail','readFile','update','remove']) ipcMain.handle('skills:'+action,async(event,input)=>{authorize(event);const result=await skills[action](input);if(['update','remove'].includes(action))await inputRequests.invalidateOrigin('skill:'+(typeof input==='string'?input:input.id));return result;});
+  ipcMain.handle('skills:createProjectSkill',async(event,input)=>{
+    authorize(event);
+    const result=await skills.createProjectSkill(input);
+    windows.broadcast(profileId,'skills:event');windows.broadcast(profileId,'workforce:event');
+    return result;
+  });
+  for (const action of ['list','listSystem','detail','readFile','update','remove']) ipcMain.handle('skills:'+action,async(event,input)=>{authorize(event);const result=await skills[action](input);if(['update','remove'].includes(action)){
+    await inputRequests.invalidateOrigin('skill:'+(typeof input==='string'?input:input.id));
+    windows.broadcast(profileId,'skills:event');windows.broadcast(profileId,'workforce:event');
+  }return result;});
   runtime.installSkill=async(input,owner,signal)=>{
     const spec=require('./skill-repository.cjs').validate(input);
     if(!owner?.window||owner.window.isDestroyed())throw Error('请在当前窗口重新发起安装');
@@ -549,7 +583,7 @@ app.whenReady().then(async () => {
     await require('node:fs/promises').writeFile(result.filePath,JSON.stringify(report,null,2)+'\n',{mode:0o600});
     return {saved:true};
   });
-  ipcMain.handle('project:open', async (event, id) => { authorize(event); const project = (await store.read()).projects.find(item => item.id === id); if (!project) throw new Error('项目不存在');if(project.type==='ssh')throw Error('请通过项目文件面板浏览远端目录'); const error = await shell.openPath(project.path); if (error) throw new Error(error); });
+  ipcMain.handle('project:open', async (event, id) => { authorize(event); const project = (await store.read()).projects.find(item => item.id === id); if (!project) throw new Error('项目不存在');if(project.type==='extension')throw Error('扩展项目没有本地目录');if(project.type==='ssh')throw Error('请通过项目文件面板浏览远端目录'); const error = await shell.openPath(project.path); if (error) throw new Error(error); });
   ipcMain.handle('agent:tool-text',(event,input)=>{
     authorize(event);checkRuntime();
     const run=runtime.runs.find(r=>r.id===input?.id);
@@ -837,7 +871,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('workspace:patch',async(event,input)=>{
     authorize(event);
     const projects=(await store.read()).projects;
-    for(const change of input?.changes||[]){const before=projects.find(p=>p.id===change.id);if(change.kind==='project'&&change.action==='put'&&before&&!sameTarget(before,change.value)&&[...terminals.sessions.values()].some(s=>s.projectId===change.id&&!s.exited))throw Error('请先关闭此项目的终端，再修改工作环境');}
+    for(const change of input?.changes||[]){const before=projects.find(p=>p.id===change.id);if(change.kind==='project'&&(before?.type==='extension'||change.value?.type==='extension'))throw Error('扩展项目由提供方管理');if(change.kind==='project'&&change.action==='put'&&before&&!sameTarget(before,change.value)&&[...terminals.sessions.values()].some(s=>s.projectId===change.id&&!s.exited))throw Error('请先关闭此项目的终端，再修改工作环境');}
     return publishWorkspace(await runtime.patchWorkspace(input));
   });
   ipcMain.handle('attachments:import',async(event,items)=>{authorize(event);return require('./pasted-attachments.cjs').importPastedAttachments(items,path.join(app.getPath('userData'),'attachments','pasted'));});

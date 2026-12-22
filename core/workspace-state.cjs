@@ -5,9 +5,18 @@ const fail = (code, message) => { const error = new Error(`${code}: ${message}`)
 const text = (v, max, empty = false) => typeof v === 'string' && v.length <= max && (empty || v.trim().length > 0);
 function validateRecord(kind, value) {
   if (!value || !text(value.id, 120) || !text(value.title ?? value.name, 120) || !text(value.createdAt, 100, true)) fail('INVALID_ARGUMENT', 'Invalid resource');
-  const allowed = kind === 'project' ? ['id','name','path','description','createdAt','revision','type','connectionId','environment'] : ['id','title','prompt','modelId','projectId','status','createdAt','archivedAt','attachments','selectedSkillIds','revision','conversationId','employeeId','employeeName'];
+  const allowed = kind === 'project' ? ['id','name','path','description','createdAt','revision','type','connectionId','environment','provider'] : ['id','title','prompt','modelId','projectId','status','createdAt','archivedAt','attachments','selectedSkillIds','revision','conversationId','employeeId','employeeName','workspaceExpert','workspaceInput'];
   if (Object.keys(value).some(k => !allowed.includes(k))) fail('INVALID_ARGUMENT', 'Unknown resource field');
   if (kind === 'project') {
+    if(value.type==='extension'){
+      const p=value.provider;
+      if(value.path!==''||!p||Object.keys(p).sort().join()!=='extensionId,externalProjectId,scope'||
+         !Object.values(p).every(v=>text(v,160))||value.id!==require('./extensions/workspace.cjs').identity(p)||
+         value.environment!==undefined||value.connectionId!==undefined||value.description!==undefined)
+        fail('INVALID_ARGUMENT','Invalid provider identity');
+      return;
+    }
+    if(value.provider!==undefined||value.id.startsWith('ext-project-'))fail('INVALID_ARGUMENT','Reserved project identity');
     if (!text(value.path, 4096) || value.description !== undefined && !text(value.description, 10000, true)) fail('INVALID_ARGUMENT', 'Invalid project');
     if(value.type!==undefined&&!['local','ssh'].includes(value.type))fail('INVALID_ARGUMENT','Invalid project type');
     if(value.type==='ssh'&&(!text(value.connectionId,120)||!value.path.startsWith('/')||value.path.includes('\0')))fail('INVALID_ARGUMENT','Invalid SSH project');
@@ -17,6 +26,9 @@ function validateRecord(kind, value) {
   } else {
     if (!text(value.prompt, 20000, true) || !text(value.modelId, 200, true) || value.status !== 'draft' || !(value.projectId === null || text(value.projectId, 120))) fail('INVALID_ARGUMENT', 'Invalid draft');
     if (value.archivedAt != null && !text(value.archivedAt, 100)) fail('INVALID_ARGUMENT', 'Invalid archive time');
+    if(value.workspaceInput!==undefined&&!require('./extensions/workspace-composer.cjs').valid(value.workspaceInput,value.projectId))fail('INVALID_ARGUMENT','Invalid workspace selection');
+    if(value.workspaceExpert!==undefined&&(!require('./extensions/workspace-expert.cjs').validChoice(value.workspaceExpert,value.projectId)||value.employeeId||value.selectedSkillIds?.length))
+      fail('INVALID_ARGUMENT','Invalid workspace expert');
     if(value.employeeId!==undefined&&!text(value.employeeId,120)||value.employeeName!==undefined&&!text(value.employeeName,80))fail('INVALID_ARGUMENT','Invalid draft expert');
     if (value.attachments !== undefined && (!Array.isArray(value.attachments) || value.attachments.length > 50 ||
       value.attachments.some(file => !file || !text(file.name, 4096) || !text(file.path, 4096) || !require('node:path').isAbsolute(file.path)))) fail('INVALID_ARGUMENT', 'Invalid attachments');
