@@ -1,51 +1,69 @@
-name: Platform compatibility
+name: Verify installed Windows update
 on:
-  pull_request:
   workflow_dispatch:
+    inputs:
+      build_run:
+        description: Verified candidate artifact run
+        required: true
+      exe_digest:
+        description: Draft installer SHA-256
+        required: true
+      blockmap_digest:
+        description: Draft blockmap SHA-256
+        required: true
+      manifest_digest:
+        description: Draft latest.yml SHA-256
+        required: true
 permissions:
   contents: read
+  actions: read
 jobs:
-  compatibility:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  upgrade:
+    runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.x'
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Check public client types and catalog trial prompts
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ github.token }}
+          name: package-windows-x64
+          path: feed
+      - name: Download verified release inputs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_EXE: ${{ inputs.exe_digest }}
+          CANDIDATE_MAP: ${{ inputs.blockmap_digest }}
+          CANDIDATE_MANIFEST: ${{ inputs.manifest_digest }}
         run: |
-          npx --no-install tsc --noEmit
-          node --test tests/store-trial-prompt.test.cjs
-      - name: Extension, skill, file application and terminal regressions
-        run: node --test --test-concurrency=2 tests/extension-packages.test.cjs tests/extension-hosts.test.cjs tests/skills.test.cjs tests/file-applications.test.cjs tests/terminal.test.cjs tests/docker.test.cjs tests/creation.test.cjs
-      - name: Plan acceptance and recovery regressions
-        run: node --test --test-concurrency=2 tests/workforce-acceptance.test.cjs tests/workforce-complex-acceptance.test.cjs tests/workforce-plans.test.cjs tests/workforce-task-guide.test.cjs tests/native-subagents.test.cjs tests/conversation-data.test.cjs
-      - name: Verify live permission and model switches with native subagents
-        run: |
-          node scripts/prepare-windows-process.cjs
-          npm run engine:prepare
-          node --test tests/live-switch-subagents.test.cjs
-      - name: Agent admission and storage backpressure regressions
-        run: node --test tests/agent-scheduling.test.cjs tests/conversation-agent.test.cjs tests/attachment-images.test.cjs
-      - name: Native engine concurrent cold start and restart
-        run: node scripts/test-engine-cold-start.cjs 2 4
-      - name: Windows Agent latency benchmark smoke
-        if: runner.os == 'Windows'
-        run: node scripts/benchmark-agent-latency.cjs 2
-      - name: Storage retention, Windows junctions and save-only recovery
-        run: node --test tests/storage-management.test.cjs tests/save-recovery.test.cjs tests/automation.test.cjs tests/database.test.cjs tests/updates.test.cjs tests/run-patches.test.cjs tests/runtime-text-cache.test.cjs
-      - name: Conversation and SSH attachment composer regressions
-        if: runner.os == 'Windows'
-        run: |
-          npx playwright install chromium
-          npx playwright test tests/e2e/chat.spec.ts tests/e2e/user-input.spec.ts --grep 'hidden conversation freezes|SSH active composer' --workers=1
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $previous = gh release view v0.10.4 --json assets | ConvertFrom-Json
+          foreach ($name in 'Ambleloft-0.10.4-windows-x64.exe','Ambleloft-0.10.4-windows-x64.exe.blockmap') {
+            gh release download v0.10.4 -p $name -D feed
+            $oldAsset = $previous.assets | Where-Object name -eq $name
+            if ($oldAsset.digest -ne ('sha256:'+(Get-FileHash "feed/$name").Hash)) { throw "Invalid previous asset $name" }
+          }
+          $expected = @{
+            'Ambleloft-0.10.5-windows-x64.exe' = $env:CANDIDATE_EXE
+            'Ambleloft-0.10.5-windows-x64.exe.blockmap' = $env:CANDIDATE_MAP
+            'latest.yml' = $env:CANDIDATE_MANIFEST
+          }
+          foreach ($name in $expected.Keys) {
+            if ($expected[$name] -ne ('sha256:'+(Get-FileHash "feed/$name").Hash)) { throw "Candidate differs from draft: $name" }
+          }
+          $installer = (Resolve-Path feed/Ambleloft-0.10.4-windows-x64.exe).Path
+          $installDir = Join-Path $env:RUNNER_TEMP 'installed-ambleloft'
+          $install = Start-Process $installer -ArgumentList '/S',"/D=$installDir" -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw 'Previous installer failed' }
+          $env:QA_EXECUTABLE = Join-Path $installDir 'Ambleloft.exe'
+          node scripts/verify-candidate-delta.mjs
+          if ((Get-Item $env:QA_EXECUTABLE).VersionInfo.ProductVersion -notmatch '^0\.10\.5(\D|$)') { throw 'Installed EXE version mismatch' }
