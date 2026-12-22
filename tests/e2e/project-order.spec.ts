@@ -42,20 +42,6 @@ test('create, drag and move projects while preserving task groups and saved posi
  const verifyDrop=async(source:string,target:string,side:'before'|'after',order:string[])=>{
   const group=project(source);
   const panelLocator=group.locator('.project-drag-reveal');
-  await panelLocator.evaluate(panel=>{
-   panel.removeAttribute('data-test-samples');
-   panel.addEventListener('transitionstart',()=>{
-    const rows=Array.from(document.querySelectorAll('.project-tree'));
-    const next=rows[rows.indexOf(panel.closest('.project-tree')!)+1];
-    const samples:{height:number;nextTop:number}[]=[];
-    function sample(){
-     samples.push({height:panel.clientHeight,nextTop:next.getBoundingClientRect().top});
-     if(panel.getAnimations().length)requestAnimationFrame(sample);
-     else panel.setAttribute('data-test-samples',JSON.stringify(samples));
-    }
-    sample();
-   },{once:true});
-  });
   await group.locator('.tree-toggle').hover();
   await page.mouse.down();
   const grip=(await group.locator('.tree-toggle').boundingBox())!;
@@ -67,10 +53,36 @@ test('create, drag and move projects while preserving task groups and saved posi
   const marker=page.locator('.project-tree[data-drop-side]');
   await expect(marker).toHaveCount(1);
   await expect(marker).toHaveCSS('transform',/matrix\(1, 0, 0, 1, 0, (5|-5)\)/);
+  await expect(panelLocator).toHaveAttribute('data-folded','true');
+  await expect(panelLocator).toHaveCSS('grid-template-rows','0px');
+  const sampling=await panelLocator.evaluateHandle(panel=>({
+   result:new Promise<{height:number;nextTop:number}[]>((resolve,reject)=>{
+    const observer=new MutationObserver(()=>{
+     if(panel.hasAttribute('data-folded'))return;
+     observer.disconnect();
+     // Resolve the real CSS transition before a deferred frame can finish it.
+     panel.getBoundingClientRect();
+     const transition=panel.getAnimations().find(animation=>
+      animation instanceof CSSTransition&&animation.transitionProperty==='grid-template-rows');
+     const rows=Array.from(document.querySelectorAll('.project-tree'));
+     const next=rows[rows.indexOf(panel.closest('.project-tree')!)+1];
+     if(!transition||!next){reject(new Error('Expected the dropped project to reveal its task rows in flow'));return;}
+     transition.pause();
+     const duration=Number(transition.effect!.getComputedTiming().duration);
+     const samples=[0,.25,.5,.75,1].map(progress=>{
+      transition.currentTime=duration*progress;
+      return {height:panel.getBoundingClientRect().height,nextTop:next.getBoundingClientRect().top};
+     });
+     transition.finish();
+     resolve(samples);
+    });
+    observer.observe(panel,{attributes:true,attributeFilter:['data-folded']});
+   })
+  }));
   await page.mouse.up();
   await expect(titles).toHaveText(order);
-  await expect(panelLocator).toHaveAttribute('data-test-samples',/.+/);
-  const samples:{height:number;nextTop:number}[]=JSON.parse((await panelLocator.getAttribute('data-test-samples'))!);
+  const samples=await sampling.evaluate(({result})=>result);
+  await sampling.dispose();
   expect(new Set(samples.map(sample=>sample.height)).size).toBeGreaterThan(2);
   expect(samples.at(-1)!.nextTop).toBeGreaterThan(samples[0].nextTop);
  };
