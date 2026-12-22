@@ -3,7 +3,7 @@ import {ArrowLeft,ChevronRight,FileText,Folder,FolderOpen,RefreshCw,Upload} from
 import ManagementDialog from './ManagementDialog';
 import {Button} from './components/ui/button';
 import {Input} from './components/ui/input';
-import type {WorkspaceListing,WorkspaceResources as Spec,WorkspaceConnectInput} from '../packages/extension-sdk/contracts';
+import type {WorkspaceListing,WorkspaceResources as Spec,WorkspaceConnectInput} from '../specs/extensions/contracts/sdk';
 import type {ProviderDirectory} from './types';
 
 type Props={spec:Spec;extensionId:string;revision:string;scope:string;project?:ProviderDirectory['projects'][number];

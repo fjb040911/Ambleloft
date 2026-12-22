@@ -3,7 +3,7 @@ import {ArrowRight, BookOpen, Folder, Plus, RefreshCw} from 'lucide-react';
 import {Button} from './components/ui/button';
 import {Skeleton} from './components/ui/skeleton';
 import type {ProviderDirectory} from './types';
-import type {WorkspaceProjectHome} from '../packages/extension-sdk/contracts';
+import type {WorkspaceProjectHome} from '../specs/extensions/contracts/sdk';
 
 export type Starter=WorkspaceProjectHome['tasks'][number];
 export function ProviderProjectHome({extensionId,revision,scope,id,busy,start}:{

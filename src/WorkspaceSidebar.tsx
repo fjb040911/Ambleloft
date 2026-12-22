@@ -1,6 +1,6 @@
 import type {ReactNode} from 'react';
 import {Activity, Bell, Blocks, BookOpen, Boxes, ChartNoAxesColumn, Cpu, Database, Files, Folder, History, LayoutDashboard, List, Plus, RefreshCw, Server, Settings, Upload, type LucideIcon} from 'lucide-react';
-import type {WorkspaceContribution,WorkspaceMenuItem,WorkspaceSidebar as SidebarSpec,WorkspaceSidebarIcon,WorkspaceView} from '../packages/extension-sdk/contracts';
+import type {WorkspaceContribution,WorkspaceMenuItem,WorkspaceSidebar as SidebarSpec,WorkspaceSidebarIcon,WorkspaceView} from '../specs/extensions/contracts/sdk';
 import type {ProviderDirectory} from './types';
 import {SidebarMenu,SidebarMenuButton,SidebarMenuItem} from './components/ui/sidebar';
 import {Button} from './components/ui/button';
