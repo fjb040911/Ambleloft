@@ -1,4 +1,4 @@
-name: Stage verified Ambleloft 0.10.1 artifacts
+name: Stage verified Ambleloft 0.10.4 artifacts
 on:
   workflow_dispatch:
     inputs:
@@ -23,19 +23,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49065359863
+          run-id: 51004154862
           name: package-windows-x64
           path: artifacts
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49065118679
+          run-id: 51006264025
           name: package-macos-arm64
           path: artifacts
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 49064321478
+          run-id: 51004154862
           name: package-linux-x64
           path: artifacts
       - name: Verify package set and create or complete draft
