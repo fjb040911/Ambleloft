@@ -101,6 +101,9 @@ export default function WorkspaceNavigation({projectGroups,projectHeadings,proje
    title.animate([{transform:`translateY(${settling.fromBelow?5:-5}px)`},{transform:'translateY(0)'}],
     {duration:160,easing:'cubic-bezier(.2,.75,.25,1)'});
   }
+  // A keyed move can invalidate the old grid style. Resolve the folded
+  // layout in the new position so the reveal has a committed starting value.
+  menu?.querySelector('.project-drag-reveal')?.getBoundingClientRect();
   // Paint the folded panel in its final DOM position before releasing its height.
   let frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(()=>setSettling(null));});
   return ()=>cancelAnimationFrame(frame);
