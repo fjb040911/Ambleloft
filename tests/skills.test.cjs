@@ -198,3 +198,20 @@ test('skill bundles import with resources and remote reads bind to request revis
   await assert.rejects(remote.call('remote_skill_read',{id:skill.id},signal),/已更新/);
  }
 });
+test('user methods round trip with dependencies and require enabled untampered exact revisions',async t=>{
+ const {skills}=await fixture(t);
+ const fields={name:'Review',description:'Independent review',body:'Verify citations',capabilityProtocol:{version:1,requires:['library.query@1']}};
+ const first=await skills.createProjectSkill(fields);
+ const [record]=await skills.projectMethods([first]);
+ assert.deepEqual(record.capabilityProtocol,fields.capabilityProtocol);
+ await assert.rejects(skills.createProjectSkill(fields));
+ await assert.rejects(skills.createProjectSkill({...fields,name:'Bad',capabilityProtocol:{version:1,requires:[]}}));
+ const second=await skills.update({...fields,id:first.id,version:1,body:'Updated'});
+ await assert.rejects(skills.projectMethods([first]));
+ assert.equal((await skills.projectMethods([second]))[0].body,'Updated');
+ await skills.update({id:first.id,enabled:false});
+ await assert.rejects(skills.projectMethods([second]));
+ await skills.update({id:first.id,enabled:true});
+ await fs.appendFile(second.path,'edited');
+ await assert.rejects(skills.projectMethods([second]));
+});

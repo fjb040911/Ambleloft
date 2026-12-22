@@ -539,6 +539,45 @@ body { font-optical-sizing: auto; }
 .activity-layout .sidebar { grid-column:2; grid-row:1; }
 .activity-layout.sidebar-hidden.desktop .toolbar-left { padding-left:30px; }
 .toolbar-right .window-space.global-sidebar-actions { height:auto; min-height:0; padding:0; }
+.workspace-actions, .workspace-actions .sidebar-top-actions, .workspace-actions .panel-actions {
+  display:flex;
+  align-items:center;
+  gap:4px;
+  -webkit-app-region:no-drag;
+}
+.workspace-actions:not(:empty) { margin-left:10px; }
+.workspace-actions .icon-button { width:32px; height:32px; border-radius:var(--radius-control); }
+.workspace-actions .icon-button:hover { color:var(--text); background:color-mix(in srgb,var(--text) 7%,transparent); }
+.workspace-actions .icon-button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.workspace-actions .global-sidebar-actions + .panel-actions::before {
+  content:"";
+  height:16px;
+  width:1px;
+  margin:0 6px;
+  background:color-mix(in srgb,var(--text) 18%,transparent);
+}
+.workspace-actions .panel-actions button[aria-pressed=true] {
+  color:var(--text);
+  background:color-mix(in srgb,var(--text) 12%,transparent);
+}
+.workspace-actions .panel-actions button[aria-pressed=true] svg { stroke-width:2.3; }
+@media (forced-colors:active) {
+  .workspace-actions .panel-actions button[aria-pressed=true] { border:2px solid Highlight; }
+}
+@media (max-width:767px) {
+  .app-shell.activity-layout > .toolbar { padding-inline:10px; }
+  .activity-layout > .toolbar .toolbar-left { gap:6px; }
+  .workspace-actions, .workspace-actions .sidebar-top-actions, .workspace-actions .panel-actions { gap:2px; }
+  .workspace-actions .global-sidebar-actions + .panel-actions::before { margin-inline:4px; }
+}
+@media (max-width:430px) {
+  .activity-layout.desktop > .toolbar:has(.panel-actions) .toolbar-title {
+    position:absolute;
+    clip-path:inset(50%);
+    width:1px;
+    height:1px;
+  }
+}
 .layout-options { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
 .layout-options .layout-option { height:auto; display:flex; flex-direction:column; align-items:stretch; gap:12px; padding:14px; white-space:normal; text-align:left; }
 .layout-option-title { display:flex; justify-content:space-between; align-items:center; }

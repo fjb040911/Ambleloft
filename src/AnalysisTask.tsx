@@ -16,11 +16,11 @@ import Markdown from './Markdown';
 
 type Tool=AgentRun['tools'][number];
 const colors=['#4f91ee','#ed7188','#9a78dc','#39a59b','#d79540','#6685aa'];
-function identity(tool:Tool){
+export function agentIdentity(tool:Tool){
  const fallback=Array.from(tool.id).reduce((hash,char)=>(hash*31+char.charCodeAt(0))>>>0,0)%colors.length;
  return {name:tool.analysisTitle||tool.analysisAgent?.name||tool.label,avatar:Number.isInteger(tool.analysisAgent?.avatar)?Math.abs(tool.analysisAgent!.avatar)%colors.length:fallback};
 }
-function AgentAvatar({name,variant}:{name:string;variant:number}){
+export function AgentAvatar({name,variant}:{name:string;variant:number}){
  const petals=4+variant%3;
  return <svg role="img" aria-label={`${name} · ${t('子代理头像')}`} data-avatar={variant} width="24" height="24" viewBox="0 0 24 24" className="shrink-0" style={{color:colors[variant]}}>
   {Array.from({length:petals},(_,i)=><ellipse key={i} cx="12" cy="6.5" rx="4" ry="5.5" transform={`rotate(${i*360/petals} 12 12)`} fill="currentColor" fillOpacity={.6+i*.3/petals} stroke="var(--background, white)" strokeWidth=".7"/>)}
@@ -31,7 +31,7 @@ export default function AnalysisTask({tool,highlight=false,trackLifecycle=false}
  const [open,setOpen]=useProcessDisclosure('agent-'+tool.id);
  const detail=useToolText({toolId:tool.historyItemKey??tool.id,text:tool.detail,preview:tool.detailPreview,version:tool.detailVersion},open);
  const [error,setError]=useState(''),[stopping,setStopping]=useState(false);
- const active=['pending','running','waiting'].includes(tool.status),agent=identity(tool);
+ const active=['pending','running','waiting'].includes(tool.status),agent=agentIdentity(tool);
  const labels:Record<string,string>={pending:tool.nativeThreadId?'初始化中':'排队中',running:'开始工作',waiting:'等待输入',inProgress:'进行中',completed:'已完成',failed:'失败',interrupted:'已停止'};
  // A child may finish after a later sibling started. Its terminal event
  // is new even though the card retains its original position in the trace.

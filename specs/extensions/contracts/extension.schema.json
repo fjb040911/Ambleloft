@@ -104,12 +104,13 @@
       "items": {
         "$ref": "#/$defs/operation"
       },
-      "maxItems": 50,
+      "maxItems": 96,
       "uniqueItems": true
     },
     "contributes": {
       "type": "object",
       "properties": {
+        "workspace": {"type":"object","additionalProperties":false,"required":["title","icon","overview","projects","activity","directory","agentOperations"],"properties":{"title":{"type":"string","minLength":1,"maxLength":48},"overview":{"type":"string","minLength":1,"maxLength":48},"projects":{"type":"string","minLength":1,"maxLength":48},"activity":{"type":"string","minLength":1,"maxLength":48},"directory":{"type":"string","minLength":1,"maxLength":160},"create":{"type":"string","minLength":1,"maxLength":160},"createTitle":{"type":"string","minLength":1,"maxLength":48},"nameLabel":{"type":"string","minLength":1,"maxLength":48},"icon":{"enum":["cpu","database","chart","blocks","boxes","folder"]},"resources":{"type":"object","additionalProperties":false,"required":["browse","connect","title","importTitle","filesTitle","connectTitle","accept","hint"],"properties":{"browse":{"type":"string","minLength":1,"maxLength":160},"connect":{"type":"string","minLength":1,"maxLength":160},"title":{"type":"string","minLength":1,"maxLength":48},"importTitle":{"type":"string","minLength":1,"maxLength":48},"filesTitle":{"type":"string","minLength":1,"maxLength":48},"connectTitle":{"type":"string","minLength":1,"maxLength":48},"accept":{"type":"string","minLength":1,"maxLength":256},"hint":{"type":"string","minLength":1,"maxLength":256}}},"agentOperations":{"type":"array","maxItems":64,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":160}},"capabilityProtocol":{"$ref":"#/$defs/workspaceProviderProtocol"},"experts":{"$ref":"#/$defs/workspaceExperts"},"composer":{"$ref":"#/$defs/workspaceComposer"},"expertRecommendations":{"$ref":"#/$defs/workspaceRecommendations"},"views":{"$ref":"#/$defs/workspaceViews"},"sidebar":{"$ref":"#/$defs/workspaceSidebar"}},"dependentRequired":{"views":["sidebar"],"sidebar":["views"]}},
         "projectContext": {
           "type": "object", "additionalProperties": false,
           "required": ["title","resource","activity","page","directory","status","link","unlink"],
@@ -300,13 +301,27 @@
       "maxItems": 50,
       "uniqueItems": true
     },
+    "requiredCapabilities": {
+      "type":"object","additionalProperties":false,"required":["enterpriseDelegation"],
+      "properties":{"enterpriseDelegation":{"enum":[1,2]}}
+    },
     "authentication": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "resources"
-      ],
+      "oneOf":[{"required":["resources"]},{"required":["managedResources"]}],
       "properties": {
+        "managedResources": {
+          "type":"array","minItems":1,"maxItems":16,"items":{
+            "type":"object","additionalProperties":false,"required":["id","serviceId","contractMajor","features"],
+            "properties":{
+              "id":{"type":"string","pattern":"^[a-z][a-zA-Z0-9.-]{0,63}$"},
+              "serviceId":{"type":"string","pattern":"^[a-z][a-zA-Z0-9.-]{0,95}$"},
+              "contractMajor":{"enum":[1,2]},
+              "features":{"type":"object","required":["base"],"additionalProperties":false,
+                "maxProperties":16,"patternProperties":{"^[a-z][a-zA-Z0-9.-]{0,63}$":{"type":"array","items":{"type":"string","pattern":"^[a-z][a-zA-Z0-9.-]{0,95}$"},"minItems":1,"maxItems":32,"uniqueItems":true}}}
+            }
+          }
+        },
         "resources": {
           "type": "array",
           "maxItems": 16,
@@ -427,6 +442,314 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Ambleloft Extension M1 draft manifest",
   "$defs": {
+    "workspaceCapabilityId": {"type":"string","maxLength":96,"pattern":"^[a-z][a-z0-9-]*(?:[.][a-z][a-z0-9-]*)+@[1-9][0-9]{0,2}$"},
+    "workspaceProviderProtocol": {
+      "type":"object","additionalProperties":false,"required":["version","provides"],
+      "properties":{
+        "version":{"const":1},
+        "provides":{"type":"array","minItems":1,"maxItems":64,"items":{
+          "type":"object","additionalProperties":false,"required":["id","operation"],
+          "properties":{"id":{"$ref":"#/$defs/workspaceCapabilityId"},"operation":{"type":"string","minLength":1,"maxLength":160}}
+        }}
+      }
+    },
+    "workspaceDependencyProtocol": {
+      "type":"object","additionalProperties":false,"required":["version","requires"],
+      "properties":{
+        "version":{"const":1},
+        "requires":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"$ref":"#/$defs/workspaceCapabilityId"}},
+        "optional":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"$ref":"#/$defs/workspaceCapabilityId"}}
+      }
+    },
+    "workspacePhrases": {
+      "type":"array","minItems":1,"maxItems":64,"uniqueItems":true,
+      "items":{"type":"string","minLength":2,"maxLength":72,"pattern":"^[^\\u0000-\\u001f\\u007f]+$"}
+    },
+    "workspaceComposer": {"type":"object","additionalProperties":false,"required":["version","title","groups"],"properties":{"version":{"type":"integer","const":1},"title":{"type":"string","minLength":1,"maxLength":44,"pattern":"^[^\\u0000-\\u001f]+$"},"groups":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["title","items"],"properties":{"title":{"type":"string","minLength":1,"maxLength":44,"pattern":"^[^\\u0000-\\u001f]+$"},"items":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["id","title","kind","capability"],"properties":{"id":{"type":"string","maxLength":96,"pattern":"^[a-z][a-z0-9-]*$"},"title":{"type":"string","minLength":1,"maxLength":44,"pattern":"^[^\\u0000-\\u001f]+$"},"kind":{"enum":["intent","openForm"]},"capability":{"type":"string","maxLength":96},"skill":{"type":"string","maxLength":96,"pattern":"^[a-z][a-z0-9-]*$"}}}}}}},"openView":{"type":"string","minLength":1,"maxLength":96},"skillSources":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","additionalProperties":false,"required":["skill","sourceId","listingId"],"properties":{"skill":{"type":"string","maxLength":128,"pattern":"^[a-z0-9][a-z0-9._-]*$"},"sourceId":{"type":"string","maxLength":128,"pattern":"^[a-z0-9][a-z0-9._-]*$"},"listingId":{"type":"string","maxLength":128,"pattern":"^[a-z0-9][a-z0-9._-]*$"}}}}}},
+    "workspaceRecommendations": {
+      "type":"object","additionalProperties":false,"required":["version","rules"],
+      "properties":{
+        "version":{"const":1},
+        "exclude":{"$ref":"#/$defs/workspacePhrases"},
+        "rules":{"type":"array","minItems":1,"maxItems":48,"uniqueItems":true,"items":{
+          "type":"object","additionalProperties":false,"required":["expert","skill","label","phrases"],
+          "properties":{
+            "expert":{"$ref":"#/$defs/workspaceExpertName"},
+            "templateId":{"type":"string","maxLength":120,"pattern":"^[a-z0-9][a-z0-9._-]+$"},
+            "skill":{"$ref":"#/$defs/workspaceExpertName"},
+            "label":{"type":"string","minLength":1,"maxLength":48,"pattern":"\\S"},
+            "phrases":{"$ref":"#/$defs/workspacePhrases"},
+            "context":{"$ref":"#/$defs/workspacePhrases"},
+            "priority":{"type":"integer","minimum":1,"maximum":3}
+          }
+        }}
+      }
+    },
+    "workspaceExperts": {
+      "type": "array", "minItems": 1, "maxItems": 12,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "title", "description", "skills", "operations"],
+        "properties": {
+          "capabilityProtocol":{"$ref":"#/$defs/workspaceDependencyProtocol"},
+          "id": {"$ref":"#/$defs/workspaceExpertName"},
+          "title": {"type":"string","minLength":1,"maxLength":48,"pattern":"\\S"},
+          "description": {"type":"string","minLength":1,"maxLength":256,"pattern":"\\S"},
+          "skills": {"type":"array","minItems":1,"maxItems":4,"uniqueItems":true,"items":{"$ref":"#/$defs/workspaceExpertName"}},
+          "operations": {"type":"array","minItems":1,"maxItems":64,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":160}}
+        }
+      }
+    },
+    "workspaceExpertName": {"type":"string","maxLength":63,"pattern":"^[a-z][a-z0-9]*(-[a-z0-9]+)*$"},
+    "workspaceViews": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 96,
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]*$"
+              },
+              "type": {
+                "enum": [
+                  "overview",
+                  "activity",
+                  "projectPage"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "title"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 96,
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]*$"
+              },
+              "type": {
+                "const": "page"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48,
+                "pattern": "\\S"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "workspaceSidebar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sections"
+      ],
+      "properties": {
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "projectTree"
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 48,
+                    "pattern": "\\S"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "type",
+                  "items"
+                ],
+                "properties": {
+                  "type": {
+                    "const": "navigation"
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 48,
+                    "pattern": "\\S"
+                  },
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 16,
+                    "items": {
+                      "$ref": "#/$defs/workspaceMenuItem"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "footer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "connectionStatus"
+            }
+          }
+        }
+      }
+    },
+    "workspaceMenuItem": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "icon",
+            "view"
+          ],
+          "properties": {
+            "view": {
+              "type": "string",
+              "maxLength": 96,
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]*$"
+            },
+            "icon": {
+              "enum": [
+                "layout-dashboard",
+                "activity",
+                "folder",
+                "upload",
+                "database",
+                "cpu",
+                "boxes",
+                "chart",
+                "blocks",
+                "server",
+                "files",
+                "book-open",
+                "history",
+                "settings",
+                "list",
+                "bell",
+                "plus"
+              ]
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "pattern": "\\S"
+            },
+            "badge": {
+              "enum": [
+                "running",
+                "pending"
+              ]
+            },
+            "when": {
+              "enum": [
+                "ready",
+                "canCreate",
+                "resources",
+                "hasProjects"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "icon",
+            "action"
+          ],
+          "properties": {
+            "action": {
+              "enum": [
+                "browse",
+                "import",
+                "create"
+              ]
+            },
+            "icon": {
+              "enum": [
+                "layout-dashboard",
+                "activity",
+                "folder",
+                "upload",
+                "database",
+                "cpu",
+                "boxes",
+                "chart",
+                "blocks",
+                "server",
+                "files",
+                "book-open",
+                "history",
+                "settings",
+                "list",
+                "bell",
+                "plus"
+              ]
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48,
+              "pattern": "\\S"
+            },
+            "badge": {
+              "enum": [
+                "running",
+                "pending"
+              ]
+            },
+            "when": {
+              "enum": [
+                "ready",
+                "canCreate",
+                "resources",
+                "hasProjects"
+              ]
+            }
+          }
+        }
+      ]
+    },
     "valueSchema": {
       "type": "object",
       "properties": {
@@ -627,6 +950,14 @@
               }
             }
           ]
+        },
+        "enterprise": {
+          "type":"object","additionalProperties":false,"required":["resourceId","action","requires","interaction"],
+          "properties":{
+            "resourceId":{"type":"string","minLength":1,"maxLength":64},
+            "action":{"type":"string","pattern":"^[a-z][a-zA-Z0-9.-]{0,95}$"},
+            "requires":{"type":"array","minItems":1,"maxItems":1,"items":{"type":"string","pattern":"^[a-z][a-zA-Z0-9.-]{0,63}$"}},"interaction":{"enum":["consent","none","confirm"]}
+          }
         },
         "requiredPermissions": {
           "type": "array",

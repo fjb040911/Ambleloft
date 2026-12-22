@@ -10,6 +10,7 @@ async function createProjectWorktree(runtime,projectId) {
   const state=await runtime.workspace.read();
   const source=state.projects.find(p=>p.id===projectId);
   if(!source)throw Error('项目不存在');
+  if(source.type==='extension')throw Error('扩展项目不支持工作树');
   const remote=source.type==='ssh', paths=remote?path.posix:path;
   async function git(...args){
     if(remote){

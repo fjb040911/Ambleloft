@@ -1,6 +1,7 @@
 import {storeErrorText as errorText} from './store-error-text';
 import runtimeTranslations from '../core/catalog-store/curated-runtime.zh-CN.json';
 import {storeTrialPrompt} from './store-trial-prompt';
+import {LinkedExperts} from './ExpertRelationships';
 import ContentSourceInfo from './ContentSourceInfo';
 import CatalogDetailsButton from './CatalogDetailsButton';
 import CatalogTagFilters from './CatalogTagFilters';
@@ -302,6 +303,7 @@ export default function SkillExtensionCenter({projects,runs,request,onUse,onOpen
      <div><dt>{t('内容来源')}</dt><dd><ContentSourceInfo packageDigest={detail.release.packageDigest} kind={detail.kind==='skill'?'skill':'extension'} contentSource={detail.contentSource} repository={detail.repository} publisher={detail.publisher}/></dd></div>
      <div><dt>{t('从这句话开始')}</dt><dd>{storeTrialPrompt(detail,selectedSource||catalog.source?.id,lang)}</dd></div>
     </dl>
+    {detail.kind==='skill'&&<LinkedExperts sourceId={selectedSource||catalog.source?.id} listingId={detail.id} version={detail.release.version} packageDigest={detail.release.packageDigest} artifactSha256={detail.release.artifactSha256} declared={!!detail.capabilityProtocol}/>}
     <details className="store-release-details"><summary>{t('使用说明')}</summary>
      <dl>{[[t('用途'),local(detail.description)],[t('运行环境与要求'),runtimeDescription(detail,lang)],[t('使用前准备'),local(detail.setup)]].filter(([,value])=>value&&value!==local(detail.summary)).map(([label,value])=><div className="contents" key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
      {!!detail.previewSteps?.length&&<StoreProcessPreview key={detail.id} steps={detail.previewSteps}/>}

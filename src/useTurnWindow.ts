@@ -1,9 +1,9 @@
-import {startTransition,useCallback,useLayoutEffect,useMemo,useRef,useState,type RefObject} from 'react';
+import {startTransition,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type RefObject} from 'react';
 
 import {flushSync} from 'react-dom';
 
 const estimatedHeight=280;
-const overscan=1300;
+export const turnOverscan=1300;
 const contentPadding=14;
 export const turnGap=24;
 type Range={start:number;end:number;anchor:number};
@@ -19,7 +19,7 @@ function indexAt(offsets:number[],offset:number){
 }
 function rangeAt(offsets:number[],top:number,height:number):Range{
  const offset=top-contentPadding;
- return {start:indexAt(offsets,offset-overscan),end:indexAt(offsets,offset+height+overscan)+1,anchor:indexAt(offsets,offset)};
+ return {start:indexAt(offsets,offset-turnOverscan),end:indexAt(offsets,offset+height+turnOverscan)+1,anchor:indexAt(offsets,offset)};
 }
 
 export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivElement|null>,enabled:boolean,visible:boolean,initialHeights?:Map<string,number>){
@@ -28,13 +28,15 @@ export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivEl
  const observer=useRef<ResizeObserver|null>(null);
  const [revision,measure]=useState(0);
  const [range,setRange]=useState<Range|null>(null);
- const previousIds=useRef(ids);
- useLayoutEffect(()=>{previousIds.current=ids;},[ids]);
- // Replace a pending bubble with its measured row in the same commit. Even
- // one frame of estimated height can clamp scrollTop for a multiline prompt.
- if(range&&range.end===previousIds.current.length&&ids.length===range.end+1&&
-    ids[range.end-1]===previousIds.current.at(-1)){
-  setRange({...range,end:ids.length});
+ const [previous,setPrevious]=useState(ids);
+ // The receipt can append a turn and drop an entire loaded prefix at once.
+ // Keep the same measured tail mounted, even when the page length is unchanged.
+ if(previous.length!==ids.length||previous.at(-1)!==ids.at(-1)){
+  setPrevious(ids);
+  if(range&&range.end===previous.length&&ids.at(-2)===previous.at(-1)){
+   const shift=ids.length-1-previous.length;
+   setRange({start:Math.max(0,range.start+shift),end:ids.length,anchor:Math.max(0,range.anchor+shift)});
+  }
  }
  const renderedRange=useRef(range);
  useLayoutEffect(()=>{renderedRange.current=range;},[range]);
@@ -82,7 +84,9 @@ export function useTurnWindow(ids:readonly string[],viewport:RefObject<HTMLDivEl
   else nodes.current.delete(id);
  },[]);
 
- useLayoutEffect(()=>{
+ // On a cold open the parent viewport ref is attached after child layout
+ // effects. Subscribe after refs are attached so every mounted turn is measured.
+ useEffect(()=>{
   if(!enabled||!visible||!viewport.current)return;
   let frame=0;
   const element=viewport.current;

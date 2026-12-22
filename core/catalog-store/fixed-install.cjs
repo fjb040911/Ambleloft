@@ -21,7 +21,7 @@ async function installFixed(store,reference,resolve,onProgress=()=>{}){
   const revision=await store.skillPackages.prepare(file,'archive'),source=path.join(store.skillPackages.root,revision.relativePath);
   if(revision.digest!==r.packageDigest||revision.manifest.name!==item.entityName)throw Error('STORE_PACKAGE_IDENTITY');
   await onProgress('installing');
-  const result=await store.skills.installFrozen(source,identity);
+  const result=await store.skills.installFrozen(source,identity,{capabilityProtocol:item.capabilityProtocol,title:item.title,summary:item.summary});
   await store.saveMapping({origin:installationOrigin(item),sourceId:identity.sourceId,listingId:identity.listingId,kind:'skill',entityId:result.skill.id,releaseVersion:r.version,installedRevision:result.skill.revision,installedDigest:r.packageDigest,artifactSha256:r.artifactSha256,installedAt:new Date().toISOString()});
   return {entityId:result.skill.id,reused:result.reused};
  }finally{await fs.rm(stage,{recursive:true,force:true});}

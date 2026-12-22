@@ -32,7 +32,7 @@ function TurnProgressContent({turn,status,duration,onToggle,paused=false,...inpu
   &&!inputs.requests?.length&&!inputs.nativePending?.length;
  // A published result has its own visible progress and interaction surface.
  // Keep the trace available without auto-expanding it above a streaming answer.
- const live=turn.active&&!directReply&&(!turn.hasSurface||hasFailure||paused);
+ const live=turn.active&&!directReply&&(!(turn.hasSurface||turn.plainReply)||hasFailure||paused);
  const defaultExpanded=live||turn.outcome==='failed';
  const [chosenExpanded,setExpanded]=useProcessDisclosure('turn-progress',defaultExpanded);
  const historyToggled=useRef(false);

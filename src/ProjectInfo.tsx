@@ -13,7 +13,7 @@ export function ProjectInfo({name,path,count,permission,project,connection,conne
  const remote=project?.type==='ssh',container=project?.environment?.kind==='docker'?project.environment:undefined;
  const state=connectionState||(project?sshProjectState(project,connection):'missing');
  const Icon=remote?Server:Folder;
- const metadata:{label:string;value:string;icon:LucideIcon}[]=[
+ const metadata:{label:string;value:string;icon:LucideIcon}[]=project?.type==='extension'?[]:[
   {label:container?'容器工作目录':'工作目录',value:path||t('未设置'),icon:FolderOpen}
  ];
  if(remote&&connection){
@@ -37,7 +37,7 @@ export function ProjectInfo({name,path,count,permission,project,connection,conne
   {remote&&['missing','unavailable','loading'].includes(state)&&<p className="project-info-description">{t(state==='missing'?'此项目的 SSH 连接配置不可用，可编辑项目重新选择。':state==='loading'?'正在读取 SSH 连接信息。':'暂时无法读取 SSH 连接状态，请稍后重试。')}</p>}
   {remote&&connection?.error&&!['loading','unavailable','connected'].includes(state)&&<details className="project-info-error"><summary>{t('连接详情')}</summary><p>{t(connection.error)}</p></details>}
 
-  {edit&&<><Separator/><Button variant="ghost" size="sm" className="project-info-edit w-full justify-start" onClick={edit}><Settings data-icon="inline-start"/>{t('编辑项目')}</Button></>}
+  {edit&&<><Separator/><Button variant="ghost" size="sm" className="project-info-edit w-full justify-start" onClick={edit}><Settings data-icon="inline-start"/>{t(project?.type==='extension'?'管理项目':'编辑项目')}</Button></>}
   {children}
  </div>;
 }

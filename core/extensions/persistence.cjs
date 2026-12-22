@@ -29,7 +29,11 @@ function extensionPersistence(db,transaction){
   }else if(action==='legacy'){
    if(db.prepare('SELECT id FROM extension_installations WHERE id=?').get(id))throw Error('扩展已安装');save(input.item);
   }else if(action==='stage'){
-   const r=input.revision;db.prepare('INSERT INTO extension_revisions VALUES (?,?,?) ON CONFLICT(id,digest) DO NOTHING').run(id,r.digest,JSON.stringify(r));
+   const r=input.revision;
+   const prior=db.prepare('SELECT data FROM extension_revisions WHERE id=? AND digest=?').get(id,r.digest);
+   if(prior&&!require('./service-binding.cjs').sameBinding(JSON.parse(prior.data).manifest,r.manifest))
+    throw Error('CONFLICT: Service binding changed. Use an isolated site profile.');
+   db.prepare('INSERT INTO extension_revisions VALUES (?,?,?) ON CONFLICT(id,digest) DO NOTHING').run(id,r.digest,JSON.stringify(r));
    let item;try{item=get(id);}catch{item={id,enabled:false,generation:0,active:null,kind:'package'};}
    item.pending=r.digest;item.pendingSourceMode=r.sourceMode;save(item);
   }else if(action==='commit'){

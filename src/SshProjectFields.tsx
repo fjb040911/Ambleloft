@@ -44,7 +44,8 @@ export default function SshProjectFields({project,change,onStateChange,ref}:{pro
  const editing=mode==='create'||mode==='edit',busy=!!phase||dockerBusy;
  const selected=connections.find(c=>c.id===(mode==='select'?choice:project.connectionId));
  const connected=selected?.state==='connected',configuring=mode==='configure'&&!!connected;
- const validDraft=!!draft.host.trim()&&!!draft.username.trim()&&Number.isInteger(draft.port)&&draft.port>=1&&draft.port<=65535&&(draft.authType!=='password'||!!password)&&(draft.authType!=='key'||!!draft.privateKeyPath);
+ const validPort=Number.isInteger(draft.port)&&draft.port>=1&&draft.port<=65535;
+ const validDraft=!!draft.host.trim()&&!!draft.username.trim()&&validPort&&(draft.authType!=='password'||!!password)&&(draft.authType!=='key'||!!draft.privateKeyPath);
  const ready=available&&configuring&&(!dockerMode||project.environment?.kind==='docker');
  const canContinue=available&&!busy&&(editing?validDraft:!!selected);
  const action=phase||(configuring?'':editing?'保存并连接':connected?'继续':'连接服务器');
@@ -92,14 +93,21 @@ export default function SshProjectFields({project,change,onStateChange,ref}:{pro
    <p className="project-editor-intro">{t('填写服务器信息。验证连接后，再选择项目的工作目录。')}</p>
    <fieldset className="project-editor-fields" disabled={busy}>
     <FieldGroup>
-     <Field><FieldLabel htmlFor="ssh-host">{t('主机 / IP')}</FieldLabel><Input id="ssh-host" placeholder="192.168.1.10" autoComplete="off" value={draft.host} onChange={e=>setDraft({...draft,host:e.target.value})}/></Field>
+     <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
+      <Field><FieldLabel htmlFor="ssh-host">{t('主机 / IP')}</FieldLabel><Input id="ssh-host" placeholder="192.168.1.10" autoComplete="off" value={draft.host} onChange={e=>setDraft({...draft,host:e.target.value})}/></Field>
+      <Field>
+       <FieldLabel htmlFor="ssh-port">{t('端口')}</FieldLabel>
+       <Input id="ssh-port" type="number" min={1} max={65535} required
+        aria-invalid={!validPort} value={Number.isNaN(draft.port)?'':draft.port}
+        onChange={e=>setDraft({...draft,port:e.target.valueAsNumber})}/>
+      </Field>
+     </div>
      <Field><FieldLabel htmlFor="ssh-user">{t('SSH 用户名')}</FieldLabel><Input id="ssh-user" autoComplete="off" value={draft.username} onChange={e=>setDraft({...draft,username:e.target.value})}/></Field>
      <Field><FieldLabel htmlFor="ssh-auth">{t('认证方式')}</FieldLabel><NativeSelect id="ssh-auth" value={draft.authType} onChange={e=>setDraft({...draft,authType:e.target.value as SshConnection['authType']})}><NativeSelectOption value="password">{t('密码')}</NativeSelectOption><NativeSelectOption value="key">{t('私钥')}</NativeSelectOption><NativeSelectOption value="agent">SSH Agent</NativeSelectOption></NativeSelect></Field>
      {draft.authType==='password'&&<Field><FieldLabel htmlFor="ssh-password">{t('SSH 密码')}</FieldLabel><Input id="ssh-password" type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)}/></Field>}
      {draft.authType==='key'&&<><Field><FieldLabel htmlFor="ssh-key">{t('私钥文件')}</FieldLabel><div className="project-directory-input"><Input id="ssh-key" value={draft.privateKeyPath||''} readOnly/><Button type="button" variant="outline" onClick={()=>void work('正在选择私钥…',async active=>{const value=await api?.key();if(active()&&value)setDraft({...draft,privateKeyPath:value});})}>{t('选择私钥')}</Button></div></Field><Field><FieldLabel htmlFor="ssh-passphrase">{t('私钥口令（可选）')}</FieldLabel><Input id="ssh-passphrase" type="password" autoComplete="new-password" value={passphrase} onChange={e=>setPassphrase(e.target.value)}/></Field></>}
      {draft.authType==='agent'?<FieldDescription>{t('使用本机 SSH Agent 中已加载的密钥。')}</FieldDescription>:<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!draft.remember} onChange={e=>setDraft({...draft,remember:e.target.checked})}/>{t('使用系统安全存储记住凭据')}</label>}
      <details className="project-description"><summary>{t('高级设置')}<ChevronDown/></summary><FieldGroup>
-      <Field><FieldLabel htmlFor="ssh-port">{t('端口')}</FieldLabel><Input id="ssh-port" type="number" min={1} max={65535} aria-invalid={!Number.isInteger(draft.port)||draft.port<1||draft.port>65535} value={draft.port} onChange={e=>setDraft({...draft,port:Number(e.target.value)})}/></Field>
       <Field><FieldLabel htmlFor="ssh-name">{t('连接名称')}</FieldLabel><Input id="ssh-name" placeholder={t('可留空，默认使用主机地址')} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></Field>
      </FieldGroup></details>
      <FieldDescription>{t('不记住凭据时，仅在本次应用运行期间保留。首次连接需核对服务器指纹。')}</FieldDescription>

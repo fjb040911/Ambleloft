@@ -38,8 +38,12 @@ async function localName(path){
 async function desktopIntent(task,grants,lookup=localName){
   if(!/^(?:请\s*)?(?:使用|操作|打开|用|给我看|在|use\s+|open\s+|in\s+)/iu.test(task.trim()))return;
   const apps=grants.list().filter(g=>g.scope==='本地聊天'&&g.appPath);
+  // A standalone first word is only a launch alias for a single saved
+  // application. Never shorten an item in the rest of the request.
+  const short=task.trim().match(/^(?:请\s*)?(?:打开|open\s+)\s*([a-z][a-z0-9]{2,})\s*(?=[，,。；;]|$)/iu)?.[1];
   const matches=await Promise.all(apps.map(async g=>{
     const aliases=grantAliases(g,await lookup(g.appPath));
+    if(short && aliases.some(n=>/^[A-Z][A-Z0-9]{2,}\s/u.test(n) && normalizeName(n).startsWith(normalizeName(short)+' ')))aliases.push(short);
     const alias=aliases.filter(n=>explicit(task,n)).sort((a,b)=>b.length-a.length)[0];
     if(alias)return {...g,alias,aliases};
   }));

@@ -23,6 +23,16 @@ function createMessageHandlers(db,messages,actions,transaction=fn=>fn()){
  const report=(c,input)=>{const result=actions.report(key(c),input,(invocation,update)=>{validateActions(update.patch||{},c);return projection(updateMessage(c,invocation.messageId,update.patch,update.expectedRevision));});return {...result,invocation:publicInvocation(result.invocation)};};
  return {
   messageHost({method,input={},locale}){if(typeof locale==='string')systemLocale=locale;if(!input||typeof input!=='object'||Array.isArray(input))throw failure('INVALID_ARGUMENT','INVALID_ARGUMENT');
+   // Private main-process methods. Extension IPC cannot supply navigation targets.
+   if(method==='taskResult'||method==='taskResumed'){
+    const c=extension(input);
+    if(method==='taskResumed'){
+      for(const m of messages.list(c,{filter:'pending'}))if(m.taskTarget?.runId===input.runId)
+        messages.update(c,m.id,{businessState:'resolved'},m.revision);
+      return;
+    }
+    return messages.publish(c,input.notice,null,input.target);
+   }
    if(method==='sources')return sources();
    if(method==='list'){const f=filter(input),selected=input.source?[{id:requireSource(input.source).source}]:sources();let unread=0;const items=[];for(const s of selected){const c=scope(s.id),all=messages.list(c);unread+=all.filter(m=>m.readAt==null).length;for(const m of messages.list(c,{filter:f}))items.push({...localization.render(m),source:s.id,actions:localization.render(m).actions.map(a=>{const row=db.prepare('SELECT data FROM extension_installations WHERE id=?').get(s.id.slice(10)),item=row&&JSON.parse(row.data);return {...a,effect:s.id==='host-store-updates'?'read':item?.manifest?.operations?.find(op=>op.id===a.commandId)?.effect||'write'};}),executions:actionState(c,m)});}items.sort((a,b)=>b.receivedAt-a.receivedAt||a.id.localeCompare(b.id));return {items,unread};}
    if(method==='setPreferences')return messages.setPreferences(requireSource(input.source),input.preferences);

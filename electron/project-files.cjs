@@ -23,6 +23,7 @@ function createProjectFiles({cacheDirectory,getWorkspace,getRuns,getApprovedApps
   if(!input.projectId&&!run?.artifacts?.some(file=>file.id===input.artifactId))throw new Error('交付文件不存在');
   const project=input.projectId?(await getWorkspace()).projects.find(p=>p.id===input.projectId):null;
   if(input.projectId&&(!project||(run&&run.projectId!==project.id)))throw new Error('会话与项目不匹配');
+  if(project?.type==='extension')throw Error('扩展项目没有本地目录');
   const root=await fs.realpath(run?.cwd||project.path);
   if(!(await fs.stat(root)).isDirectory())throw new Error('项目目录不可用');
   return root;

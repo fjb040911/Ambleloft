@@ -1,5 +1,7 @@
 # Extension 平台公开规范
 
+[扩展工作空间开发指南](workspaces.md)涵盖独立入口、远端项目、任务工具与结果通知。
+
 本目录存放可公开、纳入 Git 版本管理的设计与开发交付材料。范围已确认，A1–A7 已逐阶段实现，SDK 以本地开发者预览包交付；公开 API 尚未冻结为稳定 1.0，完整发行验收仍待 A8。
 
 Windows、macOS、Linux 均为正式发行目标；通用核心与平台适配边界、当前缺口和验收矩阵见 [跨平台架构与发行要求](./platform-support.md)。
@@ -91,3 +93,9 @@ scope 的已确认产品边界优先。设计与契约相互约束，冲突必�
 - [U8：内置补充信息 Skill 分发与发现](user-input-u8-results.md)
 
 - [U9：本地集成验收与 SDK/CLI 交接](user-input-u9-results.md)
+
+### Project home and preset catalog
+
+An optional directory response with projectHome enabled opts into a lazy read on project selection. The directory operation must accept the optional scope and project inputs, verify membership, and return the same scope and project plus a home matching WorkspaceProjectHome. Facts and task starters are plain text. The host allows at most 12 facts and 8 starters, checks expert IDs against the manifest, and fills only an editable new prompt on user selection.
+
+With catalogTitle and presets in the directory, a sidebar create action opens the catalog. A preset target must name a visible external project. An openOnly preset is excluded from creation. The project tree add action continues to open the creation form. Existing providers can omit all these fields.

@@ -9,12 +9,20 @@ export function restoreTaskDraft(value:unknown):Task|null{
  const draft=value as Task;
  return typeof draft.id==='string'&&typeof draft.prompt==='string'&&typeof draft.title==='string'&&draft.status==='draft'?draft:null;
 }
+function validExpert(value:ComposerOptions['workspaceExpert']){
+ return value===null||!!value&&(value.source===undefined||value.source==="workforce"&&Number.isSafeInteger(value.expertRevision))&&[value.id,value.projectId,value.extensionId,value.revision].every(key=>typeof key==='string'&&key.length>0);
+}
 export function restoreComposerOptions(value:unknown,initial:ComposerOptions):ComposerOptions{
  if(!value||typeof value!=='object')return initial;
  const saved=value as ComposerOptions;
  return {...initial,
   attachments:Array.isArray(saved.attachments)?saved.attachments.filter(f=>f&&typeof f.path==='string'&&typeof f.name==='string').slice(0,50):initial.attachments,
   selectedSkillIds:Array.isArray(saved.selectedSkillIds)?saved.selectedSkillIds.filter(id=>typeof id==='string').slice(0,20):initial.selectedSkillIds,
+  workspaceInput:saved.workspaceInput&&typeof saved.workspaceInput.projectId==='string'&&typeof saved.workspaceInput.revision==='string'&&
+   (!saved.workspaceInput.intent||typeof saved.workspaceInput.intent==='string')&&Array.isArray(saved.workspaceInput.skills)&&
+   (!saved.workspaceInput.installed||Array.isArray(saved.workspaceInput.installed)&&saved.workspaceInput.installed.every(r=>r&&typeof r.id==='string'&&typeof r.revision==='string'))&&
+   saved.workspaceInput.skills.length+(saved.workspaceInput.installed?.length||0)<=20&&saved.workspaceInput.skills.every(s=>typeof s==='string')?saved.workspaceInput:initial.workspaceInput,
+  workspaceExpert:validExpert(saved.workspaceExpert)?saved.workspaceExpert:initial.workspaceExpert,
   employeeId:typeof saved.employeeId==='string'?saved.employeeId:initial.employeeId,
  };
 }

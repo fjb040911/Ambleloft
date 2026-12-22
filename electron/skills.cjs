@@ -20,6 +20,10 @@ function skillCatalogResource(catalog,remote){
   };
 }
 const MAX_BODY = 200000;
+const {requirements}=require('../core/extensions/capability-protocol.cjs');
+function dependencies(value){
+ try{return requirements(value);}catch{throw Error('技能能力依赖无效，请选择至少一项工程能力并检查版本。');}
+}
 function validateFields(value) {
   for (const [key, max] of [['name',120],['description',2000],['body',MAX_BODY]]) {
     if (typeof value?.[key] !== 'string' || !value[key].trim() || value[key].length > max) throw new Error(`技能 ${key} 不能为空，且不能超过 ${max} 字`);
@@ -45,7 +49,15 @@ function parseSkill(text) {
     const continuation=[];for(let i=index+1;i<lines.length && /^\s+\S/.test(lines[i]);i++)continuation.push(lines[i].trim());
     return [value.replace(/\s+#.*$/,''),...continuation].join(' ');
   };
-  return {...validateFields({name:scalar('name'),description:scalar('description'),body:match[2]}),frontmatter:match[1]};
+  const declared=lines.filter(s=>s.startsWith('amble-capabilities:'));
+  let capabilityProtocol;
+  if(declared.length){
+    try{
+      if(declared.length!==1)throw Error();
+      capabilityProtocol=dependencies(JSON.parse(declared[0].slice('amble-capabilities:'.length)));
+    }catch{throw Error('SKILL.md 中的 amble-capabilities 必须是有效的单行能力声明。');}
+  }
+  return {...(capabilityProtocol?{capabilityProtocol}:{}),...validateFields({name:scalar('name'),description:scalar('description'),body:match[2]}),frontmatter:match[1]};
 }
 async function copyBundle(source,target) {
   let bytes=0,count=0;const files=[];
@@ -99,6 +111,11 @@ function createSkills(directory,database) {
       const {hashDirectory}=require('../core/catalog-store/catalog.cjs');
       if(!identity||!/^[a-f0-9]{64}$/.test(identity.packageDigest)||hashDirectory(source)!==identity.packageDigest)throw Error('STORE_PACKAGE_IDENTITY');
       const fields=parseSkill(await fs.readFile(path.join(source,'SKILL.md'),'utf8'));
+      // Only the verified listing can declare project dependencies for Store packages.
+      if(identity.sourceId!=='import')delete fields.capabilityProtocol;
+      if(options.capabilityProtocol)fields.capabilityProtocol=dependencies(options.capabilityProtocol);
+      if(options.title)fields.workspaceTitle=options.title;
+      if(options.summary)fields.workspaceSummary=options.summary;
       for(const record of await readAll())if(record.fixedRelease&&JSON.stringify(record.fixedRelease)===JSON.stringify(identity)){
         if(!record.enabled)throw Error('SKILL_DISABLED');
         try{if(hashDirectory(path.dirname(record.path))===identity.packageDigest)return {skill:summary(record),reused:true};}catch{}
@@ -122,6 +139,37 @@ function createSkills(directory,database) {
       }
       builtinsReady=true;
     });},
+    createProjectSkill(input){return serial(async()=>{
+      const fields=validateFields(input);
+      if(/[\r\n]/.test(fields.name)||fields.name.length>80)throw Error('技能名称需为单行，最多 80 个字符。');
+      if((await readAll()).some(s=>s.name===fields.name))throw Error('已有同名技能，请换一个名称。');
+      if(fields.body.length>60000)throw Error('工程技能正文不能超过 60000 字。');
+      fields.capabilityProtocol=dependencies(input.capabilityProtocol);
+      fields.frontmatter=['name: '+JSON.stringify(fields.name),'description: '+JSON.stringify(fields.description),
+        'amble-capabilities: '+JSON.stringify(fields.capabilityProtocol)].join('\n');
+      await fs.mkdir(root,{recursive:true});
+      const source=await fs.mkdtemp(path.join(root,'.new-'));
+      try{
+        await fs.writeFile(path.join(source,'SKILL.md'),'');
+        return await publish(null,fields,source,'custom');
+      }finally{await fs.rm(source,{recursive:true,force:true});}
+    });},
+    async projectMethods(refs){
+      await queue;
+      if(!Array.isArray(refs)||refs.length>20)throw Error('工程技能选择无效。');
+      const all=await readAll();
+      return Promise.all(refs.map(async ref=>{
+        const r=all.find(s=>s.id===ref.id&&s.revision===ref.revision);
+        if(!r?.enabled||r.builtIn||!r.capabilityProtocol)throw Error('技能已变更、删除或停用，请重新选择。');
+        const file=await fs.readFile(r.path);
+        if(createHash('sha256').update(file).digest('hex')!==r.hash||
+          r.fixedRelease&&require('../core/catalog-store/catalog.cjs').hashDirectory(path.dirname(r.path))!==r.fixedRelease.packageDigest)
+          throw Error('技能内容已变更，请重新安装或保存技能。');
+        const {body}=parseSkill(file.toString('utf8'));
+        if(body!==r.body)throw Error('技能正文与安装记录不一致。');
+        return {...summary(r),body,capabilityProtocol:dependencies(r.capabilityProtocol)};
+      }));
+    },
     async listSystem(){await queue;return [summary(await hostSkill())];},
     async list(){await queue;return (await readAll()).map(summary);},
     async detail(id){await queue;return display(await get(id));},
@@ -180,9 +228,12 @@ function createSkills(directory,database) {
       if(old.fixedRelease)throw Error('固定版本技能为只读，请复制为自定义技能后编辑');
       if(input.version!==old.version)throw new Error('技能已更新，请重新打开后编辑');
       const fields=validateFields(input);
+      if(old.capabilityProtocol||input.capabilityProtocol)fields.capabilityProtocol=dependencies(input.capabilityProtocol||old.capabilityProtocol);
+      if(fields.capabilityProtocol&&fields.body.length>60000)throw Error('工程技能正文不能超过 60000 字。');
       // Rewrite only managed scalar fields; retain optional frontmatter metadata.
       const lines=(old.frontmatter||'').split('\n');const extra=[];
-      for(let i=0;i<lines.length;i++){if(/^(name|description):/.test(lines[i])){while(i+1<lines.length&&(/^\s/.test(lines[i+1])||!lines[i+1]))i++;}else extra.push(lines[i]);}
+      for(let i=0;i<lines.length;i++){if(/^(name|description):/.test(lines[i])){while(i+1<lines.length&&(/^\s/.test(lines[i+1])||!lines[i+1]))i++;}else if(!lines[i].startsWith('amble-capabilities:'))extra.push(lines[i]);}
+      if(fields.capabilityProtocol)extra.push('amble-capabilities: '+JSON.stringify(fields.capabilityProtocol));
       fields.frontmatter=`name: ${JSON.stringify(fields.name)}\ndescription: ${JSON.stringify(fields.description)}\n${extra.join('\n')}`.trim();
       return publish(old,fields,path.dirname(old.path),old.sourcePath,old.enabled);
     });},

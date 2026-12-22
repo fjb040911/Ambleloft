@@ -1,14 +1,28 @@
 import {test,expect,type Page} from '@playwright/test';
-async function setup(page:Page,existing=false,longHistory:boolean|number=false,interrupted=false){
- await page.addInitScript(({existing,longHistory,interrupted})=>{
+async function setup(page:Page,existing=false,longHistory:boolean|number=false,interrupted=false,longLastAnswer=false){
+ await page.addInitScript(({existing,longHistory,interrupted,longLastAnswer})=>{
   const w=window as any,provider={id:'p',name:'Fixture',configured:true,model:'fixture',models:['fixture'],baseUrl:'http://localhost/v1'};
   const run={id:'run',title:'已有任务',providerId:'p',model:'fixture',baseUrl:provider.baseUrl,status:interrupted?'interrupted':'completed',error:interrupted?'已停止，请核实结果后继续。':'',createdAt:new Date().toISOString(),messages:[{id:'u',role:'user',text:'之前的问题'},{id:'a',role:'assistant',phase:'final_answer',text:'之前的回复'}],tools:[],approvals:[],questions:[]};
   if(longHistory)run.messages=Array.from({length:typeof longHistory==='number'?longHistory:12},(_,i)=>[{id:'u'+i,role:'user',text:'历史问题 '+i},{id:'a'+i,role:'assistant',phase:'final_answer',text:('历史回答 '+i+'\n\n').repeat(12)}]).flat();
+  if(longLastAnswer)run.messages.at(-1)!.text='很长的上一轮回答。\n\n'.repeat(180);
   let listener:any;w.__calls=0;
   w.desktop={getProvider:async()=>provider,listProviders:async()=>({defaultId:'p',providers:[provider]}),getDevice:async()=>({name:'Test',memoryGB:32}),readWorkspace:async()=>({layoutMode:'classic',projects:[],tasks:[],theme:'light'}),saveWorkspace:async()=>{},listRuns:async()=>existing?[run]:[],onRun:(fn:any)=>{listener=fn;return()=>{};},onCommand:()=>()=>{},skills:{list:async()=>[]},extensions:{list:async()=>({capabilities:{},installed:[]})},
-   startRun:(input:any)=>{w.__calls++;w.__input=input;return new Promise((resolve,reject)=>{w.__reject=()=>reject(Error('测试发送失败'));w.__accept=(detailDelay=0)=>{const next={...run,status:'running',error:'',messages:[...(existing?run.messages:[]),{id:'new',role:'user',text:input.prompt}]};if(detailDelay)setTimeout(()=>listener(next),detailDelay);else listener(next);w.__reply=(text:string)=>listener({...next,messages:[...next.messages,{id:"reply",role:"assistant",phase:"final_answer",text}]});resolve(next);};});},stopRun:async()=>{}
+   startRun:(input:any)=>{w.__calls++;w.__input=input;return new Promise((resolve,reject)=>{w.__reject=()=>reject(Error('测试发送失败'));w.__accept=(detailDelay=0,rollPage=false)=>{
+     const messages=[...(existing?run.messages:[]),{id:'new',role:'user',text:input.prompt}];
+     // The desktop host opens a new history generation with the latest 30 turns.
+     const page=rollPage?messages.slice(-(29*2+1)):messages;
+     const next={...run,status:'running',error:'',messages:page,...(rollPage?{
+       historyGeneration:'next',historyBefore:page[0].id,turnOffset:(messages.length-page.length)/2,
+     }:{})};
+     if(detailDelay)setTimeout(()=>listener(next),detailDelay);else listener(next);
+     w.__reply=(text:string)=>listener({...next,messages:[...next.messages,{id:"reply",role:"assistant",phase:"final_answer",text}]});
+     w.__executor=(text?:string,phase?:string,done=false)=>listener({...next,status:done?'completed':'running',messages:[
+       ...next.messages,{id:'conversation:new',role:'assistant',agentRole:'conversation',phase:'commentary',text:'正在核对记录。'},
+       ...(text!==undefined?[{id:'worker',role:'assistant',phase,status:phase?'completed':'running',text}]:[]),
+     ]});
+     resolve(next);};});},stopRun:async()=>{}
   };
- },{existing,longHistory,interrupted});await page.goto('/');if(existing){await page.getByRole('navigation',{name:'分组导航'}).getByRole('button',{name:'任务',exact:true}).click();await page.locator('.tree-task > button:first-child').filter({hasText:'已有任务'}).click();}
+ },{existing,longHistory,interrupted,longLastAnswer});await page.goto('/');if(existing){await page.getByRole('navigation',{name:'分组导航'}).getByRole('button',{name:'任务',exact:true}).click();await page.locator('.tree-task > button:first-child').filter({hasText:'已有任务'}).click();}
 }
 test('new task immediately shows a bubble, clears the draft and animates without duplicate sends',async({page})=>{
  await setup(page);const input=page.getByRole('textbox',{name:'任务内容',exact:true});await input.fill('帮我整理方案');const color=await page.getByRole('button',{name:'发送任务',exact:true}).evaluate(e=>({background:getComputedStyle(e).backgroundColor,color:getComputedStyle(e).color}));await input.press('Enter');
@@ -55,6 +69,53 @@ for(const interrupted of [false,true])test(`long conversation stays at the lates
  await expect(page.getByLabel('正在发送的消息')).toHaveCount(0);
  await expect.poll(()=>viewport.evaluate(el=>el.scrollTop)).toBeGreaterThan(1000);
  await expect(page.locator('[data-turn-id="new"]')).toBeInViewport();
+});
+
+for(const scenario of [
+ {history:30,delay:60,lines:1},
+ {history:60,delay:60,lines:1},
+ {history:30,delay:500,lines:36},
+ {history:30,delay:0,lines:1,fromAnswer:true},
+])test(`a rolling history page keeps the outgoing bubble on screen (${scenario.history} turns, ${scenario.lines} lines, ${scenario.delay}ms)`,async({page})=>{
+ await setup(page,true,scenario.history,false,scenario.fromAnswer);
+ const viewport=page.locator('.conversation-scroll:visible');
+ const input=page.getByRole('textbox',{name:'继续对话'});
+ await input.fill(Array.from({length:scenario.lines},(_,i)=>'继续分析第 '+i+' 行').join('\n'));
+ await expect.poll(()=>viewport.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThan(2);
+ if(scenario.fromAnswer){
+  await viewport.evaluate(el=>{el.scrollTop-=4500;});
+  await expect.poll(()=>viewport.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeGreaterThan(4000);
+  await expect(viewport.locator('[data-turn-id="u29"]')).toBeInViewport();
+ }
+ await viewport.evaluate(el=>{
+  const w=window as any;
+  w.positions=[];
+  const sample=()=>{
+   const bubble=el.querySelector('.pending-message [data-slot=bubble-content], [data-turn-id="new"] [data-slot=bubble-content]');
+   if(bubble||w.positions.length)w.positions.push(bubble?.getBoundingClientRect().top??null);
+   if(!w.done)requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+ });
+ await input.press('Enter');
+ await page.waitForFunction(()=>!!(window as any).__accept&&(window as any).positions.length>=1);
+ await page.evaluate(delay=>(window as any).__accept(delay,true),scenario.delay);
+ const turn=viewport.locator('[data-turn-id="new"]');
+ await expect(turn).toBeInViewport();
+ const positions=await viewport.evaluate(async el=>{
+  const w=window as any;
+  for(let i=0;i<30;i++)await new Promise(requestAnimationFrame);
+  w.done=true;
+  const bounds=el.getBoundingClientRect();
+  return {ys:w.positions as number[],top:bounds.top,bottom:bounds.bottom};
+ });
+ const {ys,top,bottom}=positions;
+ expect(ys).not.toContain(null);
+ expect(new Set(ys).size).toBeGreaterThan(3);
+ expect(ys.every((y,i)=>!i||y<=ys[i-1]+2),JSON.stringify(ys)).toBe(true);
+ expect(ys.at(-1)!).toBeGreaterThanOrEqual(top);
+ expect(ys.at(-1)!).toBeLessThan(scenario.lines>1?top+55:bottom-80);
+ if(scenario.lines===1)expect(await viewport.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)).toBeLessThan(2);
 });
 
 test('sending from older history and restoring a failed draft does not jump back to the first turn',async({page})=>{
@@ -229,6 +290,46 @@ for(const history of [0,12,24,32])test(`narrow chat keeps the outgoing bubble pa
  expect(frames.every((s:any)=>s?.visible==='visible')).toBeTruthy();
  const rebounds=frames.flatMap((s:any,i:number)=>i&&s.y>frames[i-1].y+2?[{i,from:frames[i-1],to:s}]:[]);
  expect(rebounds).toEqual([]);
+});
+
+test('a streamed executor answer stays mounted through phase promotion and completion on a rolling page',async({page})=>{
+ await setup(page,true,30);
+ const input=page.getByRole('textbox',{name:'继续对话'});
+ await input.fill('核对记录');await input.press('Enter');
+ await page.evaluate(()=>{const w=window as any;w.__accept(0,true);w.__executor();});
+ const turn=page.locator('[data-turn-id="new"]');
+ await expect(turn.getByText('正在核对记录。')).toBeInViewport();
+ await page.evaluate(()=>(window as any).__executor(''));
+ await expect(turn.locator('[data-answer-id=worker]')).toHaveCount(1);
+ await page.evaluate(()=>(window as any).__executor('### 核对结果\n\n第一条记录'));
+ const heading=turn.getByRole('heading',{name:'核对结果'});
+ await expect(heading).toBeInViewport();
+ const samples=await heading.evaluate(async title=>{
+  const row=title.closest('[data-turn-id]')!,prompt=row.querySelector('[data-slot=bubble-content]')!;
+  const points=[];
+  const body='### 核对结果\n\n'+'第一条记录。\n\n'.repeat(36);
+  const start=performance.now();
+  let phase=0;
+  while(performance.now()-start<1400){
+   const elapsed=performance.now()-start;
+   if(phase===0&&elapsed>150){(window as any).__executor(body);phase++;}
+   if(phase===1&&elapsed>900){(window as any).__executor(body,'final_answer');phase++;}
+   if(phase===2&&elapsed>1000){(window as any).__executor(body,'final_answer',true);phase++;}
+   await new Promise(requestAnimationFrame);
+   if(!title.isConnected||!prompt.isConnected)throw Error('Remounted a visible message');
+   points.push([prompt.getBoundingClientRect().top,title.getBoundingClientRect().top,elapsed]);
+  }
+  return points;
+ });
+ for(const col of [0,1]){
+  const positions=samples.map(p=>p[col]);
+  expect(positions.every((y,i)=>!i||y<=positions[i-1]+2)).toBe(true);
+  expect(positions[0]-positions.at(-1)!).toBeGreaterThan(150);
+  const ys=samples.filter(p=>p[2]>850).map(p=>p[col]);
+  expect(Math.max(...ys)-Math.min(...ys)).toBeLessThan(3);
+ }
+ await turn.locator('.turn-progress-toggle').click();
+ await expect(turn.getByText('正在核对记录。')).toBeVisible();
 });
 
 test('a visible reply opening stays put when its next lines arrive',async({page})=>{

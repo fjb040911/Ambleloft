@@ -11,7 +11,7 @@ async function loadSources(file = process.env.AMBLE_STORE_SOURCE_FILE ?? path.jo
   if (!file) return [];
   const stat = await fs.stat(file); if (!stat.isFile() || stat.size > 16000) throw Error('STORE_INVALID_SOURCE_FILE');
   const values = JSON.parse(await fs.readFile(file, 'utf8'));
-  // The curated MVP deliberately has one configured source, not a user-supplied URL API.
+  // Settings can override the transport address of the one pinned source.
   if (!Array.isArray(values) || values.length > 1) throw Error('STORE_INVALID_SOURCE_FILE');
   return values.map(validateSource);
 }
@@ -33,15 +33,20 @@ async function download(url, limit, {signal, fetcher = fetch, timeout = 30000, b
 class CatalogStore {
   constructor({directory, database, skills, extensions, sources = [], publish = () => {}, fetcher, now = Date.now, hostVersion = require('../../package.json').version}) {
     this.root = path.join(directory, 'catalog-store'); this.database = database; this.skills = skills; this.extensions = extensions;
-    this.sources = sources.map(validateSource); this.publish = publish; this.fetcher = fetcher; this.now = now; this.hostVersion = hostVersion;
+    this.sources = sources.map(validateSource); this.defaultAddress = this.sources[0]?.baseUrl; this.publish = publish; this.fetcher = fetcher; this.now = now; this.hostVersion = hostVersion;
     this.skillPackages = new PackageStore(path.join(this.root, 'skills'), path.join(__dirname, 'skill-validator.cjs'));
     this.busy = new Map(); this.queue = Promise.resolve(); this.refreshing = null; this.cacheQueue = Promise.resolve(); this.mappingQueue = Promise.resolve();
   }
   async initialize() { await fs.mkdir(this.root, {recursive: true}); await this.skillPackages.initialize(); }
   get source() { return this.sources[0]; }
+  get catalogFile() {
+    const url = this.source?.baseUrl;
+    return path.join(this.root, !url || url === this.defaultAddress ? 'catalog.json' :
+      'catalog-' + crypto.createHash('sha256').update(url).digest('hex') + '.json');
+  }
   async readCache() {
     try {
-      const file = path.join(this.root, 'catalog.json'), stat = await fs.stat(file);
+      const file = this.catalogFile, stat = await fs.stat(file);
       if (stat.size > MAX_CATALOG) return null;
       const envelope = JSON.parse(await fs.readFile(file, 'utf8'));
       return {...verifyEnvelope(envelope, this.source, this.now()), envelope};
@@ -49,16 +54,18 @@ class CatalogStore {
   }
   async refresh(signal) {
     if (!this.source) throw Error('STORE_NOT_CONFIGURED');
+    const file = this.catalogFile, baseUrl = this.source.baseUrl;
     const old = await this.readCache();
-    const raw = await download(new URL('catalog.json', this.source.baseUrl).href, MAX_CATALOG, {fetcher: this.fetcher, signal});
+    const raw = await download(new URL('catalog.json', baseUrl).href, MAX_CATALOG, {fetcher: this.fetcher, signal});
     const envelope = JSON.parse(raw.toString('utf8')), verified = verifyEnvelope(envelope, this.source, this.now());
     if (verified.stale) throw Error('STORE_CATALOG_EXPIRED');
     if (old && Date.parse(verified.catalog.generatedAt) < Date.parse(old.catalog.generatedAt)) throw Error('STORE_CATALOG_ROLLBACK');
     const save = this.cacheQueue.then(async () => {
+      if (file !== this.catalogFile) throw Error('STORE_ADDRESS_CHANGED');
       const latest = await this.readCache();
       if (latest && Date.parse(verified.catalog.generatedAt) < Date.parse(latest.catalog.generatedAt)) throw Error('STORE_CATALOG_ROLLBACK');
       const tmp = path.join(this.root, 'catalog-' + crypto.randomUUID() + '.tmp');
-      try { await fs.writeFile(tmp, raw, {flag: 'wx'}); await fs.rename(tmp, path.join(this.root, 'catalog.json')); } finally { await fs.rm(tmp, {force: true}); }
+      try { await fs.writeFile(tmp, raw, {flag: 'wx'}); await fs.rename(tmp, file); } finally { await fs.rm(tmp, {force: true}); }
     });
     this.cacheQueue = save.catch(() => {}); await save;
     return verified;
@@ -119,11 +126,13 @@ class CatalogStore {
       other.sourceId === row.sourceId && other.listingId === row.listingId && other.entityId === row.entityId));
   }
   async catalog({localOnly = false, refresh = false, refreshIfExpired = false, page, detailId} = {}) {
+    const address = this.source?.baseUrl;
     let value = this.source ? await this.readCache() : null, error;
     if (!localOnly && this.source && (refresh || this.refreshing || !value || (value.stale && refreshIfExpired))) {
-      try { if (!this.refreshing) this.refreshing = this.refresh().finally(() => { this.refreshing = null; }); value = await this.refreshing; }
+      try { if (!this.refreshing) { const pending = this.refresh().finally(() => { if (this.refreshing === pending) this.refreshing = null; }); this.refreshing = pending; } value = await this.refreshing; }
       catch (failure) { error = failure.message; }
     }
+    if (address !== this.source?.baseUrl) return this.catalog({localOnly,refresh,refreshIfExpired,page,detailId});
     const entries=value ? catalogEntries(value.catalog) : [];
     // Older signed snapshots identified connectors with a category. Preserve offline installs.
     const items=entries.map(item=>({...item,kind:item.kind==='extension'&&item.categoryIds?.includes('connector')?'connector':item.kind,categories:listingCategories(item)}));
@@ -200,9 +209,12 @@ class CatalogStore {
         if ((await this.skills.list()).some(existing => existing.name === item.entityName)) throw Error('STORE_IDENTITY_CONFLICT');
         if (await confirmations.skill?.(item) !== true) return {kind: item.kind, entityId: '', cancelled: true}; check();
         const importedRoot = path.join(this.skillPackages.root, revision.relativePath);
-        await journal(hashDirectory(importedRoot, {skillImport: true}));
+        await journal(item.capabilityProtocol?release.packageDigest:hashDirectory(importedRoot, {skillImport: true}));
         operation.committing = true;
-        const result = await this.skills.importFolder(importedRoot);
+        const result = item.capabilityProtocol
+          ? await this.skills.installFrozen(importedRoot,{sourceId:this.source.id,listingId:item.id,version:release.version,packageDigest:release.packageDigest,artifactSha256:release.artifactSha256},
+             {capabilityProtocol:item.capabilityProtocol,title:item.title,summary:item.summary})
+          : await this.skills.importFolder(importedRoot);
         if (!result.skill) throw Error('STORE_IDENTITY_CONFLICT');
         entityId = result.skill.id; installedRevision = result.skill.revision;
         installedDigest = hashDirectory(path.dirname(result.skill.path));

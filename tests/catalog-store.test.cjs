@@ -293,3 +293,49 @@ test('installed origin survives cache removal and older mappings resolve from th
   await fs.unlink(path.join(f.store.root, 'catalog.json'));
   assert.deepEqual((await read()).installed[0].origin, origin);
 });
+
+test('signed expert snapshot carries role and skill dependencies through activation and offline reuse',async t=>{
+  const {root,db,store,skills,item,responses}=await fixture(t);
+  const {WorkforceService}=require('../core/workforce/service.cjs');
+  const {validateDocuments}=require('../core/catalog-store/expert-contract.cjs');
+  const {match}=require('../core/extensions/capability-protocol.cjs');
+  const need=id=>({version:1,requires:[id]});
+  const record='library.record.read@1',loan='library.loan.read@1';
+  Object.assign(item,{capabilityProtocol:need(loan),validation:{packageVerifiedAt:new Date().toISOString()},contentSource:{kind:'store',name:'Books',developer:'Books'}});
+  const release={sourceId:source.id,listingId:item.id,version:item.release.version,packageDigest:item.release.packageDigest,artifactSha256:item.release.artifactSha256};
+  const content={name:'Librarian',domain:'Books',summary:'Review',responsibilities:[{id:'lookup',text:'Review records'}],
+    deliverables:[{id:'summary',name:'Review',acceptanceCriteria:['Check source']}],workingMethods:['Read'],boundaries:['Read only'],requiredInputs:['Record']};
+  const note={'zh-CN':'核查',en:'Check'};
+  const role={sourceId:source.id,id:'books.reader',publisher:'Books',version:'1.0.0',status:'published',categoryIds:[],capabilityProtocol:need(record),
+    content:{'zh-CN':content,en:content},skills:[{id:'lookup',release,defaultSelected:true,responsibilityIds:['lookup'],recommendationId:'one',
+      usage:{mode:'when-relevant',when:note,whenNot:note}}]};
+  const docs={roles:[role],skills:[item],recommendations:[{id:'one',roleId:role.id,roleVersion:role.version,skill:release,reason:note}],categories:[]};
+  for(const entry of [role,item]){
+    const version=entry.capabilityProtocol.version;
+    entry.capabilityProtocol.version=9;assert.throws(()=>validateDocuments(docs),/INVALID_CAPABILITY/);
+    entry.capabilityProtocol.version=version;
+  }
+  const snapshotId='1'.repeat(64),files=new Map();
+  const documents=Object.entries(docs).map(([id,items])=>{
+    const bytes=Buffer.from(JSON.stringify({schemaVersion:2,kind:id,items})),path='snapshots/'+snapshotId+'/'+id+'.json';
+    files.set('/'+path,bytes);return {id,path,size:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')};
+  });
+  files.set('/api/v1/manifest',JSON.stringify(sign({schemaVersion:2,sourceId:source.id,snapshotId,sequence:1,documents,
+   generatedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+86400000).toISOString()})));
+  const w=new WorkforceService({directory:root,database:db,skills,catalog:store,fetcher:async url=>new Response(files.get(new URL(url).pathname))});
+  await w.initialize();
+  const template=(await w.roles({refresh:true})).items[0];
+  assert.deepEqual(template.capabilityProtocol,need(record));
+  assert.deepEqual(template.skills[0].capabilityProtocol,need(loan));
+  const value={...template.en,capabilityProtocol:template.capabilityProtocol,templateRef:{id:role.id,version:role.version},skills:template.skills};
+  await w.submit({commandId:'contract',value});await w.installQueue;await w.queue;
+  files.clear();responses.offline=true;
+  const employee=(await w.snapshot()).employees[0];
+  assert.equal(employee?.status,'ready');
+  assert.deepEqual(employee.skills[0].capabilityProtocol,need(loan));
+  const provider=new Map([[record,'books.read'],[loan,'books.loan']]);
+  assert.deepEqual(match(employee,provider,[record]).missing,[loan]);
+  assert.equal(match(employee,provider,[record,loan]).status,'compatible');
+  assert.deepEqual((await w.roles()).items[0].capabilityProtocol,need(record));
+  await w.shutdown();
+});

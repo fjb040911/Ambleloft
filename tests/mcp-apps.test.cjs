@@ -212,3 +212,92 @@ test('after upgrade only prior native operation names scoped to this extension a
    assert.deepEqual(f.apps.priorSurfaceOperations(f.run,f.item),[]);
  }
 });
+
+async function upgradedFixture(){
+ const f=nativeFixture();
+ await f.capture();
+ const record=f.run.taskApps[0];
+ f.item.active='upgraded';
+ f.item.generation++;
+ f.status.exposeTo=['page'];
+ f.status.inputSchema={properties:{historyFor:{enum:[f.op.id]},prefill:{type:'object',properties:{option:{type:'string'}},additionalProperties:false}}};
+ f.status.outputSchema={properties:{a2uiPatch:{},a2ui:{},historyMode:{}}};
+ record.input={option:'saved'};
+ const fresh=structuredClone(f.messages);
+ fresh[1].updateComponents.components[0].children.push('label');
+ fresh[1].updateComponents.components.push({component:'Text',id:'label',text:{'@path':'/view/title'}});
+ fresh.push({version:'1.0',updateDataModel:{surfaceId:'sample',path:'/view',value:{title:'Current result',proof:'private'}}});
+ const reads=[];
+ f.service.hosts.invoke=async(_id,op,input,options)=>{
+   await options.guard();
+   reads.push({op,input});
+   return {a2ui:JSON.stringify(fresh),historyMode:'snapshot'};
+ };
+ return {...f,reads,record,fresh};
+}
+test('current package can supply a read-only projection without old credentials or executable components',async()=>{
+ const f=await upgradedFixture();
+ const {sessionId,mode,surface}=await f.open();
+ assert.equal(mode,'snapshot');
+ assert.deepEqual(f.reads,[{op:f.status.id,input:{projectId:'p',historyFor:f.op.id,prefill:{option:'saved'}}}]);
+ assert.equal(f.record.revision,'digest');
+ assert.match(JSON.stringify(surface),/Current result/);
+ assert.doesNotMatch(JSON.stringify(surface),/private|proof|submit|Refresh|Save/);
+ for(const method of ['a2ui/action','a2ui/read','a2ui/home','tools/call'])
+   assert.ok((await f.rpc(sessionId,method,method,f.action)).error);
+ assert.equal(f.reads.length,1);
+ assert.equal(f.counts().confirmed,0);
+});
+test('unrecognized extensions get a static snapshot and no old refresh or write dispatch',async()=>{
+ const f=await upgradedFixture();
+ f.status.effect='write';
+ const {sessionId,mode,surface}=await f.open();
+ assert.equal(mode,'original');
+ assert.equal(surface[1].updateComponents.components.length,1);
+ assert.ok((await f.rpc(sessionId,'s','a2ui/action',f.action)).error);
+ assert.deepEqual(f.reads,[]);
+});
+test('restoration allows only actions in a fresh validated card and expires at the next revision',async()=>{
+ const f=await upgradedFixture();
+ f.fresh[1].updateComponents.components[2].action.event.name='other';
+ f.service.hosts.invoke=async(_id,op,input)=>input.historyFor?{a2ui:JSON.stringify(f.fresh),historyMode:'interactive'}:{a2uiPatch:JSON.stringify(f.fresh.slice(2))};
+ const {sessionId,mode}=await f.open();
+ assert.equal(mode,'restored');
+ assert.ok((await f.rpc(sessionId,'r','a2ui/read')).result);
+ assert.ok((await f.rpc(sessionId,'s','a2ui/action',f.action)).error);
+ f.item.active='next';
+ assert.ok((await f.rpc(sessionId,'r2','a2ui/read')).error);
+ assert.equal(f.counts().confirmed,0);
+});
+test('recovery fails closed for moved, archived, denied, removed or disabled cards',async()=>{
+ for(const [change,reason] of [
+  [f=>f.run.projectId='q',/FORBIDDEN/],[f=>f.run.archivedAt='now',/FORBIDDEN/],
+  [f=>f.service.check=async()=>{throw Error('FORBIDDEN')},/FORBIDDEN/],
+  [f=>f.item.enabled=false,/SURFACE_DISABLED/],[f=>f.service.items=[],/SURFACE_UNINSTALLED/],
+  [f=>f.record.superseded=true,/NOT_FOUND/],[f=>f.item.manifest.operations=[f.status],/SURFACE_RETIRED/]
+ ]){
+   const f=await upgradedFixture();change(f);
+   await assert.rejects(f.open(),reason);
+   assert.equal(f.apps.sessions.size,0);assert.equal(f.reads.length,0);
+ }
+});
+test('reviewed or partially supported inputs never become a reusable prefill',async()=>{
+ for(const input of [{reviewedChange:'x'},{option:'a',unknown:'b'},{proof:'old'}]){
+   const f=await upgradedFixture();f.record.input=input;
+   await f.open();
+   assert.deepEqual(f.reads[0].input,{projectId:'p',historyFor:f.op.id});
+ }
+});
+test('a concurrent upgrade invalidates an in-flight historical read',async()=>{
+ const f=await upgradedFixture(),read=f.service.hosts.invoke;
+ f.service.hosts.invoke=async(...args)=>{const result=await read(...args);f.item.active='again';return result};
+ await assert.rejects(f.open(),/FORBIDDEN/);
+ assert.equal(f.apps.sessions.size,0);
+});
+
+test('presentation and action availability are independent extension outcomes',async()=>{
+ const f=nativeFixture();
+ f.op.outputSchema.properties.actionAvailable={type:'boolean'};
+ f.service.hosts.invoke=async()=>({a2ui:JSON.stringify(f.messages),summary:'Blocked',actionAvailable:false});
+ assert.deepEqual((await f.capture()).value,{presented:true,actionAvailable:false,summary:'Blocked'});
+});

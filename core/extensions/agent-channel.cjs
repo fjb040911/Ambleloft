@@ -1,7 +1,7 @@
 // One ephemeral, authenticated MCP endpoint per host-owned execution context.
 const http=require('node:http');const {randomBytes,timingSafeEqual}=require('node:crypto');
 const {uiDataSchema}=require('../ui/data-schema.cjs');
-const TOOLS=[{name:'extension_list_operations',description:'Read the current authorized operations for installed extensions and connectors in this task. Use this to answer capability questions, including after an upgrade. For work requests use view=full once to obtain the input schemas. Only use view=summary for general capability questions without an action. Listing operations does not execute them.',inputSchema:{type:'object',properties:{view:{type:'string',enum:['full','summary']}},additionalProperties:false}},{name:'extension_invoke_operation',description:'Invoke a listed operation. For queries inspect the returned object, scope, completeness and missing data before drawing conclusions. Host authorization and confirmation always apply. Never retry an unknown outcome automatically.',inputSchema:{type:'object',properties:{operationId:{type:'string'},input:{type:'object'}},required:['operationId','input'],additionalProperties:false}}];
+const TOOLS=[{name:'extension_list_operations',description:'Read the current authorized operations for installed extensions and connectors in this task. Use this to answer capability questions, including after an upgrade. For large catalogs use view=summary to find the exact ID, then pass operationId to retrieve its full input schema. If output is truncated, fetch the single operation before invoking. Never guess field names. Listing operations does not execute them.',inputSchema:{type:'object',properties:{view:{type:'string',enum:['full','summary']},operationId:{type:'string',minLength:1,maxLength:256}},additionalProperties:false}},{name:'extension_invoke_operation',description:'Invoke a listed operation. For queries inspect the returned object, scope, completeness and missing data before drawing conclusions. Host authorization and confirmation always apply. Never retry an unknown outcome automatically.',inputSchema:{type:'object',properties:{operationId:{type:'string'},input:{type:'object'}},required:['operationId','input'],additionalProperties:false}}];
 async function createAgentChannel({list,invoke,tools,resource,skillCatalog,forms,skills,ui,inputs,remote,creation,collaboration,computerUse,desktopTask}){
  const token=randomBytes(32).toString('hex'),controllers=new Set();let closed=false,paused=false;
  const server=http.createServer(async(req,res)=>{
@@ -57,8 +57,11 @@ async function createAgentChannel({list,invoke,tools,resource,skillCatalog,forms
     else if(forms&&m.params.name==='forms_read_submission'&&typeof args.submissionId==='string'&&Object.keys(args).length===1)value=await forms.read(args.submissionId);
     else if(forms&&m.params.name==='forms_list')value=await forms.list();
     else if(forms&&m.params.name==='forms_present'&&typeof args.key==='string')value=await forms.present(args);
-    else if(list&&m.params.name===TOOLS[0].name&&(Object.keys(args).length===0||(['summary','full'].includes(args.view)&&Object.keys(args).length===1))){
-     const operations=await list(abort.signal);
+    else if(list&&m.params.name===TOOLS[0].name&&Object.entries(args).every(([k,v])=>
+      k==='view'?['summary','full'].includes(v):k==='operationId'&&typeof v==='string'&&v.length>0&&v.length<=256)){
+     // Resolve against the current grant, including on follow-up lookups.
+     const available=await list(abort.signal);
+     const operations=args.operationId?available.filter(op=>op.id===args.operationId):available;
      value=args.view==='summary'?operations.map(({id,title,effect,inputSchema})=>({id,title,effect,...(inputSchema?.required?.length?{requiredInputs:inputSchema.required}:{})})):operations;
     }
     else if(invoke&&m.params.name===TOOLS[1].name&&typeof args.operationId==='string'&&args.input&&typeof args.input==='object'&&!Array.isArray(args.input)&&Object.keys(args).every(k=>['operationId','input'].includes(k)))value=await invoke(args.operationId,args.input,abort.signal);

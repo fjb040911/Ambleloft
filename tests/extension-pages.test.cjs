@@ -49,6 +49,35 @@ test('new page initializes with owner locale, saved preference, or system fallba
  host.contexts.clear();language='en';onRead=()=>{host.owners.get(owner.id).locale='de';};
  assert.equal(await open(),'de','newer context wins over pending workspace read');
  host.closeOwner(owner.id);
+ const page={projectId:'owned',activityId:'run-1'};
+ const openPage=()=>host.open(event,{extensionId:item.id,slotId:'view',workspaceTarget:page});
+ host.contexts.set(owner.id,{locale:'en',projectId:'owned'});
+ item.manifest.contributes.workspace={};
+ host.workspace.read=async()=>({projects:[{id:'owned',type:'extension',provider:{extensionId:'other'}}]});
+ await assert.rejects(openPage(),/FORBIDDEN/);
+ host.workspace.read=async()=>({projects:[{id:'owned',type:'extension',provider:{extensionId:item.id}}]});
+ await openPage();
+ const projectPage=host.owners.get(owner.id);
+ assert.deepEqual(host.context(projectPage).workspaceTarget,page);
+ await host.updateContext(event,{projectId:null,locale:'en'});
+ assert.equal(projectPage.closed,true);
+ await assert.rejects(openPage(),/FORBIDDEN/);
+ item.manifest.contributes.workspace.views=[{id:'home',type:'overview'},{id:'books',type:'page',title:'Books'},{id:'reader',type:'projectPage'}];
+ const route=(workspaceViewId,workspaceTarget)=>host.open(event,{extensionId:item.id,slotId:'route',workspaceViewId,workspaceTarget});
+ for(const id of ['missing','home','reader'])await assert.rejects(route(id),/FORBIDDEN/);
+ await route('books');
+ const books=host.owners.get(owner.id);
+ assert.equal(host.context(books).workspaceViewId,'books');
+ assert.equal(host.context(books).workspaceTarget,undefined);
+ await host.updateContext(event,{projectId:'owned',locale:'en'});
+ assert.equal(books.closed,true);
+ await assert.rejects(openPage(),/FORBIDDEN/);
+ await assert.rejects(route('books',page),/FORBIDDEN/);
+ await route('reader',page);
+ const reader=host.context(host.owners.get(owner.id));
+ assert.equal(reader.workspaceViewId,'reader');
+ assert.deepEqual(reader.workspaceTarget,page);
+ host.closeOwner(owner.id);
 });
 test('business entry availability follows host conditions without conflating permission grants',()=>{
  const {ExtensionService}=require('../core/extensions/service.cjs');const service=new ExtensionService({},{});
@@ -91,4 +120,22 @@ test('extension view follows owner color scheme across partial project context u
  assert.equal(host.context({owner:{id:'b'}}).theme,'dark');
  await host.updateContext({},{theme:'dark'});
  assert.equal(host.context({owner}).theme,'dark');
+});
+
+test('transient credential prompts are generation isolated, single-use and never persisted',async()=>{
+ const {ExtensionService}=require('../core/extensions/service.cjs');
+ const calls=[];
+ const service=new ExtensionService({call:async(method,args)=>{
+   calls.push({method,args});
+   if(method==='extensionData')return {value:null,revision:null};
+ }});
+ const ctx={id:'sample.auth',generation:1};
+ await service.stageSecret(ctx,'once','temporary-input');
+ const read=c=>service.storage(c,'once',{kind:'secret'});
+ assert.equal((await read({...ctx,generation:2})).value,null);
+ assert.equal((await read({...ctx,id:'another.provider'})).value,null);
+ assert.equal((await read(ctx)).value,'temporary-input');
+ assert.equal((await read(ctx)).value,null);
+ assert.equal(service.transient.size,0);
+ assert.ok(!JSON.stringify(calls).includes('temporary-input'));
 });

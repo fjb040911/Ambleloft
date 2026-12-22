@@ -122,3 +122,111 @@ test('input diagnostics identify nested fields and never quote submitted values'
  assert.match(message,/input\.items\[0\]\.extra .*移除/);
  assert.doesNotMatch(message,/do-not-echo|可选字段/);
 });
+
+test('workspace experts require local skill files and scoped read operations',t=>{
+ const m=fresh(), prefix=m.publisher+'.'+m.name+'.';
+ const operation=(name,effect,keys)=>({
+  id:prefix+name,handler:name,title:name,description:'Workspace example',effect,projectScoped:false,exposeTo:['page'],
+  inputSchema:{type:'object',properties:Object.fromEntries(keys.map(k=>[k,{type:'string',maxLength:160}])),required:keys,additionalProperties:false},
+  outputSchema:{type:'object',properties:{result:{type:'string',maxLength:1024}},required:['result'],additionalProperties:false},
+  requiredPermissions:[]
+ });
+ const list=operation('directory','read',[]),create=operation('create','write',['name','scope','requestId']);
+ m.operations.push(list,create);
+ const spec=m.contributes.workspace={title:'Library',icon:'database',overview:'Home',activity:'Activity',
+   projects:'Books',directory:list.id,create:create.id,createTitle:'Create',nameLabel:'Name',agentOperations:[m.operations[0].id]};
+ spec.experts=[{id:'reader',title:'Reader',description:'Read a book',skills:['book-info'],operations:[m.operations[0].id]}];
+ assert.equal(validateManifest(m).ok,true);
+ for(const change of [
+  (w,e)=>w.experts.push({...e}), (w,e)=>e.skills.push('../shared'),
+  (w,e)=>e.skills.push('book-info'), (w,e)=>e.operations.push(list.id),
+  (w,e)=>e.operations=[], (w,e)=>e.title=' ', (w,e)=>e.prompt='external',
+  w=>w.agentOperations=[], (w,e,copy)=>copy.skills=['workspace-skills/book-info'],
+  (w,e,copy)=>copy.operations[0].effect='write'
+ ]){
+  const copy=structuredClone(m),w=copy.contributes.workspace;
+  change(w,w.experts[0],copy);
+  assert.equal(validateManifest(copy).ok,false,String(change));
+ }
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'amble-expert-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const file=path.join(root,'workspace-skills/book-info/SKILL.md');
+ for(const name of [m.main,'web/index.html','workspace-skills/book-info/SKILL.md']){
+  fs.mkdirSync(path.dirname(path.join(root,name)),{recursive:true});
+ }
+ fs.writeFileSync(path.join(root,m.main),'');
+ fs.writeFileSync(path.join(root,'web/index.html'),'');
+ fs.writeFileSync(path.join(root,'extension.json'),JSON.stringify(m));
+ assert.equal(validatePackage(root).ok,false);
+ const text='---\nname: book-info\ndescription: Review the catalog\n---\nUse the reader.';
+ fs.writeFileSync(file,text);
+ const result=validatePackage(root);
+ assert.equal(result.ok,true,JSON.stringify(result.errors));
+ for(const invalid of [text.replace('book-info','other'),text+'x'.repeat(8192),text.split('Use')[0]]){
+  fs.writeFileSync(file,invalid);assert.equal(validatePackage(root).ok,false);
+ }
+ fs.unlinkSync(file);
+ fs.writeFileSync(path.join(root,'other.md'),text);
+ fs.symlinkSync(path.join(root,'other.md'),file);
+ assert.equal(validatePackage(root).ok,false);
+});
+test('workspace directory and creation remain page-only and agent operations are scoped',()=>{
+ const m=fresh(), prefix=m.publisher+'.'+m.name+'.';
+ const operation=(name,effect,keys)=>({
+  id:prefix+name,handler:name,title:name,description:'Workspace example',effect,projectScoped:false,exposeTo:['page'],
+  inputSchema:{type:'object',properties:Object.fromEntries(keys.map(k=>[k,{type:'string',maxLength:160}])),required:keys,additionalProperties:false},
+  outputSchema:{type:'object',properties:{result:{type:'string',maxLength:1024}},required:['result'],additionalProperties:false},
+  requiredPermissions:[]
+ });
+ const list=operation('directory','read',[]),create=operation('create','write',['name','scope','requestId']);
+ m.operations.push(list,create);
+ const spec=m.contributes.workspace={title:'Library',icon:'database',overview:'Home',activity:'Activity',
+   projects:'Books',directory:list.id,create:create.id,createTitle:'Create',nameLabel:'Name',agentOperations:[m.operations[0].id]};
+ const result=validateManifest(m);
+ assert.equal(result.ok,true,JSON.stringify(result.errors));
+ Object.assign(spec,{
+   views:[{id:'start',type:'overview'},{id:'books',type:'page',title:'Books'},{id:'reader',type:'projectPage'}],
+   sidebar:{sections:[{type:'navigation',items:[{view:'start',icon:'layout-dashboard'},
+     {view:'books',icon:'book-open',badge:'pending'},{action:'create',icon:'plus'}]},{type:'projectTree'}]}
+ });
+ assert.equal(validateManifest(m).ok,true);
+ for(const change of [
+   w=>delete w.views,w=>delete w.sidebar,w=>w.views.push({id:'start',type:'activity'}),
+   w=>w.views.push({id:'other',type:'overview'}),w=>w.sidebar.sections.push({type:'projectTree'}),
+   w=>w.sidebar.sections[0].items[1].view='other',w=>w.sidebar.sections[0].items[1].view='reader',
+   w=>w.sidebar.sections[0].items[0].action='create',w=>w.sidebar.sections[0].items[2].action='import',
+   w=>w.sidebar.sections[0].items[1].icon='https://external',w=>w.views[1].entry='../index.html',
+   w=>w.sidebar.sections[0].items[0].when='run()'
+ ]){
+   const copy=structuredClone(m);change(copy.contributes.workspace);
+   assert.equal(validateManifest(copy).ok,false,String(change));
+ }
+ delete spec.sidebar;delete spec.views;
+ list.exposeTo.push('agent');assert.equal(validateManifest(m).ok,false);list.exposeTo.pop();
+ spec.agentOperations=[list.id];assert.equal(validateManifest(m).ok,false);spec.agentOperations=[];
+ create.inputSchema.required.pop();assert.equal(validateManifest(m).ok,false);
+});
+
+test('optional capability contracts validate operation scope and expert subsets without changing legacy manifests',()=>{
+ const m=fresh(),op=m.operations[0],dir=m.publisher+'.'+m.name+'.directory';
+ m.operations.push({id:dir,handler:'directory',effect:'read',title:'List',description:'List projects',
+  exposeTo:['page'],projectScoped:false,requiredPermissions:[],
+  inputSchema:{type:'object',properties:{},additionalProperties:false},
+  outputSchema:{type:'object',properties:{result:{type:'string',maxLength:100}},required:['result'],additionalProperties:false}});
+ const w=m.contributes.workspace={title:'Books',overview:'Home',activity:'Activity',projects:'Books',directory:dir,icon:'database',agentOperations:[op.id]};
+ assert.equal(validateManifest(m).ok,true);
+ const id='library.record.read@1',provide={id,operation:op.id};
+ w.capabilityProtocol={version:1,provides:[provide]};
+ w.experts=[{id:'reader',title:'Reader',description:'Review',skills:['read-book'],operations:[op.id],capabilityProtocol:{version:1,requires:[id]}}];
+ assert.equal(validateManifest(m).ok,true);
+ for(const change of [
+   p=>p.version=2,p=>p.provides.push(provide),p=>p.provides[0].operation=dir,p=>p.provides[0].id='library.record.read',
+   (p,s)=>s.agentOperations=[],(p,s)=>s.experts[0].capabilityProtocol.requires=['library.record.read@2'],
+   (p,s)=>s.experts[0].capabilityProtocol.optional=[id],(p,s,v)=>v.operations[0].effect='write',
+   (p,s,v)=>v.operations[0].projectScoped=false,(p,s,v)=>v.operations[0].exposeTo=['page']
+ ]){
+  const copy=structuredClone(m),spec=copy.contributes.workspace;
+  change(spec.capabilityProtocol,spec,copy);
+  assert.equal(validateManifest(copy).ok,false);
+ }
+});

@@ -71,7 +71,9 @@ try {
   await page.getByRole('textbox', { name: '任务内容' }).fill('桌面 Codex 集成验证');
   await page.getByRole('button', { name: '发送任务', exact: true }).click();
   await page.getByText('Desktop Codex verified', { exact: true }).waitFor({ timeout: 45000 });
-  await page.getByText('本轮已结束', { exact: true }).waitFor();
+  // Simple replies may have no process panel. Check the persisted run and the optional account directly.
+  await page.waitForFunction(async()=> (await window.desktop.listRuns()).some(r=>r.status==='completed'));
+  assert.equal((await page.evaluate(()=>window.desktop.enterprise.snapshot())).account,null);
   await page.screenshot({ path: 'test-results/desktop-conversation.png' });
   await page.reload();
   await showTasks(page);await taskButton(page,'桌面 Codex 集成验证').click();

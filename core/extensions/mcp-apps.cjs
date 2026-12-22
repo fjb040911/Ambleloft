@@ -4,6 +4,7 @@ const {isDeepStrictEqual}=require('node:util');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const native=require('./a2ui/protocol.cjs');
+const history=require('./a2ui/history.cjs');
 const VERSION='2026-01-26';
 const MIME='text/html;profile=mcp-app';
 const CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms";
@@ -70,6 +71,7 @@ class McpApps {
  async dispatchTask(id,input,context,run,turnKey,item,entry){
   const revision=item.active,generation=item.generation;
   const task={ref:native.taskRef(run,item.id)};
+  if(run.projectEvent?.extensionId===item.id)task.originId=run.projectEvent.id;
   if(task.ref&&context.projectId===run.projectId){
    const prior=this.priorSurfaceOperations(run,item);
    if(prior.length)task.priorSurfaceOperations=prior;
@@ -83,6 +85,7 @@ class McpApps {
    const record={id:randomUUID(),turnKey,conversationId:run.conversationId,projectId:run.projectId,extensionId:item.id,revision,
      operationId:id,resourceUri:'a2ui:'+surface.id,title:this.service.localized(item,op.title),extensionName:this.service.displayName(item),
      input:structuredClone(input),definition:result.value.a2ui};
+   if(context.reviewedPreview===true&&context.reviewCycle)record.reviewCycle=structuredClone(context.reviewCycle);
    const prior=run.taskApps||[];
    const replace=op.outputSchema.properties.replacePrevious&&result.value.replacePrevious===true;
    if(replace)record.surfaceGroup=task.ref+'/'+id;
@@ -91,7 +94,8 @@ class McpApps {
    await this.runtime.persist(undefined,run);
    if(replace&&entry)entry.card=record;
    // The model sees only the public acknowledgement. Bound values stay in the task.
-   return {...result,value:{presented:true,summary:result.value.summary||record.title}};
+   return {...result,value:{presented:true,summary:result.value.summary||record.title,
+     ...(op.outputSchema.properties.actionAvailable?.type==='boolean'&&typeof result.value.actionAvailable==='boolean'?{actionAvailable:result.value.actionAvailable}:{})}};
   }
   const uri=item.manifest.operations.find(op=>op.id===id)?._meta?.ui?.resourceUri;
   if(result.ok&&uri&&item.active===revision&&item.generation===generation&&!context.signal?.aborted){
@@ -131,7 +135,7 @@ class McpApps {
   const run=this.runtime.runs.find(r=>r.id===s.runId);
   if(!run||run.archivedAt||run.conversationId!==s.record.conversationId||run.projectId!==s.record.projectId||!this.findRecord(run,s.record.id))throw fault('FORBIDDEN');
   const item=this.router.item(s.record.operationId);
-  if(item.id!==s.record.extensionId||item.active!==s.record.revision||item.generation!==s.generation)throw fault('FORBIDDEN');
+  if(item.id!==s.record.extensionId||item.active!==s.revision||item.generation!==s.generation)throw fault('FORBIDDEN');
   return item;
  }
  async check(s){const item=this.validate(s),operation=item.manifest.operations.find(op=>op.id===s.record.operationId);
@@ -140,18 +144,56 @@ class McpApps {
  async open(owner,{runId,appId}){
   if([...this.sessions.values()].filter(s=>s.owner.id===owner.id).length>=12)throw fault('BUSY');
   const run=this.runtime.runs.find(r=>r.id===runId),record=this.findRecord(run,appId);if(!record)throw fault('NOT_FOUND');
+  const isNative=record.resourceUri.startsWith('a2ui:');
+  const installed=this.service.items.find(i=>i.id===record.extensionId);
+  if(isNative){
+   if(!installed)throw fault('SURFACE_UNINSTALLED');
+   if(!installed.enabled||!installed.trusted||installed.pending)throw fault('SURFACE_DISABLED');
+   if(!installed.manifest.operations.some(o=>o.id===record.operationId))throw fault('SURFACE_RETIRED');
+  }
   const item=this.router.item(record.operationId);
-  const s={id:randomUUID(),owner,runId,record,generation:item.generation,phase:'new',pending:new Map(),seen:new Set()};this.sessions.set(s.id,s);
+  const previous=isNative&&item.active!==record.revision;
+  const operation=item.manifest.operations.find(o=>o.id===record.operationId);
+  if(previous&&(!operation?.projectScoped||operation.effect!=='read'||!operation.outputSchema?.properties?.a2ui))throw fault('SURFACE_RETIRED');
+  const s={id:randomUUID(),owner,runId,record,revision:previous?item.active:record.revision,generation:item.generation,phase:'new',pending:new Map(),seen:new Set()};this.sessions.set(s.id,s);
   try{await this.check(s);
    if(record.resourceUri.startsWith('a2ui:')){
     s.surface=native.definition(record.definition);
     s.task={ref:native.taskRef(run,item.id),surfaceId:s.surface.id};
+    if(run.projectEvent?.extensionId===item.id)s.task.originId=run.projectEvent.id;
     const prior=this.priorSurfaceOperations(run,item);
     if(prior.length)s.task.priorSurfaceOperations=prior;
     if(!s.task.ref||record.resourceUri!=='a2ui:'+s.surface.id)throw fault('FORBIDDEN');
-    return {sessionId:s.id,url:'',surface:s.surface.messages};
+    const reader=history.reader(item,record);
+    if(previous){
+     // Do not process RPCs until the active package supplies a new definition.
+     s.readonly=true;
+     s.task.recoveryId=randomUUID();
+     if(!reader)return {sessionId:s.id,url:'',mode:'original',surface:history.snapshot(s.surface)};
+     const {projectId,extensionId}=record;
+     const result=await this.router.invoke(reader.id,{projectId,historyFor:record.operationId,...history.prefill(reader,record)},
+       {caller:'page',extensionId,owner,task:s.task,canUseProject:id=>id===projectId,validate:()=>this.validate(s)});
+     await this.check(s);
+     if(!result.ok)throw fault(['FORBIDDEN','GRANT_REQUIRED'].includes(result.error.code)?'FORBIDDEN':'SURFACE_UNAVAILABLE');
+     const {historyMode,a2ui}=result.value;
+     const fresh=native.definition(a2ui);
+     if(fresh.id!==s.surface.id||!['snapshot','interactive'].includes(historyMode)||
+        extensionId+'.'+native.intent(fresh,{method:'a2ui/read'}).name!==reader.id)throw fault('SURFACE_RETIRED');
+     s.surface=fresh;
+     if(historyMode==='snapshot')return {sessionId:s.id,url:'',mode:'snapshot',surface:history.snapshot(fresh)};
+     s.readonly=false;
+    }
+    return {sessionId:s.id,url:'',...(previous?{mode:'restored'}:{}),surface:s.surface.messages};
    }
    const resource=await this.readResource(item,record.resourceUri);await this.check(s);s.html=resource.contents[0].text;return {sessionId:s.id,url:'amble-app://'+s.id+'/index.html'};}catch(e){this.close(owner,s.id);throw e;}
+ }
+ // Unmounting a view must not abort a confirmed operation before the host
+ // has durably registered its task watch. Owner exit/revocation still cancels it.
+ release(owner,id){
+  const s=this.sessions.get(id);
+  if(!s||s.owner.id!==owner.id)return;
+  if(s.approvedWatch){s.detached=true;return}
+  this.close(owner,id);
  }
  close(owner,id){const s=this.sessions.get(id);if(s?.owner.id!==owner.id)return;for(const controller of s.pending.values())controller.abort();this.sessions.delete(id);}
  closeOwner(owner){for(const s of [...this.sessions.values()])if(s.owner.id===owner.id)this.close(owner,s.id);}
@@ -161,7 +203,7 @@ class McpApps {
  async rpc(owner,sessionId,message){
   const s=this.sessions.get(sessionId),id=message?.id;let executionRequested=false;
   const error=(code,text)=>({jsonrpc:'2.0',id:id??null,error:{code,message:text,...(message?.method==='tools/call'?{data:{effectStatus:executionRequested?'unknown':'notStarted'}}:{})}});
-  if(!s||s.owner.id!==owner.id)return error(-32000,'FORBIDDEN');
+  if(!s||s.readonly||s.detached||s.owner.id!==owner.id)return error(-32000,'FORBIDDEN');
   if(!message||message.jsonrpc!=='2.0'||typeof message.method!=='string'||JSON.stringify(message).length>256*1024)return error(-32600,'Invalid request');
   const notification=id===undefined;
   if(!notification&&!(typeof id==='string'&&id.length<=100||Number.isSafeInteger(id)))return error(-32600,'Invalid request id');
@@ -173,7 +215,7 @@ class McpApps {
     s.seen.add(id);
     if(message.method==='a2ui/home'){
      if(!this.openHome||!s.surface.items.some(i=>i.component==='Home'))throw fault('FORBIDDEN');
-     const {extensionId,projectId,revision,conversationId}=s.record;
+     const {extensionId,projectId,conversationId}=s.record,revision=s.revision;
      this.openHome(owner,{extensionId,projectId,revision,task:s.task,valid:()=>{
        const run=this.runtime.runs.find(r=>r.id===s.runId);
        return run&&!run.archivedAt&&run.conversationId===conversationId&&run.projectId===projectId;
@@ -182,11 +224,32 @@ class McpApps {
     }
     const intent=native.intent(s.surface,message),{extensionId,projectId}=s.record;
     const op=this.validate(s).manifest.operations.find(o=>o.id===extensionId+'.'+intent.name);
+    if(intent.artifact){
+     if(!op?.projectScoped||op.effect!=='read'||op.exposeTo.length!==1||op.exposeTo[0]!=='page'||!op.outputSchema?.properties?.artifactChunk)throw fault('FORBIDDEN');
+     controller=new AbortController();s.pending.set(id,controller);
+     const get=async offset=>{
+       const res=await this.router.invoke(op.id,{...intent.context,offset,projectId},{caller:'page',extensionId,owner,task:s.task,
+         signal:controller.signal,canUseProject:v=>v===projectId,validate:()=>this.validate(s)});
+       await this.check(s);
+       if(!res.ok)throw fault('FORBIDDEN');
+       return res.value;
+     };
+     if(intent.context.variant==='inspect'){
+       if(!op.outputSchema.properties.inspection)throw fault('FORBIDDEN');
+       const {inspection}=await get(0);
+       if(typeof inspection!=='string'||inspection.length>44000)throw fault('FORBIDDEN');
+       return {jsonrpc:'2.0',id,result:{inspection}};
+     }
+     const png=await require('./a2ui/artifact.cjs').read(get);
+     return {jsonrpc:'2.0',id,result:{png}};
+    }
     if(!op?.projectScoped||!op.outputSchema?.properties?.a2uiPatch||!op.exposeTo.includes('page')||(intent.read&&op.effect!=='read'))throw fault('FORBIDDEN');
     controller=new AbortController();s.pending.set(id,controller);
     const fieldLabels=s.surface.items.flatMap(i=>i.component==='Fields'?i.fields:
       i.component==='Choice'?[{name:i.name,label:i.label,unit:'',choice:true}]:[]).slice(0,12);
-    const result=await this.router.invoke(op.id,{...intent.context,projectId},{caller:'page',extensionId,owner,task:s.task,fieldLabels,
+    const seed=intent.read&&op===history.reader(this.validate(s),s.record)?history.prefill(op,s.record):{};
+    const result=await this.router.invoke(op.id,{...intent.context,...seed,projectId},{caller:'page',extensionId,owner,task:s.task,fieldLabels,
+      onApprovedWatch:()=>{s.approvedWatch=true},
       signal:controller.signal,canUseProject:value=>value===projectId,validate:()=>this.validate(s)});
     await this.check(s);
     if(!result.ok)return error(-32000,result.error.code);
@@ -219,7 +282,7 @@ class McpApps {
    }
    await this.check(s);return {jsonrpc:'2.0',id,result};
   }catch(e){return notification?null:error(-32000,['FORBIDDEN','CANCELLED','BUSY','INVALID_ARGUMENT','UNSUPPORTED','GRANT_REQUIRED','NOT_FOUND'].includes(e.code||e.message)?e.code||e.message:'INTERNAL');}
-  finally{if(controller)s.pending.delete(id);}
+  finally{if(controller){s.pending.delete(id);s.approvedWatch=false;if(s.detached)this.close(owner,sessionId)}}
  }
 }
 module.exports={McpApps,toolResult,toolDescriptor,CSP,VERSION,MIME};

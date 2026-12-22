@@ -6,6 +6,7 @@ export interface ConversationTurn {
   final?: AgentRun['messages'][number];
   active: boolean;
   hasSurface?: boolean;
+  plainReply?: boolean;
   startingSubagents?:boolean;
   model?: string;
   outcome?: 'completed'|'failed'|'interrupted';
@@ -42,11 +43,19 @@ export function conversationTurns(run: AgentRun): ConversationTurn[] {
     turn.outcome=turn.active?undefined:turn.user.timing?.outcome||(last?(run.status==='failed'?'failed':run.status==='interrupted'?'interrupted':'completed'):'completed');
     const answers = turn.messages.filter(message => message.role === 'assistant' && !message.kind);
     turn.final = [...answers].reverse().find(message => message.phase === 'final_answer');
-    // Once a native result is present, stream the executor's unphased reply
-    // into its stable article. Moving it out of a folding trace on completion
-    // remounts the article and causes two independent scroll corrections.
+    // A plain executor reply following the initial acknowledgement has no
+    // tool activity to display. Give it the same stable article as a native
+    // result from the first chunk, keeping the acknowledgement in the trace.
+    // Otherwise promotion and trace folding move the prompt in opposite
+    // directions on consecutive frames.
+    if(last&&(turn.active||turn.outcome==='completed')&&turn.messages.length===2&&!turn.tools.length&&!turn.plan&&!turn.startingSubagents){
+      const [intro,reply]=turn.messages;
+      if(intro.id==='conversation:'+turn.user.id&&intro.agentRole==='conversation'&&intro.phase==='commentary'&&
+         reply.role==='assistant'&&!reply.kind&&!reply.inputRecord&&reply.agentRole!=='conversation'&&
+         (!reply.phase||reply.phase==='final_answer'))turn.plainReply=true;
+    }
     if(turn.user.taskEvent)turn.hasSurface=true;
-    if(turn.active&&turn.hasSurface&&!turn.final){
+    if(turn.active&&(turn.hasSurface||turn.plainReply)&&!turn.final){
       const last=answers.at(-1);
       if(last&&!last.phase&&!last.inputRecord&&last.agentRole!=='conversation')turn.final=last;
     }

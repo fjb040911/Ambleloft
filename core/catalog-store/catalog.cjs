@@ -32,6 +32,10 @@ function validateCatalog(value) {
       connectors.some(item => item?.kind !== 'connector') || value.items.some(item => item?.kind === 'connector')) fail('STORE_INVALID_CATALOG');
   for (const item of catalogEntries(value)) {
     if (!item || !identifier(item.id) || !(item.kind === 'skill' || isRuntimePackage(item.kind)) || ids.has(item.id)) fail('STORE_INVALID_CATALOG');
+    if(item.capabilityProtocol!==undefined){
+      if(item.kind!=='skill')fail('STORE_INVALID_REQUIREMENTS');
+      require('../extensions/capability-protocol.cjs').requirements(item.capabilityProtocol);
+    }
     ids.add(item.id); text(item.entityName, 120);
     const identity = (isRuntimePackage(item.kind) ? 'package' : 'skill') + ':' + item.entityName;
     if (identities.has(identity)) fail('STORE_DUPLICATE_IDENTITY'); identities.add(identity);

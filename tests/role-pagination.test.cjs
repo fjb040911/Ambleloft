@@ -28,3 +28,19 @@ test('tag facets include unseen pages and respect search/category without shrink
  assert.deepEqual(rolePage(value,{category:'content'}).pagination.tags.map(t=>t.id),['writing']);
  assert.ok(rolePage(value,{query:'Final specialist'}).pagination.tags.every(t=>t.count===1));
 });
+test('project discovery filters before pagination, with default skills and versioned capabilities',()=>{
+ const roles=catalog(),a='books.record.read@1',b='books.review.read@1';
+ const need=id=>({version:1,requires:[id]});
+ for(const r of roles.items.slice(24)){
+  r.capabilityProtocol=need(a);
+  r.skills=[{defaultSelected:r.id!=='role-60',capabilityProtocol:need(b)}];
+ }
+ const scoped=capabilities=>rolePage(roles,{capabilities});
+ assert.deepEqual(scoped([a]).items.map(r=>r.id),['role-60']);
+ assert.equal(scoped([]).pagination.total,0);
+ assert.equal(scoped(['books.record.read@2',b]).pagination.total,0);
+ assert.equal(scoped([a,b]).pagination.total,37);
+ assert.equal(rolePage(roles,{}).pagination.total,61);
+ assert.throws(()=>scoped([a,a]));
+ assert.throws(()=>rolePage(roles,{capabilities:[a],cursor:scoped([a,b]).pagination.nextCursor}));
+});

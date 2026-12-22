@@ -1,4 +1,5 @@
 // Shared publisher/host contract. Only this signed, bounded data may authorize a release.
+const {metadata}=require('../extensions/capability-protocol.cjs');
 const crypto=require('node:crypto');
 const {validateDiscovery}=require('./role-discovery.cjs');
 const {validateSource,validateCatalog}=require('./catalog.cjs');
@@ -32,6 +33,7 @@ function validateDocuments(docs){
  for(const c of categories)if(typeof c.id!=='string'||!ID.test(c.id)||['zh-CN','en'].some(l=>typeof c.title?.[l]!=='string'||!c.title[l].trim()||c.title[l].length>80))fail();
  const tagTitles=new Map();
  for(const r of roles){
+  metadata(r);
   if(!Array.isArray(r.categoryIds)||r.categoryIds.some(id=>!categories.some(c=>c.id===id)))fail();
   if(r.tags!==undefined||r.keywords!==undefined){validateDiscovery(r);for(const t of r.tags){const title=JSON.stringify([t.title['zh-CN'],t.title.en]);if(tagTitles.has(t.id)&&tagTitles.get(t.id)!==title)fail();tagTitles.set(t.id,title);}}
   if(!ID.test(r.id)||!/^\d+\.\d+\.\d+$/.test(r.version)||r.status!=='published'||!Array.isArray(r.skills)||r.skills.length>20||!r.skills.some(s=>s.defaultSelected===true))fail();
@@ -51,7 +53,7 @@ function validateDocuments(docs){
 function legacyDefinition(c){return {name:c.name,domain:c.domain,responsibilities:c.responsibilities.map(x=>x.text).join('\n'),deliverables:c.deliverables.map(x=>x.name+'\n'+x.acceptanceCriteria.map(a=>'• '+a).join('\n')).join('\n\n'),methods:[...c.workingMethods,...c.boundaries,...c.requiredInputs].join('\n')};}
 function declaration(binding,listing,locale,snapshotId,roleVersion){
  const language=locale==='en'?'en':'zh-CN',l=language==='en'?'en':'zh';
- return {name:listing.entityName,label:listing.title[l],purpose:listing.summary[l],source:{kind:'store',...binding.release,snapshotId},usage:{mode:'when-relevant',when:binding.usage.when[language],whenNot:binding.usage.whenNot[language]},selectionOrigin:{kind:binding.defaultSelected?'template-default':'user-selected',templateBindingId:binding.id,recommendationId:binding.recommendationId,roleVersion}};
+ return {...metadata(listing),name:listing.entityName,label:listing.title[l],purpose:listing.summary[l],source:{kind:'store',...binding.release,snapshotId},usage:{mode:'when-relevant',when:binding.usage.when[language],whenNot:binding.usage.whenNot[language]},selectionOrigin:{kind:binding.defaultSelected?'template-default':'user-selected',templateBindingId:binding.id,recommendationId:binding.recommendationId,roleVersion}};
 }
-function legacyRoles(docs,snapshotId){return docs.roles.map(r=>({id:r.id,version:r.version,publisher:r.publisher,summary:{'zh-CN':r.content['zh-CN'].summary,en:r.content.en.summary},...(r.tags&&r.keywords?{discovery:validateDiscovery(r)}:{discovery:{categoryIds:r.categoryIds||[],tags:[],keywords:{'zh-CN':[],en:[]}}}),content:r.content,zh:legacyDefinition(r.content['zh-CN']),en:legacyDefinition(r.content.en),skills:r.skills.map(b=>{const s=docs.skills.find(s=>s.id===b.release.listingId&&s.release.version===b.release.version),rec=docs.recommendations.find(x=>x.id===b.recommendationId);return {...declaration(b,s,'zh-CN',snapshotId,r.version),labelEn:s.title.en,purposeEn:s.summary.en,defaultSelected:b.defaultSelected,reason:rec.reason['zh-CN'],reasonEn:rec.reason.en,usageEn:{mode:'when-relevant',when:b.usage.when.en,whenNot:b.usage.whenNot.en},repository:s.repository,contentSource:s.contentSource,publisher:s.publisher,license:s.license,runtime:s.runtime.zh,runtimeEn:s.runtime.en,validation:s.validation};})}));}
+function legacyRoles(docs,snapshotId){return docs.roles.map(r=>({...metadata(r),id:r.id,version:r.version,publisher:r.publisher,summary:{'zh-CN':r.content['zh-CN'].summary,en:r.content.en.summary},...(r.tags&&r.keywords?{discovery:validateDiscovery(r)}:{discovery:{categoryIds:r.categoryIds||[],tags:[],keywords:{'zh-CN':[],en:[]}}}),content:r.content,zh:legacyDefinition(r.content['zh-CN']),en:legacyDefinition(r.content.en),skills:r.skills.map(b=>{const s=docs.skills.find(s=>s.id===b.release.listingId&&s.release.version===b.release.version),rec=docs.recommendations.find(x=>x.id===b.recommendationId);return {...declaration(b,s,'zh-CN',snapshotId,r.version),labelEn:s.title.en,purposeEn:s.summary.en,defaultSelected:b.defaultSelected,reason:rec.reason['zh-CN'],reasonEn:rec.reason.en,usageEn:{mode:'when-relevant',when:b.usage.when.en,whenNot:b.usage.whenNot.en},repository:s.repository,contentSource:s.contentSource,publisher:s.publisher,license:s.license,runtime:s.runtime.zh,runtimeEn:s.runtime.en,validation:s.validation};})}));}
 module.exports={MAX,hash,verifyManifest,decodeDocument,validateDocuments,legacyRoles,declaration};

@@ -111,7 +111,12 @@ class WindowProbe {
             var state=el.Current;
             if(state.ProcessId!=pid || state.IsPassword || !state.IsEnabled) continue;
             object pattern;
-            if(!state.IsOffscreen && state.ControlType==ControlType.Edit &&
+            if(includeCustom && !state.IsOffscreen && state.HasKeyboardFocus && state.ControlType==ControlType.Document &&
+               el.TryGetCurrentPattern(ValuePattern.Pattern,out pattern)) {
+                var field=((ValuePattern)pattern).Current;
+                if(!field.IsReadOnly && field.Value=="")result.Add(new Control {Element=el,Action="writeDocument",
+                    Label="Document",Role="UIA Document",Original=field.Value});
+            } else if(!state.IsOffscreen && state.ControlType==ControlType.Edit &&
                el.TryGetCurrentPattern(ValuePattern.Pattern,out pattern)) {
                 var field=((ValuePattern)pattern).Current;
                 if(!field.IsReadOnly) result.Add(new Control {Element=el,Action="fill",
@@ -194,7 +199,8 @@ class WindowProbe {
             elements.Add(new {id=(i+1).ToString(),action=c.Action,role=c.Role??"UIA Edit",label=c.Label,row=c.Row});
         }
         if(GetForegroundWindow()!=hwnd || !SameWindow(hwnd,root,name))visibleDialogTitles.Clear();
-        Reply(new {elements=elements,documents=documents,visibleDialogTitles=visibleDialogTitles,headings=new string[]{name}});
+        int doc=controls.FindIndex(c=>c.Action=="writeDocument");
+        Reply(new {document=doc>=0 && visibleDialogTitles.Count==0 ? new {id=(doc+1).ToString()} : null,elements=elements,documents=documents,visibleDialogTitles=visibleDialogTitles,headings=new string[]{name}});
         var line=Console.ReadLine();
         if (line=="visual-capture") {
             if (executable==null || !SameWindow(hwnd,root,name)) return 3;
@@ -220,6 +226,15 @@ class WindowProbe {
         if((executable!=null && GetForegroundWindow()!=hwnd) || action!=control.Action || (action=="fill"&&(value==null||value.Length>2000)) ||
            !Automation.Compare(root,AutomationElement.FromHandle(hwnd)) || root.Current.Name!=name ||
            !liveControls.Exists(el=>el.Matches(control))) {Reply(new {applied=false});return 0;}
+        if(action=="writeDocument"){
+            var field=(ValuePattern)control.Element.GetCurrentPattern(ValuePattern.Pattern);
+            if(String.IsNullOrWhiteSpace(value)||value.Length>2000||!control.Element.Current.HasKeyboardFocus||
+               GetForegroundWindow()!=hwnd||field.Current.Value!=""){Reply(new {applied=false});return 0;}
+            field.SetValue(value);
+            if(!SameWindow(hwnd,root,name) || GetForegroundWindow()!=hwnd || !control.Element.Current.HasKeyboardFocus ||
+               field.Current.Value.Replace("\r\n","\n")!=value){Reply(new {error="unknown"});return 4;}
+            Reply(new {applied=true,verified=true});return 0;
+        }
         if(action=="fill") {
             var field=(ValuePattern)control.Element.GetCurrentPattern(ValuePattern.Pattern);
             field.SetValue(value);

@@ -70,3 +70,79 @@ test('agent obtains a host-bound project and cannot override it, pages keep the 
  assert.equal((await f.router.invoke(f.op.id,{width:9,projectId:'q'},agent)).error.code,'FORBIDDEN');
  assert.equal((await f.router.invoke(f.op.id,draft,{caller:'agent'})).ok,false);
 });
+
+test('one analysis requires an explicit owner page, a matching project and fresh consent',async()=>{
+ const f=fixture({risk:{reversible:true,impacts:[]},inputSchema:{properties:{startAnalysis:{type:'boolean'}}},outputSchema:{properties:{taskResult:{}}}});
+ const {router,item,op,context}=f;
+ item.manifest.contributes={workspace:{agentOperations:[op.id]}};
+ router.workspace.read=async()=>({projects:[{id:'p',type:'extension',provider:{extensionId:item.id,scope:'account',externalProjectId:'project'}}]});
+ const input={projectId:'p',startAnalysis:true};
+ let count=0,opened;
+ router.taskEvents={destination:async()=>({model:'my-model'}),immediate:async()=>({id:'generated-'+(++count)})};
+ router.openConversation=async(c,ref)=>{opened=ref};
+ f.service.hosts.invoke=async()=>({taskResult:'{}'});
+ for(const caller of [context,{...context,workspaceTarget:{projectId:'other'}},{caller:'agent',projectId:'p'}]){
+   assert.equal((await router.invoke(op.id,input,caller)).ok,false);
+ }
+ let approvals=0;
+ router.confirm=async (binding,preview)=>{
+  assert.equal(preview.allowRemember,false);assert.match(preview.title,/my-model/);
+  return {cancel:++approvals===1,remember:true};
+ };
+ const page={...context,workspaceTarget:{projectId:'p'}};
+ assert.equal((await router.invoke(op.id,input,page)).ok,false);
+ assert.equal(count,0);
+ for(let i=1;i<=2;i++){
+   assert.equal((await router.invoke(op.id,input,page)).ok,true);
+   assert.deepEqual(opened,{kind:'run',projectId:'p',recordId:'generated-'+i});
+ }
+ assert.equal(approvals,3);
+});
+
+test('workspace expert limits listing and invocation, including stale and forged bindings',async()=>{
+ const f=fixture({effect:'read'});
+ const other={...f.op,id:'test.ext.other'};
+ f.item.manifest.operations.push(other);
+ f.item.manifest.contributes={workspace:{
+  agentOperations:[f.op.id,other.id],experts:[{id:'reader',operations:[f.op.id]}]
+ }};
+ const project={type:'extension',id:'p',provider:{extensionId:f.item.id,scope:'user',externalProjectId:'one'}};
+ f.router.workspace={read:async()=>({projects:[project]})};
+ const base={caller:'agent',projectId:'p',extensionId:f.item.id};
+ const expert={extensionId:f.item.id,revision:f.item.active,id:'reader'};
+ const context={...base,workspaceExpert:expert};
+ assert.equal((await f.router.list(base)).length,2);
+ assert.deepEqual((await f.router.list(context)).map(op=>op.id),[f.op.id]);
+ assert.equal((await f.router.invoke(f.op.id,{},context)).ok,true);
+ async function denied(id,ctx){
+  const result=await f.router.invoke(id,{},ctx);
+  assert.equal(result.error.code,'FORBIDDEN');
+  assert.equal(f.counts().dispatched,1);
+ }
+ await denied(other.id,context);
+ for(const change of [{id:'other'},{extensionId:'other.ext'},{revision:'old'}]){
+  const ctx={...base,workspaceExpert:{...expert,...change}};
+  assert.deepEqual(await f.router.list(ctx),[]);
+  await denied(f.op.id,ctx);
+ }
+ f.op.effect='write';await denied(f.op.id,context);
+ f.op.effect='read';project.type='local';await denied(f.op.id,context);
+});
+
+test('only a host-initiated reviewed preview can use reserved fields, unrelated extensions retain their schema',async()=>{
+ const f=fixture({effect:'read',inputSchema:{type:'object',properties:{projectId:{type:'string'},reviewedChange:{type:'string'}}},
+   outputSchema:{properties:{a2ui:{type:'string'}}}});
+ const ctx={caller:'agent',projectId:'p',extensionId:f.item.id};
+ const catalog=async()=> (await f.router.list(ctx))[0].inputSchema.properties;
+ assert.ok((await catalog()).reviewedChange);
+ f.item.manifest.contributes={workspace:{agentOperations:[f.op.id]}};
+ f.item.manifest.operations.push({...f.op,id:'test.ext.get',outputSchema:{properties:{reviewPlan:{type:'string'}}}});
+ assert.equal((await catalog()).reviewedChange,undefined);
+ assert.ok(f.op.inputSchema.properties.reviewedChange);
+ const args={reviewedChange:'{}'};
+ assert.equal((await f.router.invoke(f.op.id,args,ctx)).error.code,'FORBIDDEN');
+ assert.equal((await f.router.invoke(f.op.id,args,{...ctx,reviewedPreview:true})).ok,true);
+ await f.router.check({item:f.item,operation:f.op,input:args,projectId:'p',context:{caller:'agent',projectId:'p'}});
+ assert.equal((await f.router.invoke(f.op.id,args,ctx)).error.code,'FORBIDDEN');
+ assert.equal(f.counts().dispatched,1);
+});

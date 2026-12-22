@@ -16,6 +16,47 @@ test('file tree and menus support keyboard navigation and focus restoration',asy
  await page.screenshot({path:'test-results/file-panel-toolbar-light.png',animations:'disabled'});
 });
 
+test('keyboard context menus receive the first arrow before the next animation frame',async({page})=>{
+ const start=new Date('2026-12-01T12:00:00Z');
+ await page.clock.install({time:start});
+ await prepare(page);await project(page);
+ const tree=page.getByRole('tree',{name:'项目文件',exact:true});
+ const row=tree.getByRole('treeitem',{name:'README.md',exact:true});
+ const menu=page.getByRole('menu',{name:'文件操作'});
+ await row.focus();
+ // Hold the frame on which the popup normally acquires focus. The first
+ // arrow must navigate the menu, even if it arrives in the opening frame.
+ await page.clock.pauseAt(new Date(start.getTime()+30_000));
+ for(const shortcut of ['Shift+F10','ContextMenu']){
+  await page.keyboard.press(shortcut);
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  const first=menu.getByRole('menuitem').first();
+  await expect(first).toBeFocused();
+  await page.clock.runFor(100);
+  await expect(first).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.clock.runFor(200);
+  await expect(menu).toBeHidden();
+  await expect(row).toBeFocused();
+ }
+});
+
+test('closing the project picker respects focus already moved to the file tree',async({page})=>{
+ await prepare(page);await project(page);
+ await page.getByRole('combobox',{name:'当前项目'}).click();
+ const option=page.getByRole('option',{name:'Demo',exact:true});
+ await expect(option).toBeFocused();
+ const row=page.getByRole('treeitem',{name:'README.md',exact:true});
+ // Transfer focus in the same event loop turn, before the picker finishes closing.
+ await row.evaluate(el=>{
+  document.querySelector<HTMLButtonElement>('.project-picker-popover [aria-selected="true"]')!.click();
+  el.focus();
+ });
+ await expect(page.locator('.project-picker-popover')).toHaveCount(0);
+ await expect(row).toBeFocused();
+});
+
 test('preview tabs have explicit keep actions and closing activates the adjacent tab',async({page})=>{
  await prepare(page);await project(page);
  for(const name of ['README.md','index.html','report.docx']){
