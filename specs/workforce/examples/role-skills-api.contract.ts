@@ -37,6 +37,7 @@ export type RoleSkillBinding = {
   release: ReleaseRef; // Never null or a source commit substituted for a release.
 };
 export type PublishedRole = {
+  capabilityProtocol?: import('../../extensions/contracts/sdk').WorkspaceDependencyProtocol;
   sourceId: string;
   id: string;
   version: string;
@@ -69,6 +70,7 @@ export type RuntimeRequirement = {
   required: boolean;
 };
 export type SkillListing = {
+  capabilityProtocol?: import('../../extensions/contracts/sdk').WorkspaceDependencyProtocol;
   sourceId: string;
   listingId: string;
   entityName: string;
